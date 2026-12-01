@@ -1,0 +1,103 @@
+import { eachDoor, eachRoom, type DoorId, type RoomId } from "./deck";
+import { nextFloat, nextInt, pick, toSeed, type RngSource } from "./rng";
+
+// The design doc's curriculum subjects; slice 4 teaches the same list.
+// Frozen like every value the sim both exports and reads.
+export const SKILLS = Object.freeze([
+  "engineering",
+  "medicine",
+  "agriculture",
+  "history",
+  "doctrine",
+] as const);
+
+export type SkillKind = (typeof SKILLS)[number];
+
+export type Skill = { kind: SkillKind; level: number };
+
+export type CrewId = `crew-${number}`;
+
+export type Person = {
+  id: CrewId;
+  name: string;
+  age: number;
+  // null: no trade yet, such as a child.
+  skill: Skill | null;
+};
+
+export type Resources = {
+  fuel: number;
+  food: number;
+  water: number;
+  airReserve: number;
+};
+
+// What survives between watches.
+export type Ship = {
+  // Living people only.
+  crew: Person[];
+  // The next person gets `crew-${nextCrewNumber}`; ids are never reused.
+  nextCrewNumber: number;
+  resources: Resources;
+  roomPower: Record<RoomId, boolean>;
+  doorOpen: Record<DoorId, boolean>;
+  // A breach that was sealed but never patched.
+  breachedRoom: RoomId | null;
+};
+
+const STARTING_CREW = 10;
+
+const NAMES = [
+  "Ama",
+  "Tobias",
+  "Ines",
+  "Kenji",
+  "Mara",
+  "Oluwaseun",
+  "Petra",
+  "Ravi",
+  "Sofia",
+  "Yusuf",
+  "Elin",
+  "Dario",
+  "Hana",
+  "Lior",
+  "Noor",
+  "Mateo",
+  "Zofia",
+  "Kofi",
+  "Leila",
+  "Arjun",
+  "Wren",
+  "Ilse",
+  "Tomas",
+  "Mei",
+];
+
+export function createShip(seed: number): Ship {
+  const source: RngSource = { rng: toSeed(seed) };
+  const unusedNames = [...NAMES];
+  const crew: Person[] = [];
+
+  for (let number = 1; number <= STARTING_CREW; number += 1) {
+    const name = pick(source, unusedNames);
+
+    unusedNames.splice(unusedNames.indexOf(name), 1);
+
+    crew.push({
+      id: `crew-${number}`,
+      name,
+      age: nextInt(source, 18, 60),
+      skill: { kind: pick(source, SKILLS), level: 0.3 + nextFloat(source) * 0.6 },
+    });
+  }
+
+  return {
+    crew,
+    nextCrewNumber: STARTING_CREW + 1,
+    resources: { fuel: 10_000, food: 500, water: 1_000, airReserve: 1_200 },
+    roomPower: eachRoom(() => true),
+    doorOpen: eachDoor(() => true),
+    breachedRoom: null,
+  };
+}
