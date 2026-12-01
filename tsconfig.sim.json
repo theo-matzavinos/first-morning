@@ -1,0 +1,13 @@
+{
+  // The simulation core runs headless: without the DOM lib and ambient types, a
+  // browser global (window, document, HTMLElement) in src/sim fails the build.
+  // It doesn't catch imports of DOM-dependent modules (pixi.js, src/app), and a
+  // dependency whose declarations reference the DOM lib turns the guard off.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2022"],
+    "types": []
+  },
+  "include": ["src/sim"],
+  "exclude": ["src/sim/**/*.test.ts"]
+}

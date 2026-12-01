@@ -1,0 +1,23 @@
+{
+  "name": "first-morning",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && tsc --noEmit -p tsconfig.sim.json && vite build",
+    "preview": "vite preview",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@solidjs/web": "2.0.0",
+    "pixi.js": "8.23.0",
+    "solid-js": "2.0.0"
+  },
+  "devDependencies": {
+    "@solidjs/vite-plugin": "3.0.0",
+    "typescript": "7.0.2",
+    "vite": "8.3.8",
+    "vitest": "5.1.0"
+  }
+}
