@@ -1,2 +1,34 @@
-// Placeholder so tsconfig.sim.json has an input. Skeleton slice 2 replaces it with the simulation core.
-export {};
+// The watch simulation: pure TypeScript, no DOM, seeded and deterministic.
+
+export { breachStatus, isBreachResolved, type BreachStatus } from "./breach";
+export { issue, type Command } from "./commands";
+export { DECK, doorsOf, type DoorId, type DoorLayout, type RoomId, type RoomLayout } from "./deck";
+export {
+  canDispatchDrone,
+  DRONE_PHASE_TICKS,
+  type Drone,
+  type DroneId,
+  type DronePhase,
+} from "./drones";
+export { powerDraw } from "./power";
+export {
+  createShip,
+  SKILLS,
+  type CrewId,
+  type Person,
+  type Resources,
+  type Ship,
+  type Skill,
+  type SkillKind,
+} from "./ship";
+export { step, TICKS_PER_SECOND } from "./step";
+export {
+  canEndWatch,
+  endWatch,
+  startWatch,
+  type Activity,
+  type Breach,
+  type CrewMember,
+  type Failure,
+  type Watch,
+} from "./watch";

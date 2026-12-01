@@ -11,6 +11,12 @@ _Avoid_: file, memory
 
 **Curriculum**: The share of the next generation's training given to each skill during a generation turn.
 
-**Breach**: A hull puncture that vents a room's air until it is sealed or patched.
+**Breach**: A hull puncture that vents a room's air to space until it is patched. Sealing it stops the rest of the deck losing air through it.
+
+**Seal**: Close every door of a breached room. The deck stops losing air through it, but the room keeps venting until it's patched, so anyone inside risks suffocating.
+
+**Patch**: A drone's repair of a breach from outside the hull. It ends the breach, and the room can refill.
+
+**Air reserve**: The ship's stored air, which life support draws on to refill rooms. When it runs out, the run fails.
 
 **Deck**: One floor of the ship's habitat ring, the area a watch is played on. The skeleton has one.
