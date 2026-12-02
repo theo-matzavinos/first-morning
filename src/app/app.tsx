@@ -1,33 +1,73 @@
-import { createShip } from "../sim";
+import { createSignal, Show } from "solid-js";
+
+import { GenerationTurn } from "../generation";
 import { WatchView } from "../watch/watch-view";
+import { afterFail, afterTurn, afterWatch, parseRunSeed, startRun, type Screen } from "./flow";
+import { ShipWentQuiet } from "./ship-went-quiet";
 
-// Until the game flow lands (skeleton slice 5), the app plays one watch.
-// `?seed=<integer>` replays a watch's start; otherwise the seed is random.
+// The run: watch, generation turn, next watch, until the ship goes quiet.
+// `?seed=<integer>` replays a run's start; otherwise, and on every Restart, the
+// run seed is random.
 export function App() {
-  const seed = pickSeed();
+  const [screen, setScreen] = createSignal<Screen>(
+    startRun(parseRunSeed(location.search) ?? randomSeed()),
+  );
 
+  const watch = () => only(screen(), "watch");
+  const turn = () => only(screen(), "turn");
+  const quiet = () => only(screen(), "quiet");
+
+  // Each handler builds the next screen from the one it was mounted with, never
+  // from screen(), so it can't read a value Solid hasn't committed yet.
   return (
     <main class="app">
-      <WatchView
-        ship={createShip(seed)}
-        seed={seed}
-        onEnd={(ship) => {
-          console.info("The watch ended", ship);
-        }}
-        onFail={(failure) => {
-          console.info("The watch failed", failure);
-        }}
-      />
+      <Show when={watch()} keyed>
+        {(current) => (
+          <WatchView
+            ship={current.ship}
+            seed={current.seed}
+            onEnd={(ship) => setScreen(afterWatch(current, ship))}
+            onFail={(failure) => setScreen(afterFail(current, failure))}
+          />
+        )}
+      </Show>
+      <Show when={turn()} keyed>
+        {(current) => (
+          <GenerationTurn
+            ship={current.ship}
+            archive={current.archive}
+            seed={current.seed}
+            onContinue={(next) => setScreen(afterTurn(current, next))}
+          />
+        )}
+      </Show>
+      <Show when={quiet()} keyed>
+        {(current) => (
+          <ShipWentQuiet
+            failure={current.failure}
+            watchNumber={current.number}
+            runSeed={current.runSeed}
+            onRestart={() => setScreen(startRun(randomSeed()))}
+          />
+        )}
+      </Show>
     </main>
   );
 }
 
-function pickSeed(): number {
-  const requested = Number.parseInt(new URLSearchParams(location.search).get("seed") ?? "", 10);
-
-  if (Number.isInteger(requested)) {
-    return requested;
+// The current screen if it is of `kind`. Every transition builds a new object,
+// so a keyed Show mounts a fresh view per watch and per turn.
+function only<Kind extends Screen["kind"]>(
+  screen: Screen,
+  kind: Kind,
+): Extract<Screen, { kind: Kind }> | null {
+  if (screen.kind !== kind) {
+    return null;
   }
 
+  return screen as Extract<Screen, { kind: Kind }>;
+}
+
+function randomSeed(): number {
   return Math.floor(Math.random() * 2 ** 31);
 }

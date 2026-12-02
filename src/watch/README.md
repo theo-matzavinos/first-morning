@@ -27,7 +27,7 @@ import { WatchView } from "../watch/watch-view";
 
 - The deck: click a door to open or close it, a room to switch its power, the breach marker to dispatch a drone. Only the primary mouse button acts.
 - The sidebar: Pause, 1x/2x/4x and End watch (enabled once the breach is sealed or patched); the Ship section has a button for every door, every room's power and Dispatch drone, so the whole watch can be played from the keyboard.
-- `?seed=<integer>` replays a watch's start; the sidebar shows the seed in use. What happens after that depends on the commands issued.
+- The sidebar shows the seed this watch started from. The app (`src/app/flow.ts`) derives it from the run seed, so it isn't a `?seed=` value: `?seed=<integer>` seeds the whole run, and the quiet screen shows that run seed. What happens after a watch's start depends on the commands issued.
 
 ## Files
 

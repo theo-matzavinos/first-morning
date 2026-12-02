@@ -1,0 +1,109 @@
+import { FULL_ARCHIVE, type Archive } from "../generation/archive";
+import { createShip, type Failure, type Ship } from "../sim";
+import { toSeed } from "../sim/rng";
+
+// The run's flow: a watch, then a generation turn, then the next watch, until a
+// watch fails and the ship goes quiet. Pure, so the app holds one Screen and
+// every transition builds the next one from the screen it leaves.
+
+export type WatchScreen = {
+  kind: "watch";
+  runSeed: number;
+  // The watch number; turn n follows watch n.
+  number: number;
+  ship: Ship;
+  archive: Archive;
+  seed: number;
+};
+
+export type TurnScreen = {
+  kind: "turn";
+  runSeed: number;
+  number: number;
+  // The Ship endWatch returned.
+  ship: Ship;
+  archive: Archive;
+  seed: number;
+};
+
+export type QuietScreen = {
+  kind: "quiet";
+  runSeed: number;
+  // The watch that failed.
+  number: number;
+  failure: Failure;
+};
+
+export type Screen = WatchScreen | TurnScreen | QuietScreen;
+
+// Each use gets its own stream, as in src/generation/preview.tsx: the ship takes
+// the run seed itself, watch n and turn n offsets 1 and 2 past 1000 n. With
+// gcd(1000, 2^32) = 8 the three kinds never share a seed, and one kind repeats
+// only after 2^29 watches.
+const WATCH_OFFSET = 1;
+const TURN_OFFSET = 2;
+
+function seedFor(runSeed: number, number: number, offset: number): number {
+  return toSeed(runSeed + 1000 * number + offset);
+}
+
+export function watchSeed(runSeed: number, number: number): number {
+  return seedFor(runSeed, number, WATCH_OFFSET);
+}
+
+export function turnSeed(runSeed: number, number: number): number {
+  return seedFor(runSeed, number, TURN_OFFSET);
+}
+
+// The run seed from `?seed=`: its leading decimal integer, wrapped to 32 bits;
+// null when there is none.
+export function parseRunSeed(search: string): number | null {
+  const requested = Number.parseInt(new URLSearchParams(search).get("seed") ?? "", 10);
+
+  if (!Number.isInteger(requested)) {
+    return null;
+  }
+
+  return toSeed(requested);
+}
+
+export function startRun(seed: number): WatchScreen {
+  const runSeed = toSeed(seed);
+
+  return {
+    kind: "watch",
+    runSeed,
+    number: 1,
+    ship: createShip(runSeed),
+    archive: FULL_ARCHIVE,
+    seed: watchSeed(runSeed, 1),
+  };
+}
+
+export function afterWatch(watch: WatchScreen, ship: Ship): TurnScreen {
+  return {
+    kind: "turn",
+    runSeed: watch.runSeed,
+    number: watch.number,
+    ship,
+    archive: watch.archive,
+    seed: turnSeed(watch.runSeed, watch.number),
+  };
+}
+
+export function afterTurn(turn: TurnScreen, next: { ship: Ship; archive: Archive }): WatchScreen {
+  const number = turn.number + 1;
+
+  return {
+    kind: "watch",
+    runSeed: turn.runSeed,
+    number,
+    ship: next.ship,
+    archive: next.archive,
+    seed: watchSeed(turn.runSeed, number),
+  };
+}
+
+export function afterFail(watch: WatchScreen, failure: Failure): QuietScreen {
+  return { kind: "quiet", runSeed: watch.runSeed, number: watch.number, failure };
+}
