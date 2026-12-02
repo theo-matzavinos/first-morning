@@ -457,4 +457,53 @@ describe("passGeneration", () => {
     expect(breachStatus(next)).toBe("pending");
     expect(next.breach.startTick).toBeGreaterThan(0);
   });
+
+  test("bays and feedstock pass from a watch through the turn into the next watch", () => {
+    const fresh = createShip(11);
+    const ship: Ship = {
+      ...fresh,
+      resources: { ...fresh.resources, airReserve: 1_000, feedstock: 25 },
+      bays: {
+        "bay-1": { status: "built", module: "air-scrubber" },
+        "bay-2": { status: "refitting", module: "school", progress: 0.5 },
+        "bay-3": { status: "empty" },
+      },
+    };
+    const started = startWatch(ship, 1011);
+    let watch = started;
+
+    // Each step must advance, so a watch that fails early (and stops changing)
+    // fails here instead of looping forever.
+    while (watch.tick < started.breach.startTick) {
+      const next = step(watch);
+
+      expect(next.tick).toBe(watch.tick + 1);
+      watch = next;
+    }
+
+    expect(watch.failure).toBeNull();
+    expect(breachStatus(watch)).toBe("venting");
+
+    for (const door of doorsOf(watch.breach.roomId)) {
+      watch = issue(watch, { type: "toggleDoor", doorId: door.id });
+    }
+
+    const outcome = passGeneration(endWatch(watch), FULL_ARCHIVE, choices(), 1012);
+    const next = startWatch(outcome.ship, 2011);
+    const nextWithoutScrubber = startWatch(
+      { ...outcome.ship, bays: { ...outcome.ship.bays, "bay-1": { status: "empty" } } },
+      2011,
+    );
+
+    expect(outcome.ship.bays).toEqual(ship.bays);
+    expect(next.bays).toEqual(ship.bays);
+    expect(next.resources.feedstock).toBe(25);
+
+    // The scrubber still works: its first tick refills 0.03 the other watch lacks.
+    const refilled =
+      step(next).resources.airReserve - step(nextWithoutScrubber).resources.airReserve;
+
+    expect(next.resources.airReserve).toBeLessThan(1_200);
+    expect(refilled).toBeCloseTo(0.03, 9);
+  });
 });

@@ -14,6 +14,9 @@ const RESERVE_LEAK_PER_SECOND = 0.2;
 
 export const BREATHABLE_PRESSURE = 0.5;
 
+// A fresh ship's reserve; an air scrubber refills it no further.
+export const AIR_RESERVE_CAPACITY = 1_200;
+
 export function pressure(watch: Watch, roomId: RoomId): number {
   return watch.rooms[roomId].air / roomArea(roomId);
 }

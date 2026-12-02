@@ -1,8 +1,9 @@
 import { DECK, ROOM_IDS, type RoomId } from "./deck";
+import { MODULES, poweredModules, runModule } from "./modules";
 import type { Watch } from "./watch";
 
-// The reactor burns fuel for whatever the powered rooms draw. With no fuel,
-// nothing is powered, so life support stops everywhere.
+// The reactor burns fuel for whatever the powered rooms and modules draw. With
+// no fuel, nothing is powered, so life support stops everywhere.
 
 const FUEL_PER_DRAW_SECOND = 0.08;
 const HYDROPONICS_WATER_PER_SECOND = 0.05;
@@ -21,12 +22,20 @@ export function powerDraw(watch: Watch): number {
     }
   }
 
+  for (const kind of poweredModules(watch)) {
+    draw += MODULES[kind].powerDraw;
+  }
+
   return draw;
 }
 
+// The hydroponics room and the modules are chosen before the burn, so they
+// still work on the tick the fuel runs out. Life support checks power later in
+// the tick (runAir), after the burn, so it stops on that tick.
 export function runPower(draft: Watch, seconds: number): void {
   const resources = draft.resources;
   const isHydroponicsRunning = isRoomPowered(draft, "hydroponics");
+  const runningModules = poweredModules(draft);
   const burn = powerDraw(draft) * FUEL_PER_DRAW_SECOND * seconds;
 
   resources.fuel = Math.max(0, resources.fuel - burn);
@@ -36,5 +45,9 @@ export function runPower(draft: Watch, seconds: number): void {
 
     resources.water -= water;
     resources.food += water * FOOD_PER_WATER;
+  }
+
+  for (const kind of runningModules) {
+    runModule(kind, resources, seconds);
   }
 }

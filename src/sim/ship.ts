@@ -1,3 +1,5 @@
+import { AIR_RESERVE_CAPACITY } from "./air";
+import { eachBay, type Bay, type BayId } from "./bays";
 import { eachDoor, eachRoom, type DoorId, type RoomId } from "./deck";
 import { nextFloat, nextInt, pick, toSeed, type RngSource } from "./rng";
 
@@ -30,6 +32,8 @@ export type Resources = {
   food: number;
   water: number;
   airReserve: number;
+  // Raw mass to build with: brought in by expeditions, spent on refits.
+  feedstock: number;
 };
 
 // What survives between watches.
@@ -43,6 +47,8 @@ export type Ship = {
   doorOpen: Record<DoorId, boolean>;
   // A breach that was sealed but never patched.
   breachedRoom: RoomId | null;
+  // What each bay holds; the generation turn writes refits, a watch only reads.
+  bays: Record<BayId, Bay>;
 };
 
 const STARTING_CREW = 10;
@@ -95,9 +101,16 @@ export function createShip(seed: number): Ship {
   return {
     crew,
     nextCrewNumber: STARTING_CREW + 1,
-    resources: { fuel: 10_000, food: 500, water: 1_000, airReserve: 1_200 },
+    resources: {
+      fuel: 10_000,
+      food: 500,
+      water: 1_000,
+      airReserve: AIR_RESERVE_CAPACITY,
+      feedstock: 0,
+    },
     roomPower: eachRoom(() => true),
     doorOpen: eachDoor(() => true),
     breachedRoom: null,
+    bays: eachBay(() => ({ status: "empty" })),
   };
 }

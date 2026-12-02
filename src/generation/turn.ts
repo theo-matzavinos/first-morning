@@ -103,6 +103,7 @@ export function passGeneration(
       roomPower: eachRoom(() => true),
       doorOpen: eachDoor(() => true),
       breachedRoom: null,
+      bays: structuredClone(ship.bays),
     },
     archive: nextArchive,
     died,
