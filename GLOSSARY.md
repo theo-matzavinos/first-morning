@@ -20,3 +20,12 @@ _Avoid_: file, memory
 **Air reserve**: The ship's stored air, which life support draws on to refill rooms. When it runs out, the run fails.
 
 **Deck**: One floor of the ship's habitat ring, the area a watch is played on. The skeleton has one.
+
+**Journeyman**: A crew member whose skill level is at least 0.5. Only journeymen can teach their skill to apprentices.
+_Avoid_: teacher (that's the role, not the rank), expert
+
+**Apprentice**: A person born during a generation turn and trained in one skill by its end, if the curriculum gave time to a skill that could be taught; otherwise untrained.
+_Avoid_: kid, student
+
+**Lost skill**: A skill nobody can be taught: no journeyman holds it and its manual is gone from the archive. It never comes back.
+_Avoid_: forgotten skill

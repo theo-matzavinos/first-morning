@@ -1,0 +1,231 @@
+import { SKILLS, type Person, type Ship, type SkillKind } from "../sim";
+import { eachDoor, eachRoom } from "../sim/deck";
+import { nextFloat, nextInt, pick, toSeed, type RngSource } from "../sim/rng";
+import { FULL_ARCHIVE, keepCount, type Archive, type ArchiveRecordId } from "./archive";
+import { apportion, CURRICULUM_POINTS, type Curriculum } from "./curriculum";
+import { SHIPBORN_NAMES } from "./names";
+import { JOURNEYMAN, teachingSources, type Teaching } from "./teaching";
+
+// The twenty years between watches: who can teach, who dies, who is born and
+// what they learn. Pure and seeded: the same inputs give the same outcome.
+
+export const TARGET_CREW = 10;
+export const YEARS_PER_TURN = 20;
+
+const MANUAL_ONLY_RATE = 0.3;
+
+export type TurnChoices = { curriculum: Curriculum; kept: readonly ArchiveRecordId[] };
+
+export type Death = {
+  // As they were at the turn's start.
+  person: Person;
+  ageAtDeath: number;
+};
+
+export type TurnOutcome = {
+  ship: Ship;
+  archive: Archive;
+  died: Death[];
+  // This turn's apprentices; skill null when no hour went to a teachable skill.
+  born: Person[];
+  // Judged at the turn's start: how this turn's apprentices learned.
+  teaching: Record<SkillKind, Teaching>;
+  // Records dropped this turn.
+  forgotten: ArchiveRecordId[];
+};
+
+// The chance to die during the turn, by the age the person would reach at its end.
+export function deathOdds(ageAtTurnEnd: number): number {
+  if (ageAtTurnEnd < 50) {
+    return 0.05;
+  }
+
+  if (ageAtTurnEnd < 60) {
+    return 0.15;
+  }
+
+  if (ageAtTurnEnd < 70) {
+    return 0.3;
+  }
+
+  if (ageAtTurnEnd < 80) {
+    return 0.6;
+  }
+
+  return 0.9;
+}
+
+export function passGeneration(
+  ship: Ship,
+  archive: Archive,
+  choices: TurnChoices,
+  seed: number,
+): TurnOutcome {
+  const nextArchive = validateKept(archive, choices.kept);
+
+  validateCurriculum(choices.curriculum);
+
+  const source: RngSource = { rng: toSeed(seed) };
+  const teaching = teachingSources(ship.crew, nextArchive);
+  const died: Death[] = [];
+  const survivors: Person[] = [];
+
+  for (const person of ship.crew) {
+    const dies = nextFloat(source) < deathOdds(person.age + YEARS_PER_TURN);
+
+    if (dies) {
+      died.push({
+        person: structuredClone(person),
+        ageAtDeath: person.age + nextInt(source, 1, YEARS_PER_TURN),
+      });
+    } else {
+      survivors.push({ ...structuredClone(person), age: person.age + YEARS_PER_TURN });
+    }
+  }
+
+  const born = bear(source, survivors, ship.nextCrewNumber);
+
+  teach(source, born, choices.curriculum, teaching);
+
+  const forgotten: ArchiveRecordId[] = [];
+
+  for (const record of archive) {
+    if (!nextArchive.includes(record)) {
+      forgotten.push(record);
+    }
+  }
+
+  return {
+    ship: {
+      crew: [...survivors, ...born],
+      nextCrewNumber: ship.nextCrewNumber + born.length,
+      resources: { ...ship.resources },
+      roomPower: eachRoom(() => true),
+      doorOpen: eachDoor(() => true),
+      breachedRoom: null,
+    },
+    archive: nextArchive,
+    died,
+    born,
+    teaching,
+    forgotten,
+  };
+}
+
+// Newborns refill the crew to TARGET_CREW, if anyone is left to raise them.
+// Born in the turn's first years, they are 16 to 20 at its end.
+function bear(source: RngSource, survivors: readonly Person[], firstNumber: number): Person[] {
+  const born: Person[] = [];
+
+  if (survivors.length === 0) {
+    return born;
+  }
+
+  const usedNames = new Set(survivors.map((person) => person.name));
+
+  for (let number = firstNumber; survivors.length + born.length < TARGET_CREW; number += 1) {
+    let unused = SHIPBORN_NAMES.filter((name) => !usedNames.has(name));
+
+    if (unused.length === 0) {
+      unused = [...SHIPBORN_NAMES];
+    }
+
+    const name = pick(source, unused);
+
+    usedNames.add(name);
+    born.push({
+      id: `crew-${number}`,
+      name,
+      age: nextInt(source, 16, YEARS_PER_TURN),
+      skill: null,
+    });
+  }
+
+  return born;
+}
+
+// Deals the curriculum's apprentice slots to the newborns in a seeded order.
+function teach(
+  source: RngSource,
+  born: Person[],
+  curriculum: Curriculum,
+  teaching: Record<SkillKind, Teaching>,
+): void {
+  const counts = apportion(born.length, curriculum, teaching, source);
+  const slots: SkillKind[] = [];
+
+  for (const skill of SKILLS) {
+    for (let slot = 0; slot < counts[skill]; slot += 1) {
+      slots.push(skill);
+    }
+  }
+
+  for (let index = slots.length - 1; index > 0; index -= 1) {
+    const other = nextInt(source, 0, index);
+    const slot = slots[index];
+    const swapped = slots[other];
+
+    if (slot !== undefined && swapped !== undefined) {
+      slots[index] = swapped;
+      slots[other] = slot;
+    }
+  }
+
+  for (const [index, person] of born.entries()) {
+    const skill = slots[index];
+
+    if (skill === undefined) {
+      continue;
+    }
+
+    let level = JOURNEYMAN + 0.4 * nextFloat(source);
+
+    if (teaching[skill].journeymen === 0) {
+      level *= MANUAL_ONLY_RATE;
+    }
+
+    person.skill = { kind: skill, level };
+  }
+}
+
+// The kept records must be ones still held, without repeats, and exactly as
+// many as the archive's dying cells leave room for. Returns them in archive order.
+function validateKept(archive: Archive, kept: readonly ArchiveRecordId[]): Archive {
+  const seen = new Set<ArchiveRecordId>();
+
+  // An indexed loop, so a hole in a sparse array is checked rather than skipped.
+  for (let index = 0; index < kept.length; index += 1) {
+    const record = kept[index];
+    const isValid = record !== undefined && archive.includes(record) && !seen.has(record);
+
+    if (!isValid) {
+      throw new Error(`keep ${keepCount(archive)} distinct records the archive still holds`);
+    }
+
+    seen.add(record);
+  }
+
+  if (seen.size !== keepCount(archive)) {
+    throw new Error(`keep ${keepCount(archive)} distinct records the archive still holds`);
+  }
+
+  return FULL_ARCHIVE.filter((record) => kept.includes(record));
+}
+
+function validateCurriculum(curriculum: Curriculum): void {
+  let total = 0;
+
+  for (const skill of SKILLS) {
+    const points = curriculum[skill];
+
+    if (!Number.isInteger(points) || points < 0) {
+      throw new Error(`curriculum hours must be whole and non-negative (${skill}: ${points})`);
+    }
+
+    total += points;
+  }
+
+  if (total !== CURRICULUM_POINTS) {
+    throw new Error(`the curriculum must assign exactly ${CURRICULUM_POINTS} hours (got ${total})`);
+  }
+}

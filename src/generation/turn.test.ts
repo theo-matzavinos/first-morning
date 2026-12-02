@@ -1,0 +1,460 @@
+import { describe, expect, test } from "vitest";
+
+import {
+  breachStatus,
+  createShip,
+  doorsOf,
+  endWatch,
+  issue,
+  startWatch,
+  step,
+  type Person,
+  type Ship,
+  type Skill,
+} from "../sim";
+import { nextFloat, toSeed } from "../sim/rng";
+import { FULL_ARCHIVE, type Archive, type ArchiveRecordId } from "./archive";
+import { evenCurriculum, type Curriculum } from "./curriculum";
+import { isTeachable, teachingSources } from "./teaching";
+import { deathOdds, passGeneration, TARGET_CREW, type TurnChoices, type TurnOutcome } from "./turn";
+
+const KEEP_THREE: ArchiveRecordId[] = ["manual:engineering", "manual:medicine", "earth-culture"];
+
+function person(id: number, age: number, skill: Skill | null = null): Person {
+  return { id: `crew-${id}`, name: `P${id}`, age, skill };
+}
+
+function shipWith(crew: Person[]): Ship {
+  return { ...createShip(1), crew, nextCrewNumber: 100 };
+}
+
+function choices(
+  kept: ArchiveRecordId[] = KEEP_THREE,
+  curriculum: Curriculum = evenCurriculum(),
+): TurnChoices {
+  return { curriculum, kept };
+}
+
+function allOn(skill: keyof Curriculum): Curriculum {
+  return { engineering: 0, medicine: 0, agriculture: 0, history: 0, doctrine: 0, [skill]: 10 };
+}
+
+// The first seed from 1 whose outcome passes the check. Outcomes are fixed by
+// the seed, so the search is deterministic.
+function findSeed(
+  run: (seed: number) => TurnOutcome,
+  isWanted: (outcome: TurnOutcome) => boolean,
+): number {
+  for (let seed = 1; seed <= 10_000; seed += 1) {
+    if (isWanted(run(seed))) {
+      return seed;
+    }
+  }
+
+  throw new Error("no seed found");
+}
+
+// passGeneration's first draw is the first crew member's death roll.
+function seedWithFirstDraw(low: number, high: number): number {
+  for (let seed = 1; seed <= 10_000; seed += 1) {
+    const draw = nextFloat({ rng: toSeed(seed) });
+
+    if (draw > low && draw < high) {
+      return seed;
+    }
+  }
+
+  throw new Error("no seed found");
+}
+
+describe("passGeneration", () => {
+  test("is deterministic and leaves its inputs unchanged", () => {
+    const ship = createShip(5);
+    const archive: Archive = [...FULL_ARCHIVE];
+    const shipBefore = structuredClone(ship);
+    const archiveBefore = [...archive];
+
+    const first = passGeneration(ship, archive, choices(), 42);
+    const second = passGeneration(ship, archive, choices(), 42);
+
+    expect(second).toEqual(first);
+    expect(ship).toEqual(shipBefore);
+    expect(archive).toEqual(archiveBefore);
+  });
+
+  test("survivors are twenty years older with the same skill; the dead die within the turn", () => {
+    const ship = createShip(9);
+
+    for (let seed = 1; seed <= 20; seed += 1) {
+      const outcome = passGeneration(ship, FULL_ARCHIVE, choices(), seed);
+
+      for (const before of ship.crew) {
+        const after = outcome.ship.crew.find((member) => member.id === before.id);
+        const death = outcome.died.find((entry) => entry.person.id === before.id);
+
+        if (after === undefined) {
+          expect(death?.person).toEqual(before);
+          expect(death?.ageAtDeath).toBeGreaterThanOrEqual(before.age + 1);
+          expect(death?.ageAtDeath).toBeLessThanOrEqual(before.age + 20);
+        } else {
+          expect(death).toBeUndefined();
+          expect(after.age).toBe(before.age + 20);
+          expect(after.skill).toEqual(before.skill);
+        }
+      }
+    }
+  });
+
+  test("death odds follow the age at the turn's end", () => {
+    expect([49, 50, 59, 60, 69, 70, 79, 80].map(deathOdds)).toEqual([
+      0.05, 0.15, 0.15, 0.3, 0.3, 0.6, 0.6, 0.9,
+    ]);
+
+    const brackets = [
+      { younger: 29, older: 30, low: 0.05, high: 0.15 },
+      { younger: 39, older: 40, low: 0.15, high: 0.3 },
+      { younger: 49, older: 50, low: 0.3, high: 0.6 },
+      { younger: 59, older: 60, low: 0.6, high: 0.9 },
+    ];
+
+    for (const bracket of brackets) {
+      const seed = seedWithFirstDraw(bracket.low, bracket.high);
+      const younger = passGeneration(
+        shipWith([person(1, bracket.younger)]),
+        FULL_ARCHIVE,
+        choices(),
+        seed,
+      );
+      const older = passGeneration(
+        shipWith([person(1, bracket.older)]),
+        FULL_ARCHIVE,
+        choices(),
+        seed,
+      );
+
+      expect(younger.died).toHaveLength(0);
+      expect(older.died).toHaveLength(1);
+    }
+
+    const unlucky = seedWithFirstDraw(0, 0.05);
+    const young = passGeneration(shipWith([person(1, 25)]), FULL_ARCHIVE, choices(), unlucky);
+
+    expect(young.died).toHaveLength(1);
+  });
+
+  test("cohorts die at about their bracket's odds", () => {
+    for (const startAge of [25, 35, 45, 55, 65]) {
+      const crew: Person[] = [];
+
+      for (let id = 1; id <= 400; id += 1) {
+        crew.push(person(id, startAge));
+      }
+
+      const outcome = passGeneration(shipWith(crew), FULL_ARCHIVE, choices(), startAge);
+      const share = outcome.died.length / crew.length;
+
+      expect(Math.abs(share - deathOdds(startAge + 20))).toBeLessThan(0.05);
+    }
+  });
+
+  test("births refill the crew to its target with fresh ids", () => {
+    for (let seed = 1; seed <= 20; seed += 1) {
+      const ship = createShip(seed);
+      const outcome = passGeneration(ship, FULL_ARCHIVE, choices(), seed);
+      const survivors = ship.crew.length - outcome.died.length;
+      const ids = outcome.ship.crew.map((member) => member.id);
+
+      expect(outcome.born).toHaveLength(TARGET_CREW - survivors);
+      expect(outcome.ship.crew).toHaveLength(TARGET_CREW);
+      expect(new Set(ids).size).toBe(ids.length);
+      expect(outcome.born.map((member) => member.id)).toEqual(
+        outcome.born.map((_, index) => `crew-${ship.nextCrewNumber + index}`),
+      );
+      expect(outcome.ship.nextCrewNumber).toBe(ship.nextCrewNumber + outcome.born.length);
+
+      for (const newborn of outcome.born) {
+        expect(newborn.age).toBeGreaterThanOrEqual(16);
+        expect(newborn.age).toBeLessThanOrEqual(20);
+      }
+    }
+  });
+
+  test("a crew already at its target has no births", () => {
+    const crew: Person[] = [];
+
+    for (let id = 1; id <= 12; id += 1) {
+      crew.push(person(id, 20));
+    }
+
+    const ship = shipWith(crew);
+    const seed = findSeed(
+      (candidate) => passGeneration(ship, FULL_ARCHIVE, choices(), candidate),
+      (outcome) => outcome.died.length <= 2,
+    );
+    const outcome = passGeneration(ship, FULL_ARCHIVE, choices(), seed);
+
+    expect(outcome.born).toHaveLength(0);
+    expect(outcome.ship.nextCrewNumber).toBe(ship.nextCrewNumber);
+  });
+
+  test("a crew that dies out has no births, and the next watch starts failed", () => {
+    const ship = shipWith([person(1, 85)]);
+    const seed = findSeed(
+      (candidate) => passGeneration(ship, FULL_ARCHIVE, choices(), candidate),
+      (outcome) => outcome.died.length === 1,
+    );
+    const outcome = passGeneration(ship, FULL_ARCHIVE, choices(), seed);
+
+    expect(outcome.ship.crew).toHaveLength(0);
+    expect(outcome.born).toHaveLength(0);
+    expect(startWatch(outcome.ship, 1).failure).toBe("crew-dead");
+  });
+
+  test("journeymen train journeymen; a manual alone trains slowly; with neither, nobody", () => {
+    const ship = shipWith([
+      person(1, 20, { kind: "engineering", level: 0.8 }),
+      person(2, 20, { kind: "medicine", level: 0.3 }),
+    ]);
+    const curriculum: Curriculum = {
+      engineering: 4,
+      medicine: 3,
+      agriculture: 0,
+      history: 3,
+      doctrine: 0,
+    };
+
+    for (let seed = 1; seed <= 20; seed += 1) {
+      // Keeps the medicine manual only; history has neither source.
+      const outcome = passGeneration(
+        ship,
+        FULL_ARCHIVE,
+        choices(["manual:medicine", "manual:doctrine", "earth-culture"], curriculum),
+        seed,
+      );
+
+      expect(outcome.teaching.history).toEqual({ journeymen: 0, manual: false });
+
+      for (const newborn of outcome.born) {
+        const skill = newborn.skill;
+
+        expect(skill).not.toBeNull();
+
+        if (skill?.kind === "engineering") {
+          expect(skill.level).toBeGreaterThanOrEqual(0.5);
+          expect(skill.level).toBeLessThanOrEqual(0.9);
+        } else {
+          expect(skill?.kind).toBe("medicine");
+          expect(skill?.level).toBeGreaterThanOrEqual(0.15);
+          expect(skill?.level).toBeLessThanOrEqual(0.27);
+        }
+      }
+    }
+  });
+
+  test("all hours on one skill train every apprentice in it", () => {
+    const outcome = passGeneration(
+      createShip(3),
+      FULL_ARCHIVE,
+      choices(KEEP_THREE, allOn("medicine")),
+      8,
+    );
+
+    expect(outcome.born.length).toBeGreaterThan(0);
+
+    for (const newborn of outcome.born) {
+      expect(newborn.skill?.kind).toBe("medicine");
+    }
+  });
+
+  test("hours on unteachable skills leave the apprentices untrained", () => {
+    // Doctrine: no journeyman, manual not kept. Agriculture stays teachable.
+    const ship = shipWith([person(1, 20, { kind: "agriculture", level: 0.9 })]);
+    const outcome = passGeneration(ship, FULL_ARCHIVE, choices(KEEP_THREE, allOn("doctrine")), 4);
+
+    expect(isTeachable(outcome.teaching.agriculture)).toBe(true);
+    expect(outcome.born.length).toBeGreaterThan(0);
+
+    for (const newborn of outcome.born) {
+      expect(newborn.skill).toBeNull();
+    }
+  });
+
+  test("a journeyman who dies during the turn still taught it", () => {
+    const ship = shipWith([
+      person(1, 85, { kind: "engineering", level: 0.8 }),
+      person(2, 20, { kind: "doctrine", level: 0.7 }),
+    ]);
+    const kept: ArchiveRecordId[] = ["manual:medicine", "manual:history", "earth-culture"];
+    const teacherDies = (outcome: TurnOutcome) =>
+      outcome.died.length === 1 && outcome.died[0]?.person.id === "crew-1";
+
+    const taught = passGeneration(
+      ship,
+      FULL_ARCHIVE,
+      choices(kept, allOn("engineering")),
+      findSeed(
+        (seed) => passGeneration(ship, FULL_ARCHIVE, choices(kept, allOn("engineering")), seed),
+        teacherDies,
+      ),
+    );
+
+    expect(taught.born.length).toBeGreaterThan(0);
+
+    for (const newborn of taught.born) {
+      expect(newborn.skill?.kind).toBe("engineering");
+      expect(newborn.skill?.level).toBeGreaterThanOrEqual(0.5);
+    }
+
+    expect(isTeachable(teachingSources(taught.ship.crew, taught.archive).engineering)).toBe(true);
+
+    const neglected = passGeneration(
+      ship,
+      FULL_ARCHIVE,
+      choices(kept, allOn("doctrine")),
+      findSeed(
+        (seed) => passGeneration(ship, FULL_ARCHIVE, choices(kept, allOn("doctrine")), seed),
+        teacherDies,
+      ),
+    );
+
+    expect(isTeachable(teachingSources(neglected.ship.crew, neglected.archive).engineering)).toBe(
+      false,
+    );
+  });
+
+  test("the archive keeps the chosen records and forgets the rest", () => {
+    const outcome = passGeneration(
+      createShip(2),
+      FULL_ARCHIVE,
+      choices(["earth-culture", "manual:history", "manual:engineering"]),
+      1,
+    );
+
+    expect(outcome.archive).toEqual(["manual:engineering", "manual:history", "earth-culture"]);
+    expect(outcome.forgotten).toEqual(["manual:medicine", "manual:agriculture", "manual:doctrine"]);
+
+    const second = passGeneration(
+      outcome.ship,
+      outcome.archive,
+      choices(["earth-culture", "manual:engineering"]),
+      2,
+    );
+
+    expect(second.archive).toEqual(["manual:engineering", "earth-culture"]);
+    expect(second.forgotten).toEqual(["manual:history"]);
+  });
+
+  test("rejects choices the screen should have prevented", () => {
+    const ship = createShip(2);
+
+    expect(() =>
+      passGeneration(ship, FULL_ARCHIVE, choices(["manual:engineering", "manual:medicine"]), 1),
+    ).toThrow();
+    expect(() =>
+      passGeneration(
+        ship,
+        FULL_ARCHIVE,
+        choices(["manual:engineering", "manual:engineering", "earth-culture"]),
+        1,
+      ),
+    ).toThrow();
+    expect(() =>
+      passGeneration(
+        ship,
+        ["manual:engineering", "earth-culture"],
+        choices(["manual:medicine"]),
+        1,
+      ),
+    ).toThrow();
+
+    // Too many: four distinct records where the archive keeps three.
+    expect(() =>
+      passGeneration(
+        ship,
+        FULL_ARCHIVE,
+        choices(["manual:engineering", "manual:medicine", "manual:history", "earth-culture"]),
+        1,
+      ),
+    ).toThrow();
+
+    // Negative hours, though the total is still ten.
+    expect(() =>
+      passGeneration(
+        ship,
+        FULL_ARCHIVE,
+        choices(KEEP_THREE, {
+          engineering: 4,
+          medicine: 2,
+          agriculture: 2,
+          history: 3,
+          doctrine: -1,
+        }),
+        1,
+      ),
+    ).toThrow();
+
+    // Three distinct records, but one listed twice.
+    expect(() =>
+      passGeneration(
+        ship,
+        FULL_ARCHIVE,
+        choices(["manual:engineering", "manual:engineering", "manual:medicine", "earth-culture"]),
+        1,
+      ),
+    ).toThrow();
+
+    // A sparse array: three slots, two records, a hole in the middle.
+    const sparse: ArchiveRecordId[] = [];
+
+    sparse[0] = "manual:medicine";
+    sparse[2] = "earth-culture";
+    expect(() => passGeneration(ship, FULL_ARCHIVE, choices(sparse), 1)).toThrow();
+    expect(() =>
+      passGeneration(
+        ship,
+        FULL_ARCHIVE,
+        choices(KEEP_THREE, { ...evenCurriculum(), doctrine: 1 }),
+        1,
+      ),
+    ).toThrow();
+    expect(() =>
+      passGeneration(
+        ship,
+        FULL_ARCHIVE,
+        choices(KEEP_THREE, { ...evenCurriculum(), doctrine: 1.5, history: 2.5 }),
+        1,
+      ),
+    ).toThrow();
+  });
+
+  test("a sealed watch's ship comes back repaired, and the next watch has a fresh breach", () => {
+    let watch = startWatch(createShip(11), 1011);
+
+    while (breachStatus(watch) === "pending") {
+      watch = step(watch);
+    }
+
+    watch = issue(watch, { type: "toggleRoomPower", roomId: "galley" });
+
+    for (const door of doorsOf(watch.breach.roomId)) {
+      watch = issue(watch, { type: "toggleDoor", doorId: door.id });
+    }
+
+    const ended = endWatch(watch);
+
+    expect(ended.breachedRoom).toBe(watch.breach.roomId);
+    expect(ended.roomPower.galley).toBe(false);
+    expect(Object.values(ended.doorOpen)).toContain(false);
+
+    const outcome = passGeneration(ended, FULL_ARCHIVE, choices(), 1012);
+    const next = startWatch(outcome.ship, 2011);
+
+    expect(outcome.ship.breachedRoom).toBeNull();
+    expect(Object.values(outcome.ship.roomPower).every(Boolean)).toBe(true);
+    expect(Object.values(outcome.ship.doorOpen).every(Boolean)).toBe(true);
+    expect(outcome.ship.resources).toEqual(ended.resources);
+    expect(next.failure).toBeNull();
+    expect(breachStatus(next)).toBe("pending");
+    expect(next.breach.startTick).toBeGreaterThan(0);
+  });
+});
