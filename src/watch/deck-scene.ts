@@ -8,21 +8,28 @@ import {
 } from "pixi.js";
 
 import {
+  AIRLOCK,
   BAYS,
   breachStatus,
+  canCoverTeam,
   canSwitchModule,
   DECK,
   DRONE_PHASE_TICKS,
   isModulePowered,
+  isOutside,
   isRoomPowered,
+  SITE,
   type BayId,
   type BayLayout,
   type Command,
   type CrewId,
   type CrewMember,
   type DoorLayout,
+  type Drone,
+  type DroneId,
   type ModuleKind,
   type RoomLayout,
+  type TargetKind,
   type Watch,
 } from "../sim";
 import {
@@ -53,6 +60,14 @@ const MARKER_HEIGHT = 0.6;
 // How far outside the hull an outbound drone appears.
 const HULL_GAP = 0.7;
 const DOOR_HIT_PADDING = 0.15;
+// The target lies beyond the east hull, below the deck's floor level.
+const SITE_DEPTH = 0.65;
+// A cover drone flies above the work spots.
+const COVER_HEIGHT = 0.75;
+// Where a covering drone holds, in tiles: above and north-east of the work spots.
+const COVER_POST = { x: 29.4, y: 4.2 };
+// How long a hazard's ring shows, in ticks.
+const HAZARD_RING_TICKS = 15;
 
 // In scene units, before the view is scaled to fit.
 const MARKER_RADIUS = 14;
@@ -94,6 +109,25 @@ const COLORS = {
   crew: 0xe4eeed,
   crewOutline: 0x15232c,
   dead: 0x5d6873,
+  suit: 0xffcb76,
+  tether: 0x82ddd0,
+  airlockSill: 0x294952,
+  hazard: 0xff8f6b,
+  cometTop: 0x416b7d,
+  cometEdge: 0x78a4b8,
+  cometSide: 0x244656,
+  cometSideEdge: 0x375d70,
+  cometIce: 0x6493a8,
+  wreckTop: 0x6d7378,
+  wreckSouth: 0x3e4449,
+  wreckSide: 0x30353a,
+  wreckPanel: 0x2f4a66,
+};
+
+const TARGET_LABELS: Record<TargetKind, string> = {
+  comet: "COMET",
+  "derelict-probe": "DERELICT PROBE",
+  "debris-field": "DEBRIS FIELD",
 };
 
 export type DeckScene = {
@@ -101,9 +135,13 @@ export type DeckScene = {
   destroy(): void;
 };
 
+// `target` is the watch's kind, read once: null for a breach watch, which is
+// drawn exactly as before expeditions; a target for an expedition watch, which
+// opens the airlock and draws the target, the EVA team and their cover.
 export function createDeckScene(
   app: Application,
   handlers: { onCommand: (command: Command) => void },
+  target: TargetKind | null,
 ): DeckScene {
   const view = new Container();
   const floorLayer = new Container();
@@ -124,6 +162,11 @@ export function createDeckScene(
   }
 
   const sceneBounds = new Polygon(deckOutline()).getBounds();
+
+  // Only an expedition watch's frame takes in the target; the camera is unchanged.
+  if (target !== null) {
+    sceneBounds.enlarge(new Polygon(siteBox().outline).getBounds());
+  }
 
   function fit() {
     const { width, height } = app.screen;
@@ -199,7 +242,7 @@ export function createDeckScene(
   // A wall hides whatever stands behind it, a door included, so it takes the
   // click itself and hands it to the room that owns that point, as if the wall
   // were part of the room's box.
-  for (const wall of walls()) {
+  for (const wall of walls(target !== null)) {
     const box = projectBox(wall.box);
     const graphics = new Graphics({ eventMode: "static", cursor: "pointer", zIndex: wall.depth });
 
@@ -256,6 +299,16 @@ export function createDeckScene(
 
   droneMarker.poly([0, -8, 8, 0, 0, 8, -8, 0]).fill(COLORS.drone);
   markerLayer.addChild(breachMarker, droneMarker);
+
+  let drawExpedition: ((previous: Watch, current: Watch, alpha: number) => void) | undefined;
+
+  if (target !== null) {
+    drawExpedition = addExpedition(
+      { floor: floorLayer, standing: standingLayer, marker: markerLayer },
+      target,
+      onPrimaryTap({ type: "coverTeam" }),
+    );
+  }
 
   const crewMarkers = new Map<CrewId, Graphics>();
   // The modules with a power switch, redrawn as it moves. What a bay holds is
@@ -395,6 +448,13 @@ export function createDeckScene(
   }
 
   function drawBreach(current: Watch) {
+    if (current.breach === null) {
+      breachMarker.visible = false;
+      droneMarker.visible = false;
+
+      return;
+    }
+
     const status = breachStatus(current);
     const room = DECK.rooms[current.breach.roomId];
     const center = roomCenter(room);
@@ -448,7 +508,8 @@ export function createDeckScene(
         standingLayer.addChild(marker);
       }
 
-      drawCrewMarker(marker, member.alive);
+      // A member sent on EVA wears a suit from the moment they head for the airlock.
+      drawCrewMarker(marker, member.alive, member.eva === null ? COLORS.crew : COLORS.suit);
 
       const from = before.get(member.id) ?? member;
       const x = from.x + (member.x - from.x) * alpha;
@@ -469,6 +530,7 @@ export function createDeckScene(
       drawBays(current);
       drawDoors(current);
       drawBreach(current);
+      drawExpedition?.(previous, current, alpha);
       drawCrew(previous, current, alpha);
     },
     destroy() {
@@ -478,14 +540,318 @@ export function createDeckScene(
   };
 }
 
-function drawCrewMarker(marker: Graphics, isAlive: boolean) {
+type Layers = { floor: Container; standing: Container; marker: Container };
+
+// The expedition watch's own pieces: the open airlock, the target (shown once
+// it is in range, and clicked to send cover), tethers to everyone outside, a
+// marker for each drone out covering, and a ring wherever a hazard strikes.
+// Returns the per-frame draw.
+function addExpedition(
+  layers: Layers,
+  target: TargetKind,
+  onTargetTap: (event: FederatedPointerEvent) => void,
+): (previous: Watch, current: Watch, alpha: number) => void {
+  addAirlock(layers);
+
+  const site = new Container({ eventMode: "none", visible: false });
+
+  site.addChild(
+    drawTarget(target),
+    bayLabel(TARGET_LABELS[target], project(SITE.x + 1.4, SITE.y + 0.4)),
+  );
+  layers.floor.addChild(site);
+
+  // Above everything, like the breach marker: the target takes the click.
+  const hit = new Container({
+    eventMode: "none",
+    cursor: "pointer",
+    hitArea: new Polygon(siteBox().outline),
+  });
+
+  hit.on("pointertap", onTargetTap);
+  layers.marker.addChild(hit);
+
+  const tethers = new Graphics({ eventMode: "none" });
+  const rings = new Graphics({ eventMode: "none" });
+  const covers = new Map<DroneId, Graphics>();
+
+  layers.floor.addChild(tethers);
+  layers.marker.addChild(rings);
+
+  return (previous, current, alpha) => {
+    const expedition = current.expedition;
+
+    if (expedition === null) {
+      return;
+    }
+
+    const isInRange = current.tick >= expedition.inRangeTick;
+
+    site.visible = isInRange;
+    // The target offers the click only when Cover would go, like the sidebar's button.
+    hit.eventMode = isInRange && canCoverTeam(current) ? "static" : "none";
+
+    const before = new Map<CrewId, CrewMember>();
+
+    for (const member of previous.crew) {
+      before.set(member.id, member);
+    }
+
+    // Where each member stands this frame, interpolated like the crew markers.
+    const at = new Map<string, { x: number; y: number; z: number }>();
+
+    tethers.clear();
+
+    for (const member of current.crew) {
+      const from = before.get(member.id) ?? member;
+      const x = from.x + (member.x - from.x) * alpha;
+      const y = from.y + (member.y - from.y) * alpha;
+
+      at.set(member.id, { x, y, z: MARKER_HEIGHT });
+
+      if (!member.alive || !isOutside(member)) {
+        continue;
+      }
+
+      const port = project(AIRLOCK.x, AIRLOCK.y);
+      const feet = project(x, y);
+
+      tethers.moveTo(port.x, port.y).lineTo(feet.x, feet.y);
+    }
+
+    tethers.stroke({ color: COLORS.tether, alpha: 0.55, width: 1.5 });
+
+    for (const drone of current.drones) {
+      let marker = covers.get(drone.id);
+
+      if (marker === undefined) {
+        marker = new Graphics({ eventMode: "none" });
+        marker
+          .poly([0, -8, 8, 0, 0, 8, -8, 0])
+          .fill(COLORS.drone)
+          .stroke({ color: COLORS.crewOutline, width: 1.5 });
+        covers.set(drone.id, marker);
+        layers.marker.addChild(marker);
+      }
+
+      const position = coverPosition(drone);
+
+      marker.visible = position !== null;
+
+      if (position !== null) {
+        const point = project(position.x, position.y, COVER_HEIGHT);
+
+        marker.position.set(point.x, point.y);
+        at.set(drone.id, { ...position, z: COVER_HEIGHT });
+      }
+    }
+
+    rings.clear();
+
+    for (const hazard of expedition.hazards) {
+      const age = current.tick + alpha - hazard.tick;
+      const struck = at.get(hazard.struck);
+
+      if (age < 0 || age > HAZARD_RING_TICKS || struck === undefined) {
+        continue;
+      }
+
+      const progress = age / HAZARD_RING_TICKS;
+      const point = project(struck.x, struck.y, struck.z);
+
+      rings
+        .circle(point.x, point.y, 6 + progress * 14)
+        .stroke({ color: COLORS.hazard, width: 2.5, alpha: 1 - progress });
+    }
+  };
+}
+
+// Where a covering drone is: flying out from the airlock to its post above the
+// work spots, holding there, or flying back. A fixed post, so a drone never
+// jumps when someone joins or leaves the team. Null for a drone not covering.
+function coverPosition(drone: Drone): { x: number; y: number } | null {
+  if (drone.task !== "cover" || drone.phase === "docked") {
+    return null;
+  }
+
+  let progress = 1;
+
+  if (drone.phase === "outbound") {
+    progress = 1 - drone.ticksLeft / DRONE_PHASE_TICKS.outbound;
+  } else if (drone.phase === "returning") {
+    progress = drone.ticksLeft / DRONE_PHASE_TICKS.returning;
+  }
+
+  return {
+    x: AIRLOCK.x + (COVER_POST.x - AIRLOCK.x) * progress,
+    y: AIRLOCK.y + (COVER_POST.y - AIRLOCK.y) * progress,
+  };
+}
+
+// The site's box, from below the deck's floor to marker height above it.
+function siteBox(): ProjectedBox {
+  return projectBox({
+    x: SITE.x,
+    y: SITE.y,
+    z: -SITE_DEPTH,
+    width: SITE.width,
+    depth: SITE.height,
+    height: SITE_DEPTH + MARKER_HEIGHT + WALL_HEIGHT,
+  });
+}
+
+// The corridor's east wall is open at the airlock (walls() leaves the gap): a
+// sill on the floor and two posts, sorted by deck y so crew pass between them.
+function addAirlock(layers: Layers) {
+  const sill = projectBox({
+    x: AIRLOCK.x - 0.3,
+    y: AIRLOCK.y - DOOR_HALF_WIDTH,
+    width: 0.6,
+    depth: DOOR_HALF_WIDTH * 2,
+    height: 0,
+  });
+
+  layers.floor.addChild(
+    new Graphics({ eventMode: "none" })
+      .poly(sill.top)
+      .fill(COLORS.airlockSill)
+      .stroke({ color: COLORS.doorOpen, width: 1.5 }),
+  );
+
+  for (const y of [AIRLOCK.y - DOOR_HALF_WIDTH, AIRLOCK.y + DOOR_HALF_WIDTH]) {
+    const bottom = project(AIRLOCK.x, y);
+    const top = project(AIRLOCK.x, y, WALL_HEIGHT);
+    const post = new Graphics({ eventMode: "none", zIndex: y });
+
+    post
+      .moveTo(bottom.x, bottom.y)
+      .lineTo(top.x, top.y)
+      .stroke({ color: COLORS.doorOpen, width: 3 });
+    layers.standing.addChild(post);
+  }
+}
+
+function drawTarget(target: TargetKind): Graphics {
+  const graphics = new Graphics({ eventMode: "none" });
+
+  if (target === "comet") {
+    drawComet(graphics);
+  } else if (target === "derelict-probe") {
+    drawProbe(graphics);
+  } else {
+    drawDebris(graphics);
+  }
+
+  return graphics;
+}
+
+// An icy body whose top lies at the deck's floor level; the crew stand on it.
+function drawComet(graphics: Graphics) {
+  const outline = [
+    { x: 26.5, y: 4.3 },
+    { x: 27.1, y: 3.2 },
+    { x: 28.5, y: 2.5 },
+    { x: 30.2, y: 2.85 },
+    { x: 31, y: 4.15 },
+    { x: 30.75, y: 6.5 },
+    { x: 29.5, y: 7.5 },
+    { x: 27.6, y: 7.1 },
+    { x: 26.5, y: 5.85 },
+  ];
+  const top = outline.map(({ x, y }) => project(x, y));
+  const bottom = outline.map(({ x, y }) => project(x, y, -SITE_DEPTH));
+
+  // Only the sides facing the camera show below the top.
+  for (const [index, upper] of top.entries()) {
+    const next = (index + 1) % top.length;
+    const upperNext = top[next];
+    const lower = bottom[index];
+    const lowerNext = bottom[next];
+
+    if (upperNext === undefined || lower === undefined || lowerNext === undefined) {
+      continue;
+    }
+
+    const facing =
+      (upperNext.x - upper.x) * (lower.y - upper.y) - (upperNext.y - upper.y) * (lower.x - upper.x);
+
+    if (facing < 0) {
+      graphics
+        .poly([
+          upper.x,
+          upper.y,
+          upperNext.x,
+          upperNext.y,
+          lowerNext.x,
+          lowerNext.y,
+          lower.x,
+          lower.y,
+        ])
+        .fill(COLORS.cometSide)
+        .stroke({ color: COLORS.cometSideEdge, width: 1 });
+    }
+  }
+
+  graphics.poly(top).fill(COLORS.cometTop).stroke({ color: COLORS.cometEdge, width: 1.5 });
+
+  for (const [x, y] of [
+    [27.7, 4],
+    [29.6, 3.8],
+    [28.85, 6.65],
+    [30.3, 5.7],
+  ] as const) {
+    graphics
+      .poly([project(x - 0.45, y), project(x + 0.2, y - 0.22), project(x + 0.38, y + 0.12)])
+      .fill(COLORS.cometIce);
+  }
+}
+
+// A dead probe's hull north of the work spots, with a solar panel either side.
+function drawProbe(graphics: Graphics) {
+  for (const panel of [
+    { x: 26.7, y: 3.2 },
+    { x: 30.5, y: 3.2 },
+  ]) {
+    graphics
+      .poly(projectBox({ ...panel, z: 0.3, width: 0.9, depth: 0.9, height: 0 }).top)
+      .fill(COLORS.wreckPanel)
+      .stroke({ color: COLORS.edge, width: 1 });
+  }
+
+  drawBox(graphics, projectBox({ x: 27.6, y: 2.9, z: -0.3, width: 2.9, depth: 1.4, height: 1.1 }), {
+    top: COLORS.wreckTop,
+    south: COLORS.wreckSouth,
+    side: COLORS.wreckSide,
+  });
+}
+
+// Scattered wreckage around the work spots, none on them.
+function drawDebris(graphics: Graphics) {
+  for (const piece of [
+    { x: 26.9, y: 3.0, width: 0.6, depth: 0.5, height: 0.3 },
+    { x: 28.6, y: 2.7, width: 0.9, depth: 0.6, height: 0.45 },
+    { x: 30.2, y: 3.6, width: 0.5, depth: 0.7, height: 0.35 },
+    { x: 27.0, y: 5.3, width: 0.45, depth: 0.45, height: 0.25 },
+    { x: 30.3, y: 6.3, width: 0.7, depth: 0.5, height: 0.4 },
+    { x: 29.0, y: 6.9, width: 0.5, depth: 0.4, height: 0.2 },
+    { x: 26.8, y: 6.8, width: 0.6, depth: 0.5, height: 0.3 },
+  ]) {
+    drawBox(graphics, projectBox({ ...piece, z: -0.2 }), {
+      top: COLORS.wreckTop,
+      south: COLORS.wreckSouth,
+      side: COLORS.wreckSide,
+    });
+  }
+}
+
+function drawCrewMarker(marker: Graphics, isAlive: boolean, color: number) {
   marker.clear();
 
   if (isAlive) {
     marker.ellipse(0, 0, 7, 3).fill({ color: 0x000000, alpha: 0.35 });
     marker
       .roundRect(-6, -24, 12, 24, 6)
-      .fill(COLORS.crew)
+      .fill(color)
       .stroke({ color: COLORS.crewOutline, width: 1.5 });
 
     return;
@@ -579,7 +945,9 @@ function outsideHull(room: RoomLayout): { x: number; y: number } {
 // and no seam shows where their walls meet. Walls come from the rooms alone,
 // not from the deck's extent, so whatever else the frame takes in doesn't move
 // them. `depth` orders a piece among the standing things.
-function walls(): { box: DeckBox; depth: number }[] {
+// An expedition watch opens the corridor's east wall at the airlock, a gap as
+// wide as a door's.
+function walls(hasAirlock: boolean): { box: DeckBox; depth: number }[] {
   const eastWestRuns = new Map<number, [number, number][]>();
   const northSouthRuns = new Map<number, [number, number][]>();
   const half = WALL_THICKNESS / 2;
@@ -624,8 +992,14 @@ function walls(): { box: DeckBox; depth: number }[] {
   // A north-south wall spans many depths; it goes behind whatever stands
   // south of its north end, so crew beside it stay in view.
   for (const [x, spans] of northSouthRuns) {
+    const gaps = doorsAlong(x);
+
+    if (hasAirlock && x === AIRLOCK.x) {
+      gaps.push(AIRLOCK.y);
+    }
+
     for (const [from, to] of mergeSpans(spans)) {
-      for (const [start, end] of gapsForDoors(from, to, doorsAlong(x))) {
+      for (const [start, end] of gapsForDoors(from, to, gaps)) {
         pieces.push({
           box: {
             x: x - half,

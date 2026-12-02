@@ -4,12 +4,14 @@ import { clone } from "./clone";
 import { randomSpot } from "./crew";
 import { eachDoor, eachRoom, roomArea, SIDE_ROOM_IDS, type DoorId, type RoomId } from "./deck";
 import { dockedDrones, type Drone } from "./drones";
+import { isOutside, startExpedition, type Eva, type Expedition } from "./expedition";
 import { checkFailure } from "./failure";
 import { nextFloat, nextInt, pick, toSeed, type RngSource } from "./rng";
 import type { Person, Resources, Ship } from "./ship";
 import { TICKS_PER_SECOND } from "./step";
 
-export type Activity = "idle" | "walking" | "eating" | "sleeping" | "working" | "fleeing";
+// "eva": outside the ship, or walking to the airlock to leave (CrewMember.eva).
+export type Activity = "idle" | "walking" | "eating" | "sleeping" | "working" | "fleeing" | "eva";
 
 export type CrewMember = Person & {
   alive: boolean;
@@ -25,6 +27,8 @@ export type CrewMember = Person & {
   target: { roomId: RoomId; x: number; y: number } | null;
   // Consecutive ticks in a room without breathable air; death at 100 (10 s).
   ticksWithoutAir: number;
+  // Set from launch until the member is back aboard or dies outside.
+  eva: Eva | null;
 };
 
 export type Breach = {
@@ -55,7 +59,12 @@ export type Watch = {
   // Each bay's power switch (toggleModulePower); endWatch hands it back.
   modulePower: Record<BayId, boolean>;
   drones: Drone[];
-  breach: Breach;
+  // A breach watch has a breach; an expedition watch has an expedition
+  // instead. Never both, never neither.
+  breach: Breach | null;
+  expedition: Expedition | null;
+  // Copied from the Ship; set when EVA crew bring a probe's record aboard.
+  recoveredRecord: boolean;
   failure: Failure | null;
 };
 
@@ -64,6 +73,10 @@ const BREACH_LATEST_TICK = 90 * TICKS_PER_SECOND;
 const STARTING_NEED_MAX = 0.6;
 
 export function startWatch(ship: Ship, seed: number): Watch {
+  if (ship.expedition !== null && ship.breachedRoom !== null) {
+    throw new Error("an expedition watch can't carry a breach");
+  }
+
   const carried = clone(ship);
   const normalisedSeed = toSeed(seed);
   const source: RngSource = { rng: normalisedSeed };
@@ -72,20 +85,21 @@ export function startWatch(ship: Ship, seed: number): Watch {
     air: roomArea(roomId),
   }));
 
-  // A breach sealed but never patched is this watch's crisis, already airless;
-  // otherwise one is scheduled at a seeded time and room.
+  // An expedition watch has no breach. Otherwise a breach sealed but never
+  // patched is this watch's crisis, already airless, or one is scheduled at a
+  // seeded time and room.
   const carriedBreach = carried.breachedRoom;
-  let breach: Breach;
+  let breach: Breach | null = null;
 
-  if (carriedBreach === null) {
+  if (carriedBreach !== null) {
+    breach = { roomId: carriedBreach, startTick: 0, patched: false };
+    rooms[carriedBreach].air = 0;
+  } else if (carried.expedition === null) {
     breach = {
       roomId: pick(source, SIDE_ROOM_IDS),
       startTick: nextInt(source, BREACH_EARLIEST_TICK, BREACH_LATEST_TICK),
       patched: false,
     };
-  } else {
-    breach = { roomId: carriedBreach, startTick: 0, patched: false };
-    rooms[carriedBreach].air = 0;
   }
 
   const startingRooms: RoomId[] = [];
@@ -120,6 +134,7 @@ export function startWatch(ship: Ship, seed: number): Watch {
       route: [],
       target: null,
       ticksWithoutAir: 0,
+      eva: null,
     });
   }
 
@@ -136,8 +151,16 @@ export function startWatch(ship: Ship, seed: number): Watch {
     modulePower: carried.modulePower,
     drones: dockedDrones(),
     breach,
+    expedition: null,
+    recoveredRecord: carried.recoveredRecord,
     failure: null,
   };
+
+  // Rolled after the crew, so a breach watch's draws keep their order.
+  if (carried.expedition !== null) {
+    watch.expedition = startExpedition(source, carried.expedition);
+    watch.rng = source.rng;
+  }
 
   // A ship handed over with nobody alive or no air starts already failed.
   checkFailure(watch);
@@ -145,17 +168,21 @@ export function startWatch(ship: Ship, seed: number): Watch {
   return watch;
 }
 
-// End watch is offered only when the run hasn't failed and the breach is sealed
-// or patched. It reads the latest snapshot, commands issued since the last tick
-// included.
+// End watch is offered only when the run hasn't failed, the breach (if any) is
+// sealed or patched and nobody alive is outside. It reads the latest snapshot,
+// commands issued since the last tick included.
 export function canEndWatch(watch: Watch): boolean {
-  return watch.failure === null && isBreachResolved(watch);
+  if (watch.failure !== null || !isBreachResolved(watch)) {
+    return false;
+  }
+
+  return !watch.crew.some((member) => member.alive && isOutside(member));
 }
 
 export function endWatch(watch: Watch): Ship {
   if (!canEndWatch(watch)) {
     throw new Error(
-      "endWatch needs a watch that hasn't failed and whose breach is sealed or patched",
+      "endWatch needs a watch that hasn't failed, whose breach is sealed or patched and with nobody alive outside",
     );
   }
 
@@ -167,10 +194,10 @@ export function endWatch(watch: Watch): Ship {
     }
   }
 
-  let breachedRoom: RoomId | null = watch.breach.roomId;
+  let breachedRoom: RoomId | null = null;
 
-  if (watch.breach.patched) {
-    breachedRoom = null;
+  if (watch.breach !== null && !watch.breach.patched) {
+    breachedRoom = watch.breach.roomId;
   }
 
   return clone({
@@ -182,5 +209,8 @@ export function endWatch(watch: Watch): Ship {
     breachedRoom,
     bays: watch.bays,
     modulePower: watch.modulePower,
+    // An expedition lasts one watch.
+    expedition: null,
+    recoveredRecord: watch.recoveredRecord,
   });
 }

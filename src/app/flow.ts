@@ -68,8 +68,8 @@ export function parseRunSeed(search: string): number | null {
 }
 
 // The feedstock a run starts with from `?feedstock=`: a whole nonnegative
-// number written in digits only, else 0. A dev lever to try refits before
-// expeditions bring feedstock in; the app reads it only under `pnpm dev`.
+// number written in digits only, else 0. A dev lever to try refits without
+// playing an expedition first; the app reads it only under `pnpm dev`.
 export function parseFeedstock(search: string): number {
   const requested = new URLSearchParams(search).get("feedstock") ?? "";
   const feedstock = Number(requested);

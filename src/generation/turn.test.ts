@@ -18,6 +18,7 @@ import { FULL_ARCHIVE, type Archive, type ArchiveRecordId } from "./archive";
 import { evenCurriculum, type Curriculum } from "./curriculum";
 import { isTeachable, teachingSources } from "./teaching";
 import { deathOdds, passGeneration, TARGET_CREW, type TurnChoices, type TurnOutcome } from "./turn";
+import { breachOf } from "../sim/testing";
 
 const KEEP_THREE: ArchiveRecordId[] = ["manual:engineering", "manual:medicine", "earth-culture"];
 
@@ -437,13 +438,13 @@ describe("passGeneration", () => {
 
     watch = issue(watch, { type: "toggleRoomPower", roomId: "galley" });
 
-    for (const door of doorsOf(watch.breach.roomId)) {
+    for (const door of doorsOf(breachOf(watch).roomId)) {
       watch = issue(watch, { type: "toggleDoor", doorId: door.id });
     }
 
     const ended = endWatch(watch);
 
-    expect(ended.breachedRoom).toBe(watch.breach.roomId);
+    expect(ended.breachedRoom).toBe(breachOf(watch).roomId);
     expect(ended.roomPower.galley).toBe(false);
     expect(Object.values(ended.doorOpen)).toContain(false);
 
@@ -456,7 +457,7 @@ describe("passGeneration", () => {
     expect(outcome.ship.resources).toEqual(ended.resources);
     expect(next.failure).toBeNull();
     expect(breachStatus(next)).toBe("pending");
-    expect(next.breach.startTick).toBeGreaterThan(0);
+    expect(breachOf(next).startTick).toBeGreaterThan(0);
   });
 
   // Plays a watch from the ship to its breach, seals it and ends the watch.
@@ -466,7 +467,7 @@ describe("passGeneration", () => {
 
     // Each step must advance, so a watch that fails early (and stops changing)
     // fails here instead of looping forever.
-    while (watch.tick < started.breach.startTick) {
+    while (watch.tick < breachOf(started).startTick) {
       const next = step(watch);
 
       expect(next.tick).toBe(watch.tick + 1);
@@ -476,7 +477,7 @@ describe("passGeneration", () => {
     expect(watch.failure).toBeNull();
     expect(breachStatus(watch)).toBe("venting");
 
-    for (const door of doorsOf(watch.breach.roomId)) {
+    for (const door of doorsOf(breachOf(watch).roomId)) {
       watch = issue(watch, { type: "toggleDoor", doorId: door.id });
     }
 
@@ -558,14 +559,14 @@ describe("passGeneration", () => {
     const started = startWatch(ship, 1011);
     let watch = started;
 
-    while (watch.tick < started.breach.startTick) {
+    while (watch.tick < breachOf(started).startTick) {
       const next = step(watch);
 
       expect(next.tick).toBe(watch.tick + 1);
       watch = next;
     }
 
-    for (const door of doorsOf(watch.breach.roomId)) {
+    for (const door of doorsOf(breachOf(watch).roomId)) {
       watch = issue(watch, { type: "toggleDoor", doorId: door.id });
     }
 

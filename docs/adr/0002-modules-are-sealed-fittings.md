@@ -16,3 +16,7 @@ A module is a room in the ship's fiction (the glossary calls it "a buildable roo
 ## Update (2026-12-02): drawing modules have a power switch
 
 Refits (slice D3) added a switch for each built module that draws power, the hydroponics bay and the air scrubber, so the player can save fuel. It is held like a room's: `Ship.modulePower` starts on, a watch copies it, `toggleModulePower` flips it at once, `endWatch` carries it and the generation turn switches every module back on. A module runs only while it is switched on and the reactor has fuel. The school and archive vault draw nothing and have no switch; their effects belong to the generation turn and need no fuel. The sealed-fitting decision stands: a switch changes only power and resources, never the room and door network.
+
+## Update (2026-12-02): EVA leaves through the airlock, not a bay
+
+Expeditions (slice D4) send crew outside the hull, and they leave through an airlock on the corridor's east wall (docs/adr/0003), not through a bay. Crew still never enter a bay, and the bays stay outside the room and door network.

@@ -1,10 +1,15 @@
 import { describe, expect, test } from "vitest";
 
-import { FULL_ARCHIVE, type Archive } from "../generation/archive";
+import { FULL_ARCHIVE, keepCount, type Archive } from "../generation/archive";
 import { evenCurriculum } from "../generation/curriculum";
-import { passGeneration } from "../generation/turn";
+import { expeditionOffers } from "../generation/expedition";
+import { passGeneration, type TurnChoices } from "../generation/turn";
 import {
+  canCoverTeam,
+  canEndWatch,
+  canLaunchEva,
   createShip,
+  EXPEDITION_FUEL_COST,
   doorsOf,
   endWatch,
   issue,
@@ -26,17 +31,18 @@ import {
   type TurnScreen,
   type WatchScreen,
 } from "./flow";
+import { breachOf } from "../sim/testing";
 
 // Plays a watch to its breach, seals it and ends it, like a player closing the
 // breached room's doors.
 function sealAndEnd(screen: WatchScreen): Ship {
   let watch = startWatch(screen.ship, screen.seed);
 
-  while (watch.failure === null && watch.tick < watch.breach.startTick) {
+  while (watch.failure === null && watch.tick < breachOf(watch).startTick) {
     watch = step(watch);
   }
 
-  for (const door of doorsOf(watch.breach.roomId)) {
+  for (const door of doorsOf(breachOf(watch).roomId)) {
     if (watch.doors[door.id].open) {
       watch = issue(watch, { type: "toggleDoor", doorId: door.id });
     }
@@ -55,6 +61,89 @@ function failureOf(watch: Watch): Failure {
 
   return watch.failure;
 }
+
+// Keeps the first records the keep rule allows.
+function keepFirst(turn: TurnScreen): TurnChoices {
+  return {
+    curriculum: evenCurriculum(),
+    kept: turn.archive.slice(0, keepCount(turn.archive, turn.ship.bays)),
+  };
+}
+
+function stepUntil(watch: Watch, isDone: (current: Watch) => boolean): Watch {
+  let current = watch;
+
+  for (let count = 0; count < 10_000 && !isDone(current); count += 1) {
+    current = step(current);
+  }
+
+  expect(isDone(current)).toBe(true);
+
+  return current;
+}
+
+describe("the full loop with an expedition", () => {
+  test("offer, choice charged, expedition watch, launch, a covered hit, recall, haul spent next turn", () => {
+    // Run 11's first turn offers a debris field (the recorded browser route).
+    let watchScreen = startRun(11);
+    const turn1 = afterWatch(watchScreen, sealAndEnd(watchScreen));
+
+    expect(expeditionOffers(turn1.seed)).toContain("debris-field");
+
+    const outcome = passGeneration(
+      turn1.ship,
+      turn1.archive,
+      { ...keepFirst(turn1), expedition: "debris-field" },
+      turn1.seed,
+    );
+
+    expect(outcome.ship.resources.fuel).toBe(turn1.ship.resources.fuel - EXPEDITION_FUEL_COST);
+
+    watchScreen = afterTurn(turn1, outcome);
+
+    let watch = startWatch(watchScreen.ship, watchScreen.seed);
+
+    expect(watch.breach).toBeNull();
+    expect(watch.expedition?.target).toBe("debris-field");
+
+    const team = watch.crew.slice(1, 3).map((member) => member.id);
+
+    watch = stepUntil(watch, (current) => canLaunchEva(current, team));
+    watch = issue(watch, { type: "launchEva", crewIds: team });
+    watch = stepUntil(watch, canCoverTeam);
+    watch = issue(watch, { type: "coverTeam" });
+
+    expect(watch.drones.filter((drone) => drone.task === "cover")).toHaveLength(1);
+
+    watch = stepUntil(watch, (current) => {
+      return (
+        current.crew.reduce((sum, member) => sum + (member.eva?.carried.feedstock ?? 0), 0) >= 30
+      );
+    });
+    watch = issue(watch, { type: "recall" });
+    watch = stepUntil(watch, canEndWatch);
+
+    expect(watch.expedition?.landed.feedstock).toBeGreaterThanOrEqual(30);
+    expect(watch.expedition?.returned).toHaveLength(2);
+    // The covering drone took the sortie's only hit.
+    expect(watch.expedition?.hazards.map((hazard) => hazard.struck)).toEqual(["drone-1"]);
+
+    const turn2 = afterWatch(watchScreen, endWatch(watch));
+
+    expect(turn2.ship.resources.feedstock).toBeGreaterThanOrEqual(30);
+    expect(turn2.ship.expedition).toBeNull();
+
+    const refitted = passGeneration(
+      turn2.ship,
+      turn2.archive,
+      { ...keepFirst(turn2), refit: { bayId: "bay-1", module: "archive-vault" } },
+      turn2.seed,
+    );
+
+    expect(refitted.ship.resources.feedstock).toBe(turn2.ship.resources.feedstock - 30);
+    expect(refitted.refits[0]).toMatchObject({ bayId: "bay-1", module: "archive-vault" });
+  });
+});
 
 describe("startRun", () => {
   test("starts watch 1 on a fresh ship with the full archive", () => {

@@ -112,7 +112,7 @@ export function WatchView(props: WatchViewProps) {
   }
 
   function onReady(app: Application) {
-    const scene = createDeckScene(app, { onCommand });
+    const scene = createDeckScene(app, { onCommand }, current.expedition?.target ?? null);
 
     function frame(ticker: Ticker) {
       const isAdvancing = phase === "running" && !untrack(paused);

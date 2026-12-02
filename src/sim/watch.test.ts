@@ -22,6 +22,7 @@ import {
   type RoomId,
   type Watch,
 } from "./index";
+import { breachOf } from "./testing";
 
 function newWatch(seed = 7): Watch {
   return startWatch(createShip(seed), seed);
@@ -68,7 +69,7 @@ function edit(watch: Watch, change: (draft: Watch) => void): Watch {
 function seal(watch: Watch): Watch {
   let current = watch;
 
-  for (const door of doorsOf(current.breach.roomId)) {
+  for (const door of doorsOf(breachOf(current).roomId)) {
     if (current.doors[door.id].open) {
       current = issue(current, { type: "toggleDoor", doorId: door.id });
     }
@@ -121,8 +122,8 @@ describe("determinism", () => {
   // unchanged into both runs.
   const SEED = 1234;
   const traceSource = newWatch(SEED);
-  const breachTick = traceSource.breach.startTick;
-  const breachDoorId = doorsOf(traceSource.breach.roomId)[0]?.id;
+  const breachTick = breachOf(traceSource).startTick;
+  const breachDoorId = doorsOf(breachOf(traceSource).roomId)[0]?.id;
 
   if (breachDoorId === undefined) {
     throw new Error("the breach room has no door");
@@ -202,7 +203,10 @@ describe("determinism", () => {
 
 describe("breach", () => {
   test("vents its room and, through open doors, the deck", () => {
-    const before = runUntil(newWatch(), (current) => current.tick === current.breach.startTick - 1);
+    const before = runUntil(
+      newWatch(),
+      (current) => current.tick === breachOf(current).startTick - 1,
+    );
 
     expect(breachStatus(before)).toBe("pending");
 
@@ -212,7 +216,7 @@ describe("breach", () => {
     expect(isBreachResolved(start)).toBe(false);
 
     const later = runFor(start, 5 * TICKS_PER_SECOND);
-    const roomId = start.breach.roomId;
+    const roomId = breachOf(start).roomId;
 
     // Open doors keep feeding it, so it settles low rather than at zero.
     expect(pressureOf(later, roomId)).toBeLessThan(0.5);
@@ -223,7 +227,7 @@ describe("breach", () => {
 
   test("sealing stops the deck losing air but leaves the room airless", () => {
     const venting = runFor(atBreach(), 10 * TICKS_PER_SECOND);
-    const roomId = venting.breach.roomId;
+    const roomId = breachOf(venting).roomId;
     let watch = seal(venting);
 
     expect(breachStatus(watch)).toBe("sealed");
@@ -267,7 +271,7 @@ describe("breach", () => {
 
   test("a sealed room below breathable never refills while unpatched", () => {
     let watch = runFor(atBreach(), 3 * TICKS_PER_SECOND);
-    const roomId = watch.breach.roomId;
+    const roomId = breachOf(watch).roomId;
 
     expect(pressureOf(watch, roomId)).toBeLessThan(0.5);
 
@@ -301,7 +305,7 @@ describe("breach", () => {
 
     const recovered = runFor(patched, 30 * TICKS_PER_SECOND);
 
-    expect(pressureOf(recovered, start.breach.roomId)).toBeGreaterThanOrEqual(0.5);
+    expect(pressureOf(recovered, breachOf(start).roomId)).toBeGreaterThanOrEqual(0.5);
 
     const beforeDocking = runFor(patched, 149);
     const docked = step(beforeDocking);
@@ -312,7 +316,7 @@ describe("breach", () => {
 
   test("a sealed breach can be patched with every door closed", () => {
     const sealed = seal(runFor(atBreach(), 10 * TICKS_PER_SECOND));
-    const roomId = sealed.breach.roomId;
+    const roomId = breachOf(sealed).roomId;
 
     expect(canDispatchDrone(sealed)).toBe(true);
 
@@ -333,7 +337,7 @@ describe("breach", () => {
 describe("failure", () => {
   test.each([1, 7, 42])("an ignored breach runs the air out (seed %i)", (seed) => {
     const failed = runUntil(newWatch(seed), (current) => current.failure !== null);
-    const secondsAfterBreach = (failed.tick - failed.breach.startTick) / TICKS_PER_SECOND;
+    const secondsAfterBreach = (failed.tick - breachOf(failed).startTick) / TICKS_PER_SECOND;
 
     expect(failed.failure).toBe("air-out");
     expect(secondsAfterBreach).toBeGreaterThanOrEqual(180);
@@ -354,7 +358,7 @@ describe("failure", () => {
     const venting = runFor(atBreach(), 3 * TICKS_PER_SECOND);
     const trapped = edit(venting, (draft) => {
       for (const member of draft.crew) {
-        placeIn(member, draft.breach.roomId);
+        placeIn(member, breachOf(draft).roomId);
       }
     });
 
@@ -410,7 +414,7 @@ describe("crew", () => {
     const venting = runFor(atBreach(), 3 * TICKS_PER_SECOND);
     const trapped = seal(
       edit(venting, (draft) => {
-        placeIn(memberAt(draft, 0), draft.breach.roomId);
+        placeIn(memberAt(draft, 0), breachOf(draft).roomId);
       }),
     );
 
@@ -655,7 +659,7 @@ describe("between watches", () => {
 
   test("a sealed, unpatched breach carries into the next watch", () => {
     const sealed = seal(runFor(atBreach(), 5 * TICKS_PER_SECOND));
-    const roomId = sealed.breach.roomId;
+    const roomId = breachOf(sealed).roomId;
     const ship = endWatch(sealed);
 
     expect(ship.breachedRoom).toBe(roomId);
@@ -675,7 +679,7 @@ describe("between watches", () => {
       edit(venting, (draft) => {
         const member = memberAt(draft, 0);
 
-        placeIn(member, draft.breach.roomId);
+        placeIn(member, breachOf(draft).roomId);
         member.ticksWithoutAir = 99;
         placeIn(memberAt(draft, 1), "corridor");
       }),
@@ -695,7 +699,7 @@ describe("between watches", () => {
     const enRoute = runFor(issue(sealed, { type: "dispatchDrone" }), 10);
     const ship = endWatch(enRoute);
 
-    expect(ship.breachedRoom).toBe(sealed.breach.roomId);
+    expect(ship.breachedRoom).toBe(breachOf(sealed).roomId);
     expect(startWatch(ship, 3).drones.every((drone) => drone.phase === "docked")).toBe(true);
   });
 
@@ -747,6 +751,63 @@ describe("between watches", () => {
 
     handedOff.resources.fuel = 0;
     expect(sealed).toEqual(kept);
+  });
+});
+
+describe("watch kinds", () => {
+  test("a ship with a target starts an expedition watch with no breach", () => {
+    const watch = startWatch({ ...createShip(7), expedition: "derelict-probe" }, 7);
+
+    expect(watch.breach).toBeNull();
+    expect(watch.expedition?.target).toBe("derelict-probe");
+    expect(watch.expedition?.inRangeTick).toBeGreaterThanOrEqual(200);
+    expect(watch.expedition?.inRangeTick).toBeLessThanOrEqual(400);
+    expect(breachStatus(watch)).toBe("none");
+    expect(isBreachResolved(watch)).toBe(true);
+    expect(watch.crew.every((member) => member.eva === null)).toBe(true);
+  });
+
+  test("when the target comes in range follows the watch seed, from 20 s to 40 s", () => {
+    const ship = { ...createShip(7), expedition: "comet" as const };
+    const ticks = new Set<number>();
+
+    for (let seed = 1; seed <= 20; seed += 1) {
+      const tick = startWatch(ship, seed).expedition?.inRangeTick ?? -1;
+
+      expect(tick).toBeGreaterThanOrEqual(200);
+      expect(tick).toBeLessThanOrEqual(400);
+      ticks.add(tick);
+    }
+
+    // Twenty seeds over a 201-tick window give more than a handful of ticks.
+    expect(ticks.size).toBeGreaterThan(5);
+  });
+
+  test("an expedition watch never breaches", () => {
+    const watch = runFor(startWatch({ ...createShip(7), expedition: "comet" }, 7), 1_000);
+
+    expect(watch.breach).toBeNull();
+    expect(watch.failure).toBeNull();
+    expect(Object.values(watch.rooms).every((room) => room.air > 0)).toBe(true);
+  });
+
+  test("a ship can't carry both a target and a sealed breach", () => {
+    const ship = endWatch(seal(atBreach()));
+
+    expect(ship.breachedRoom).not.toBeNull();
+    expect(() => startWatch({ ...ship, expedition: "comet" }, 7)).toThrow(
+      "an expedition watch can't carry a breach",
+    );
+  });
+
+  test("the target lasts one watch; a recovered record is handed back", () => {
+    const watch = startWatch({ ...createShip(7), expedition: "derelict-probe" }, 7);
+    const ship = endWatch({ ...watch, recoveredRecord: true });
+
+    expect(ship.expedition).toBeNull();
+    expect(ship.recoveredRecord).toBe(true);
+    expect(ship.breachedRoom).toBeNull();
+    expect(endWatch(seal(atBreach())).recoveredRecord).toBe(false);
   });
 });
 

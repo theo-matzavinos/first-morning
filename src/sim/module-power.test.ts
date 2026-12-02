@@ -15,6 +15,7 @@ import {
   type Ship,
   type Watch,
 } from "./index";
+import { breachOf } from "./testing";
 
 // A module's power switch: toggleModulePower, held like a room's.
 const SEED = 1;
@@ -50,14 +51,14 @@ function sealBreach(start: Watch): Watch {
 
   // Each step must advance, so a watch that fails early fails here instead of
   // looping forever on the same snapshot.
-  while (watch.tick < start.breach.startTick) {
+  while (watch.tick < breachOf(start).startTick) {
     const next = step(watch);
 
     expect(next.tick).toBe(watch.tick + 1);
     watch = next;
   }
 
-  for (const door of doorsOf(watch.breach.roomId)) {
+  for (const door of doorsOf(breachOf(watch).roomId)) {
     watch = issue(watch, { type: "toggleDoor", doorId: door.id });
   }
 
@@ -95,7 +96,7 @@ test("a switch applies at once, without a tick, and two toggles restore it", () 
 test("a switched-off scrubber stops refilling and burns its draw less fuel each tick", () => {
   let on = startWatch(SCRUBBER_SHIP, SEED);
   let off = switchOff(on);
-  const breachStart = on.breach.startTick;
+  const breachStart = breachOf(on).startTick;
 
   for (let tick = 1; tick < breachStart; tick += 1) {
     const onBefore = on.resources;
