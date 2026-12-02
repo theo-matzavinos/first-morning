@@ -1,6 +1,7 @@
 import { AIR_RESERVE_CAPACITY } from "./air";
 import { eachBay, type Bay, type BayId } from "./bays";
 import { eachDoor, eachRoom, type DoorId, type RoomId } from "./deck";
+import type { TargetKind } from "./expedition";
 import { nextFloat, nextInt, pick, toSeed, type RngSource } from "./rng";
 
 // The design doc's curriculum subjects; slice 4 teaches the same list.
@@ -52,6 +53,12 @@ export type Ship = {
   // Each bay's power switch, like roomPower. It matters only for a built module
   // that draws power (canSwitchModule).
   modulePower: Record<BayId, boolean>;
+  // The target the ship matched course with in a generation turn: the next
+  // watch is an expedition watch. Never set together with breachedRoom.
+  expedition: TargetKind | null;
+  // A lost archive record EVA crew brought home from a derelict probe; the next
+  // generation turn puts it back in the archive.
+  recoveredRecord: boolean;
 };
 
 const STARTING_CREW = 10;
@@ -116,5 +123,7 @@ export function createShip(seed: number): Ship {
     breachedRoom: null,
     bays: eachBay(() => ({ status: "empty" })),
     modulePower: eachBay(() => true),
+    expedition: null,
+    recoveredRecord: false,
   };
 }

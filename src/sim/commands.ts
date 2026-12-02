@@ -1,8 +1,10 @@
 import type { BayId } from "./bays";
 import { clone } from "./clone";
 import type { DoorId, RoomId } from "./deck";
-import { canDispatchDrone, launchDrone } from "./drones";
+import { canCoverTeam, canDispatchDrone, launchCover, launchDrone } from "./drones";
+import { canLaunchEva, canRecall, launchEva, recallTeam } from "./eva";
 import { canSwitchModule } from "./modules";
+import type { CrewId } from "./ship";
 import type { Watch } from "./watch";
 
 export type Command =
@@ -11,7 +13,13 @@ export type Command =
   // Only a built module that draws power has a switch.
   | { type: "toggleModulePower"; bayId: BayId }
   // The first docked drone heads for the breach.
-  | { type: "dispatchDrone" };
+  | { type: "dispatchDrone" }
+  // The picked crew, 1–3 in order, head out through the airlock: once a watch.
+  | { type: "launchEva"; crewIds: readonly CrewId[] }
+  // The first docked drone heads out to take the next hazard for the team.
+  | { type: "coverTeam" }
+  // Everyone on EVA turns back: once a watch.
+  | { type: "recall" };
 
 // Applies a player's command at once, without time passing, so it works while
 // paused too. A command that can't apply returns the same watch.
@@ -25,6 +33,18 @@ export function issue(watch: Watch, command: Command): Watch {
   }
 
   if (command.type === "toggleModulePower" && !canSwitchModule(watch, command.bayId)) {
+    return watch;
+  }
+
+  if (command.type === "launchEva" && !canLaunchEva(watch, command.crewIds)) {
+    return watch;
+  }
+
+  if (command.type === "coverTeam" && !canCoverTeam(watch)) {
+    return watch;
+  }
+
+  if (command.type === "recall" && !canRecall(watch)) {
     return watch;
   }
 
@@ -52,6 +72,21 @@ export function issue(watch: Watch, command: Command): Watch {
     }
     case "dispatchDrone": {
       launchDrone(draft);
+
+      break;
+    }
+    case "launchEva": {
+      launchEva(draft, command.crewIds);
+
+      break;
+    }
+    case "coverTeam": {
+      launchCover(draft);
+
+      break;
+    }
+    case "recall": {
+      recallTeam(draft);
 
       break;
     }

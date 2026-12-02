@@ -27,11 +27,17 @@ function seedFor(turnNumber: number, offset: number): number {
 }
 
 // Steps until the breach starts, seals it and ends the watch, like a player
-// who closes every door of the breached room; stops at a failure instead.
+// who closes every door of the breached room; stops at a failure instead. An
+// expedition watch ends at once, nobody sent out.
 function playWatch(ship: Ship, seed: number): Ship | Failure {
   let watch = startWatch(ship, seed);
+  const breach = watch.breach;
 
-  while (watch.failure === null && watch.tick < watch.breach.startTick) {
+  if (breach === null) {
+    return watch.failure ?? endWatch(watch);
+  }
+
+  while (watch.failure === null && watch.tick < breach.startTick) {
     watch = step(watch);
   }
 
@@ -39,7 +45,7 @@ function playWatch(ship: Ship, seed: number): Ship | Failure {
     return watch.failure;
   }
 
-  for (const door of doorsOf(watch.breach.roomId)) {
+  for (const door of doorsOf(breach.roomId)) {
     if (watch.doors[door.id].open) {
       watch = issue(watch, { type: "toggleDoor", doorId: door.id });
     }

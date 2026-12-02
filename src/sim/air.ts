@@ -26,12 +26,12 @@ export function isBreathable(watch: Watch, roomId: RoomId): boolean {
 }
 
 export function runAir(draft: Watch, seconds: number): void {
-  const breachRoomId = draft.breach.roomId;
+  const breachRoomId = draft.breach?.roomId ?? null;
   const isBreachVenting = isBreachActive(draft);
 
   // The breached room loses its own air to space until patched, doors or not,
   // and never gets life support, so a sealed breach stays airless.
-  if (isBreachVenting) {
+  if (isBreachVenting && breachRoomId !== null) {
     draft.rooms[breachRoomId].air *= VENT_KEPT_PER_SECOND ** seconds;
   }
 

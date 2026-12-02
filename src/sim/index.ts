@@ -5,12 +5,37 @@ export { breachStatus, isBreachResolved, type BreachStatus } from "./breach";
 export { issue, type Command } from "./commands";
 export { DECK, doorsOf, type DoorId, type DoorLayout, type RoomId, type RoomLayout } from "./deck";
 export {
+  canCoverTeam,
   canDispatchDrone,
   DRONE_PHASE_TICKS,
   type Drone,
   type DroneId,
   type DronePhase,
+  type DroneTask,
 } from "./drones";
+export { canLaunchEva, canRecall } from "./eva";
+export {
+  AIRLOCK,
+  CROSSING_TICKS,
+  EVA_TEAM_MAX,
+  EXPEDITION_FUEL_COST,
+  isInRange,
+  isOutside,
+  isTeamOut,
+  SITE,
+  SITE_SPOTS,
+  SUIT_AIR_TICKS,
+  TARGET_KINDS,
+  TARGETS,
+  type Eva,
+  type EvaPhase,
+  type Expedition,
+  type Hazard,
+  type HazardKind,
+  type Haul,
+  type TargetKind,
+  type TargetSpec,
+} from "./expedition";
 export {
   canSwitchModule,
   isModulePowered,

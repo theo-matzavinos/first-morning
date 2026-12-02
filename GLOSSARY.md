@@ -1,12 +1,42 @@
 # Glossary: First Morning
 
-**Watch**: A real-time play session aboard the ship, built around one crisis. Ends when the player ends it after the crisis resolves, or when the run fails.
+**Watch**: A real-time play session aboard the ship, built around one event: a breach or an expedition. Ends when the player ends it (a breach watch once its breach is sealed or patched; an expedition watch once nobody alive is outside, so crew who died outside don't hold it open), or when the run fails.
 _Avoid_: shift, round
+
+**Breach watch**: A watch built around a breach. Every watch is one unless the generation turn before it chose a target.
+
+**Expedition watch**: A watch built around an expedition instead of a breach: the target comes in range and the player sends crew out on EVA.
+
+**Expedition**: A trip out to a target. The generation turn chooses it and burns fuel to meet the target; the next watch is the expedition watch.
+_Avoid_: mission, away team
+
+**Target**: What an expedition goes out to: a comet, a derelict probe or a debris field, offered in a generation turn and in range during the next watch.
+_Avoid_: objective, destination (the voyage has the destination)
+
+**EVA**: Crew working outside the ship. Up to three are picked and launched once a watch; they leave through the airlock, cross to the target, haul and come back.
+_Avoid_: spacewalk, away team
+
+**Airlock**: The hatch at the corridor's east end where EVA crew leave the ship and come back aboard.
+
+**Suit air**: The air an EVA crew member carries outside. It runs down from the moment they leave the airlock until they are back aboard; at zero they die.
+_Avoid_: oxygen, O2
+
+**Haul**: What EVA crew gather at the target and carry back aboard: feedstock, water ice, or a derelict probe's archive record. Each member carries their own; it lands in the ship's stores when they are back aboard.
+_Avoid_: loot, salvage
+
+**Hazard**: Something at the target that strikes an EVA crew member and costs them suit air: ice fragments at a comet, a live reactor or hull collapse at a derelict probe, drifting debris.
+_Avoid_: accident, event
+
+**Cover**: A drone stationed by the EVA crew. It takes the next hazard in their place, then returns to dock.
+_Avoid_: escort, shield
+
+**Recall**: The order that turns the whole EVA team back: crew outside head for the airlock from where they are, and crew still walking to it stay aboard. Once a watch.
+_Avoid_: retreat, abort
 
 **Generation turn**: The screen between watches where the player sets policy (curriculum, archive), then about 20 years pass: crew age, die, are born and learn skills.
 _Avoid_: time skip (that's only the passing of time within it), interlude
 
-**Archive record**: One stored item in the ship AI's decaying memory: a technical manual for a skill, or a cultural or genealogical record. The player keeps a fixed number each generation turn.
+**Archive record**: One stored item in the ship AI's decaying memory: a technical manual for a skill, or a cultural or genealogical record. The player keeps a fixed number each generation turn. One that is lost can come back as a copy found on a derelict probe.
 _Avoid_: file, memory
 
 **Curriculum**: The share of the next generation's training given to each skill during a generation turn.
@@ -27,10 +57,10 @@ _Avoid_: teacher (that's the role, not the rank), expert
 **Apprentice**: A person born during a generation turn and trained in one skill by its end, if the curriculum gave time to a skill that could be taught; otherwise untrained.
 _Avoid_: kid, student
 
-**Lost skill**: A skill nobody can be taught: no journeyman holds it and its manual is gone from the archive. It never comes back.
+**Lost skill**: A skill nobody can be taught: no journeyman holds it and its manual is gone from the archive. It comes back only if an expedition brings a copy of its manual home and the archive keeps it.
 _Avoid_: forgotten skill
 
-**Drone**: A repair craft that patches a breach from outside the hull. One at a time can be dispatched to the breach.
+**Drone**: A craft that works from outside the hull: in a breach watch it patches the breach, one dispatched at a time; in an expedition watch it covers the EVA team, one at a time.
 
 **Run**: One voyage from a fresh ship until the ship goes quiet: watches and generation turns in turn. Restart begins a new run.
 _Avoid_: game, playthrough

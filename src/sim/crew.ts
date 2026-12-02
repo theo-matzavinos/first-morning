@@ -1,5 +1,6 @@
 import { isBreathable } from "./air";
 import { DECK, otherSide, type RoomId } from "./deck";
+import { AIRLOCK, isOutside } from "./expedition";
 import { routesFrom } from "./pathing";
 import { isRoomPowered } from "./power";
 import { nextFloat, type RngSource } from "./rng";
@@ -8,7 +9,10 @@ import type { Activity, CrewMember, Watch } from "./watch";
 
 // Crew act on their own: they flee unbreathable rooms, and otherwise walk to a
 // room that meets their most urgent need. The player only shapes the ship
-// around them (doors, power, drones).
+// around them (doors, power, drones) and picks who goes on EVA.
+//
+// A member sent on EVA walks to the airlock instead; once past it they are
+// outside (eva.ts) and take no part in anything here.
 
 type Need = "eat" | "sleep" | "work";
 
@@ -50,7 +54,14 @@ export function randomSpot(source: RngSource, roomId: RoomId): Spot {
 
 export function runCrew(draft: Watch, seconds: number): void {
   for (const member of draft.crew) {
-    if (!member.alive) {
+    if (!member.alive || isOutside(member)) {
+      continue;
+    }
+
+    if (member.eva !== null) {
+      walkToAirlock(draft, member, seconds);
+      breathe(draft, member);
+
       continue;
     }
 
@@ -64,6 +75,29 @@ export function runCrew(draft: Watch, seconds: number): void {
 
     breathe(draft, member);
   }
+}
+
+// Needs don't rise on the way; runEva sees them out once they stand at the
+// airlock. A closed door or a room without air on the
+// route leaves them waiting where they are; air lost in their own room makes
+// them drop the order and flee.
+function walkToAirlock(draft: Watch, member: CrewMember, seconds: number): void {
+  if (!isBreathable(draft, member.roomId)) {
+    member.eva = null;
+    goIdle(member);
+    flee(draft, member, seconds);
+
+    return;
+  }
+
+  const route = routesFrom(draft, member.roomId, "routine").get("corridor");
+
+  if (route === undefined) {
+    return;
+  }
+
+  member.route = route;
+  walk(member, AIRLOCK, seconds);
 }
 
 function raiseNeeds(member: CrewMember, seconds: number): void {

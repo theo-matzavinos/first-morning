@@ -16,6 +16,7 @@ import {
   type Watch,
 } from "./index";
 import { runModule } from "./modules";
+import { breachOf } from "./testing";
 
 // Every case runs a ship against the same ship with empty bays (the control),
 // from the same seed, so any difference is the modules'.
@@ -77,7 +78,7 @@ test("a built air scrubber refills the reserve 0.3/s, net 0.1/s after the leak",
     { "bay-2": { status: "built", module: "air-scrubber" } },
     { airReserve: 1_000 },
   );
-  const breachStart = startWatch(ship, SEED).breach.startTick;
+  const breachStart = breachOf(startWatch(ship, SEED)).startTick;
 
   // With full rooms life support draws nothing, so before the breach only the
   // leak and the scrubber move the reserve.
@@ -92,7 +93,7 @@ test("a built air scrubber refills the reserve 0.3/s, net 0.1/s after the leak",
 
 test("an air scrubber tops the reserve up to 1 200 at most, before the leak", () => {
   const ship = shipWith({ "bay-2": { status: "built", module: "air-scrubber" } });
-  const breachStart = startWatch(ship, SEED).breach.startTick;
+  const breachStart = breachOf(startWatch(ship, SEED)).startTick;
 
   runPair(ship, breachStart - 1, (withModules) => {
     expect(withModules.resources.airReserve).toBeCloseTo(1_199.98, 9);

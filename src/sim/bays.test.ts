@@ -16,6 +16,7 @@ import {
   type Watch,
 } from "./index";
 import { routesFrom } from "./pathing";
+import { breachOf } from "./testing";
 
 type Rectangle = { x: number; y: number; width: number; height: number };
 
@@ -39,7 +40,7 @@ function withBays(ship: Ship, bays: Partial<Ship["bays"]>): Ship {
 function toBreach(start: Watch): Watch {
   let watch = start;
 
-  while (watch.tick < start.breach.startTick) {
+  while (watch.tick < breachOf(start).startTick) {
     const next = step(watch);
 
     expect(next.tick).toBe(watch.tick + 1);
@@ -55,7 +56,7 @@ function toBreach(start: Watch): Watch {
 function sealBreach(watch: Watch): Watch {
   let sealed = watch;
 
-  for (const door of doorsOf(sealed.breach.roomId)) {
+  for (const door of doorsOf(breachOf(sealed).roomId)) {
     sealed = issue(sealed, { type: "toggleDoor", doorId: door.id });
   }
 
@@ -181,7 +182,7 @@ test("built modules leave every route unchanged", () => {
   expectSameRoutes("at the start");
 
   // Then with the breach venting and a door closed.
-  const ventingTick = control.breach.startTick + 20;
+  const ventingTick = breachOf(control).startTick + 20;
 
   while (control.tick < ventingTick) {
     const tick = control.tick + 1;
@@ -212,7 +213,7 @@ test("built modules change only resources while no resource runs short", () => {
   const ship = shipWithModules(1);
   let withModules = startWatch(ship, 1);
   let control = startWatch(withoutBays(ship), 1);
-  const breachRoom = control.breach.roomId;
+  const breachRoom = breachOf(control).roomId;
   let hasVented = false;
 
   expect(SIDE_ROOM_IDS).toContain(breachRoom);

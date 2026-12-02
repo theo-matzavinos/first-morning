@@ -2,7 +2,8 @@ import type { Person, SkillKind } from "../sim";
 import type { Archive } from "./archive";
 
 // Only journeymen teach their skill; a manual teaches it slowly. A skill with
-// neither is lost: nobody can be taught it again.
+// neither is lost: nobody can be taught it again, unless an expedition brings a
+// copy of its manual home and the archive keeps it.
 
 export const JOURNEYMAN = 0.5;
 

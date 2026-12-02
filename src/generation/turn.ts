@@ -1,8 +1,17 @@
-import { eachBay, SKILLS, type Person, type Ship, type SkillKind } from "../sim";
+import {
+  eachBay,
+  EXPEDITION_FUEL_COST,
+  SKILLS,
+  type Person,
+  type Ship,
+  type SkillKind,
+  type TargetKind,
+} from "../sim";
 import { eachDoor, eachRoom } from "../sim/deck";
 import { nextFloat, nextInt, pick, toSeed, type RngSource } from "../sim/rng";
 import { FULL_ARCHIVE, keepCount, type Archive, type ArchiveRecordId } from "./archive";
 import { apportion, CURRICULUM_POINTS, type Curriculum } from "./curriculum";
+import { expeditionRefusal, recoverRecord } from "./expedition";
 import { SHIPBORN_NAMES } from "./names";
 import {
   buildCapacity,
@@ -30,6 +39,9 @@ export type TurnChoices = {
   kept: readonly ArchiveRecordId[];
   // At most one new refit a turn; omitted or null starts none.
   refit?: RefitPlan | null;
+  // One of this turn's offered targets, met in the next watch; omitted or null
+  // meets none.
+  expedition?: TargetKind | null;
 };
 
 export type Death = {
@@ -52,6 +64,10 @@ export type TurnOutcome = {
   refits: RefitProgress[];
   // How much of a refit the crew could build this turn, judged at its start.
   capacity: number;
+  // The target chosen this turn, in range during the next watch.
+  expedition: TargetKind | null;
+  // The record a derelict probe's EVA brought home, back in the archive this turn.
+  recovered: ArchiveRecordId | null;
 };
 
 // The chance to die during the turn, by the age the person would reach at its end.
@@ -81,16 +97,25 @@ export function passGeneration(
   choices: TurnChoices,
   seed: number,
 ): TurnOutcome {
-  const nextArchive = validateKept(archive, choices.kept, keepCount(archive, ship.bays));
-  const { refit = null } = choices;
+  // A recovered record is held this turn, so it counts toward the keep rule.
+  const { archive: held, recovered } = recoverRecord(ship, archive, seed);
+  const nextArchive = validateKept(held, choices.kept, keepCount(held, ship.bays));
+  const { refit = null, expedition = null } = choices;
 
   validateCurriculum(choices.curriculum);
   validateRefit(ship, refit);
+  validateExpedition(ship, expedition, seed);
 
   const source: RngSource = { rng: toSeed(seed) };
   // Judged at the turn's start, like teaching: crew who die in the skip still
   // build, and modules finishing this turn work from the next one.
   const teaching = teachingSources(ship.crew, nextArchive);
+  let fuel = ship.resources.fuel;
+
+  if (expedition !== null) {
+    fuel -= EXPEDITION_FUEL_COST;
+  }
+
   const capacity = buildCapacity(ship.crew);
   const built = buildRefits(ship, refit, capacity);
   let manualOnlyRate = MANUAL_ONLY_RATE;
@@ -121,7 +146,7 @@ export function passGeneration(
 
   const forgotten: ArchiveRecordId[] = [];
 
-  for (const record of archive) {
+  for (const record of held) {
     if (!nextArchive.includes(record)) {
       forgotten.push(record);
     }
@@ -131,12 +156,15 @@ export function passGeneration(
     ship: {
       crew: [...survivors, ...born],
       nextCrewNumber: ship.nextCrewNumber + born.length,
-      resources: { ...ship.resources, feedstock: built.feedstock },
+      resources: { ...ship.resources, feedstock: built.feedstock, fuel },
       roomPower: eachRoom(() => true),
       doorOpen: eachDoor(() => true),
       breachedRoom: null,
       bays: built.bays,
       modulePower: eachBay(() => true),
+      expedition,
+      // Consumed: recoverRecord put it back in the archive above.
+      recoveredRecord: false,
     },
     archive: nextArchive,
     died,
@@ -145,6 +173,8 @@ export function passGeneration(
     forgotten,
     refits: built.refits,
     capacity,
+    expedition,
+    recovered,
   };
 }
 
@@ -258,6 +288,18 @@ function validateRefit(ship: Ship, refit: RefitPlan | null): void {
 
   if (reason !== null) {
     throw new Error(`can't refit ${refit.bayId} with the ${refit.module}: ${reason}`);
+  }
+}
+
+function validateExpedition(ship: Ship, expedition: TargetKind | null, seed: number): void {
+  if (expedition === null) {
+    return;
+  }
+
+  const reason = expeditionRefusal(ship, seed, expedition);
+
+  if (reason !== null) {
+    throw new Error(`can't meet the ${expedition}: ${reason}`);
   }
 }
 

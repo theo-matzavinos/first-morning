@@ -1,7 +1,9 @@
 import { createMemo, createSignal, flush, For, onSettled, Show } from "solid-js";
-import { SKILLS, type Person, type Ship, type SkillKind } from "../sim";
+import { SKILLS, type Person, type Ship, type SkillKind, type TargetKind } from "../sim";
 import { keepCount, type Archive, type ArchiveRecordId } from "./archive";
 import { CURRICULUM_POINTS, evenCurriculum, teachablePoints, type Curriculum } from "./curriculum";
+import { expeditionOffers, recoverRecord } from "./expedition";
+import { ExpeditionOffer, ExpeditionReport } from "./expedition-offer";
 import "./generation-turn.css";
 import { hasModule, type RefitPlan } from "./refit";
 import { RefitPanel, RefitReport } from "./refit-panel";
@@ -11,7 +13,7 @@ import { passGeneration, type TurnOutcome } from "./turn";
 export type GenerationTurnProps = {
   // The ship as the last watch left it (endWatch).
   ship: Ship;
-  // The records still held.
+  // The records still held, before any a probe's EVA brought home.
   archive: Archive;
   seed: number;
   onContinue: (next: { ship: Ship; archive: Archive }) => void;
@@ -35,13 +37,20 @@ const RECORD_NAMES: Record<ArchiveRecordId, string> = {
 };
 
 // The screen between watches: the player sets the curriculum, keeps half the
-// archive and may plan a refit, then twenty years pass. Mount one per turn (keyed); it never changes
-// its props and hands the next ship and archive back through onContinue.
+// archive and may plan a refit and an expedition, then twenty years pass.
+// Mount one per turn (keyed); it never changes its props and hands the next
+// ship and archive back through onContinue.
 export function GenerationTurn(props: GenerationTurnProps) {
   const [curriculum, setCurriculum] = createSignal<Curriculum>(evenCurriculum());
   const [chosen, setChosen] = createSignal<readonly ArchiveRecordId[]>([]);
   const [outcome, setOutcome] = createSignal<TurnOutcome | null>(null);
   const [refit, setRefit] = createSignal<RefitPlan | null>(null);
+  const [expedition, setExpedition] = createSignal<TargetKind | null>(null);
+  // The archive this turn holds, a recovered record back in it: the same pure
+  // call passGeneration makes. Props never change, so once is enough.
+  const arrival = recoverRecord(props.ship, props.archive, props.seed);
+  const held = arrival.archive;
+  const offers = expeditionOffers(props.seed);
   let chooseHeading: HTMLHeadingElement | undefined;
   let outcomeHeading: HTMLHeadingElement | undefined;
   // Claimed synchronously, so two presses before the host unmounts the screen
@@ -51,23 +60,23 @@ export function GenerationTurn(props: GenerationTurnProps) {
   // Modules built as the turn starts; one finishing in it works from the next.
   const hasSchool = createMemo(() => hasModule(props.ship.bays, "school"));
   const hasVault = createMemo(() => hasModule(props.ship.bays, "archive-vault"));
-  const toKeep = createMemo(() => keepCount(props.archive, props.ship.bays));
+  const toKeep = createMemo(() => keepCount(held, props.ship.bays));
   const vaultNote = createMemo(() => {
     if (!hasVault()) {
       return null;
     }
 
-    if (toKeep() > Math.ceil(props.archive.length / 2)) {
+    if (toKeep() > Math.ceil(held.length / 2)) {
       return "+1 for the archive vault";
     }
 
     return "the archive vault has nothing more to keep";
   });
   // With no more records than room to keep them, nothing is chosen: all stay.
-  const isForced = createMemo(() => props.archive.length <= toKeep());
+  const isForced = createMemo(() => held.length <= toKeep());
   const kept = createMemo(() => {
     if (isForced()) {
-      return props.archive;
+      return held;
     }
 
     return chosen();
@@ -85,7 +94,7 @@ export function GenerationTurn(props: GenerationTurnProps) {
   const unassigned = createMemo(() => CURRICULUM_POINTS - assigned());
   const teachable = createMemo(() => teachablePoints(curriculum(), teaching()));
   // Unteachable before the turn (incoming crew and archive) and after it (the next ship and archive).
-  const lostBefore = createMemo(() => unteachableSkills(props.ship.crew, props.archive));
+  const lostBefore = createMemo(() => unteachableSkills(props.ship.crew, held));
   const lostAfter = createMemo(() => {
     const result = outcome();
 
@@ -168,7 +177,7 @@ export function GenerationTurn(props: GenerationTurnProps) {
       passGeneration(
         props.ship,
         props.archive,
-        { curriculum: curriculum(), kept: kept(), refit: refit() },
+        { curriculum: curriculum(), kept: kept(), refit: refit(), expedition: expedition() },
         props.seed,
       ),
     );
@@ -287,12 +296,15 @@ export function GenerationTurn(props: GenerationTurnProps) {
 
             <fieldset class="turn-archive">
               <legend>
-                Archive · keep {toKeep()} of {props.archive.length}
+                Archive · keep {toKeep()} of {held.length}
                 <Show when={vaultNote()}>{(note) => <> · {note()}</>}</Show>
+                <Show when={arrival.recovered}>
+                  {(record) => <> · Recovered from a derelict probe: {RECORD_NAMES[record()]}</>}
+                </Show>
               </legend>
-              <Show when={props.archive.length > 0} fallback={<p>The archive is empty.</p>}>
+              <Show when={held.length > 0} fallback={<p>The archive is empty.</p>}>
                 <ul>
-                  <For each={props.archive}>
+                  <For each={held}>
                     {(record) => (
                       <li>
                         <label>
@@ -312,11 +324,20 @@ export function GenerationTurn(props: GenerationTurnProps) {
                 </ul>
               </Show>
               <p class="turn-note">
-                The rest of the archive's cells die this turn. What is not kept is gone for good.
+                The rest of the archive's cells die this turn. What is not kept is lost, unless an
+                expedition finds a copy.
               </p>
             </fieldset>
 
             <RefitPanel ship={props.ship} plan={refit()} onPlan={setRefit} />
+
+            <ExpeditionOffer
+              ship={props.ship}
+              seed={props.seed}
+              offers={offers}
+              choice={expedition()}
+              onChoose={setExpedition}
+            />
 
             <div class="turn-actions">
               <Show when={missing()}>{(reason) => <p class="turn-missing">{reason()}</p>}</Show>
@@ -404,6 +425,14 @@ export function GenerationTurn(props: GenerationTurnProps) {
             </Show>
 
             <h2>Archive</h2>
+            <Show when={result().recovered}>
+              {(record) => (
+                <p>
+                  The crew brought a copy of the {RECORD_NAMES[record()]} home from a derelict
+                  probe.
+                </p>
+              )}
+            </Show>
             <Show
               when={result().forgotten.length > 0}
               fallback={<p>Nothing was forgotten this turn.</p>}
@@ -426,6 +455,7 @@ export function GenerationTurn(props: GenerationTurnProps) {
             </p>
 
             <RefitReport refits={result().refits} capacity={result().capacity} />
+            <ExpeditionReport expedition={result().expedition} />
 
             <h2>The crew now ({result().ship.crew.length})</h2>
             <ul class="turn-roster">

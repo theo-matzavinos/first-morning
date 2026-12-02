@@ -16,7 +16,7 @@ import {
 } from "../sim";
 
 const ship = createShip(seed); // 10 crew, full tanks, every door open, every room powered
-let watch = startWatch(ship, seed); // one breach at a seeded room and time (30–90 s in)
+let watch = startWatch(ship, seed); // one breach at a seeded room and time (30–90 s in), or an expedition if ship.expedition is set
 
 watch = issue(watch, { type: "toggleDoor", doorId: "galley-hydroponics" }); // a click: applies now, also while paused
 watch = step(watch); // one tick; TICKS_PER_SECOND ticks per sim-second
@@ -27,12 +27,68 @@ if (canEndWatch(watch)) {
 ```
 
 - `issue` and `step` never change the `Watch` passed in. They return a new one, or the same object when nothing changes (a command that can't apply, a failed watch), so a view can keep the previous snapshot to interpolate.
-- Commands: `toggleDoor`, `toggleRoomPower`, `toggleModulePower`, `dispatchDrone`. A command that can't apply returns the same object.
-- `breachStatus` is `pending`, `venting`, `sealed` (every door of the room closed) or `patched` (a drone repaired it). `canEndWatch` is true once it is sealed or patched and the run hasn't failed.
+- Commands: `toggleDoor`, `toggleRoomPower`, `toggleModulePower`, `dispatchDrone`, and in an expedition watch `launchEva`, `coverTeam` and `recall` (# Expeditions). A command that can't apply returns the same object.
+- `breachStatus` is `pending`, `venting`, `sealed` (every door of the room closed), `patched` (a drone repaired it) or `none` (an expedition watch). `canEndWatch` is true once it is sealed, patched or none, nobody alive is outside, and the run hasn't failed.
 - `watch.failure` is `air-out` (the air reserve is empty) or `crew-dead`; a failed watch no longer changes.
 - `DECK` holds the fixed layout in deck tile coordinates: room rectangles and door points.
-- A `Ship` carries living crew (stable `crew-<n>` ids from `nextCrewNumber`), resources, room power, door settings, a sealed but unpatched breach, its bays and their power switches into the next watch.
-- Resources are fuel, food, water, the air reserve and feedstock. Feedstock starts at 0; nothing in the watch changes it (expeditions bring it in, refits spend it).
+- A `Ship` carries living crew (stable `crew-<n>` ids from `nextCrewNumber`), resources, room power, door settings, a sealed but unpatched breach, its bays and their power switches, the target chosen for the next watch (`expedition`) and whether a probe's record came home (`recoveredRecord`) into the next watch.
+- Resources are fuel, food, water, the air reserve and feedstock. Feedstock starts at 0; only EVA crew landing a haul change it in a watch (refits spend it in the turn).
+
+## Expeditions
+
+```ts
+import {
+  canCoverTeam,
+  canEndWatch,
+  canLaunchEva,
+  canRecall,
+  createShip,
+  isInRange,
+  issue,
+  startWatch,
+  step,
+  TARGETS,
+  type CrewId,
+  type Watch,
+} from "../sim";
+
+// Steps until a predicate holds, the watch fails, or a minute passes.
+function stepUntil(watch: Watch, isReady: (current: Watch) => boolean): Watch {
+  let current = watch;
+
+  for (let ticks = 0; ticks < 600 && current.failure === null && !isReady(current); ticks += 1) {
+    current = step(current);
+  }
+
+  return current;
+}
+
+let watch = startWatch({ ...createShip(1), expedition: "comet" }, 1); // normally set by passGeneration
+watch.breach; // null: an expedition watch has no breach, and never both
+watch.expedition; // { target, inRangeTick, left, recordSearch, launched, recalled, landed, returned, hazards }
+isInRange(watch); // false at tick 0: in range from inRangeTick, 20–40 s in
+
+// A command that can't apply returns the same watch, so wait for its predicate first.
+const team: CrewId[] = ["crew-2", "crew-7"];
+watch = stepUntil(watch, (current) => canLaunchEva(current, team)); // in range, 1–3 distinct living crew aboard
+watch = issue(watch, { type: "launchEva", crewIds: team });
+watch = stepUntil(watch, canCoverTeam); // someone crossing out or working, a docked drone, the slot free
+watch = issue(watch, { type: "coverTeam" }); // a docked drone heads out to take the next hit
+watch.crew[1]?.eva; // null, or { phase: "to-airlock" | "outbound" | "working" | "returning", crossed, suitAir, spot, work, carried }
+watch = stepUntil(watch, (current) => current.crew.some((member) => member.eva?.carried.water));
+if (canRecall(watch)) {
+  watch = issue(watch, { type: "recall" }); // once: everyone on EVA turns back
+}
+watch = stepUntil(watch, canEndWatch); // nobody alive outside
+watch.expedition?.landed; // what came aboard: { feedstock, water }; a probe's record sets watch.recoveredRecord
+```
+
+- A ship with `expedition` set starts an expedition watch: no breach is scheduled, and the target's numbers are rolled after the crew, so a breach watch's draws are exactly as before (`parity.test.ts` replays breach watches against hashes recorded before expeditions). A ship with both a target and a sealed breach throws.
+- Launched crew walk to the `AIRLOCK` on the corridor's east wall over a routine route (a closed door leaves them waiting; air lost in their room makes them drop the order and flee). There they leave the room network (docs/adr/0003): no needs, rooms, doors or breathing apply until they are back.
+- Outside, per tick: they cross to their spot in 15 s (`CROSSING_TICKS`), work there taking one whole unit every `ticksPerUnit` working ticks while the target holds any (feedstock and water by share taken, feedstock first on a tie), roll their target's hazard, and lose one tick of `SUIT_AIR_TICKS` (180 s). A hazard costs `hazardSuitAirSeconds` unless a drone covers them: the covering drone takes the first hit of the tick and heads home. At 0 they die outside, and what they carry is lost.
+- Back aboard, their haul lands in `resources` and `expedition.landed` and they join `expedition.returned`; a probe's record sets `watch.recoveredRecord`, which `endWatch` hands to the turn. A probe holds a record half the time, found by one member after 20–60 member-seconds of work; it is lost if they die.
+- One cover slot: a drone flying out to cover or covering. `canCoverTeam` needs someone crossing out or working and a docked drone. A cover drone goes home once nobody is crossing out or working.
+- `TARGETS` holds each target's haul, pace, hazards and record chance; `EXPEDITION_FUEL_COST` (500) is what the turn burns to meet one.
 
 ## Bays and modules
 
@@ -48,7 +104,7 @@ isModulePowered(watch, "bay-1"); // switchable, switched on, and the reactor has
 ```
 
 - `createShip` gives three empty bays. The generation turn owns `Ship.bays`: `passGeneration` plans refits, advances their progress from 0 to 1 and finishes them (src/generation/README.md). A watch copies it as `watch.bays`, never changes it, and `endWatch` hands it back.
-- Modules are sealed fittings, not rooms in the watch (docs/adr/0002): no door, no air, no breach, and crew never enter a bay. `DECK`, `RoomId` and `DoorId` are unchanged.
+- Modules are sealed fittings, not rooms in the watch (docs/adr/0002): no door, no air, no breach, and crew never enter a bay. `DECK`, `RoomId` and `DoorId` are unchanged; EVA crew leave through the airlock, not a bay.
 - While it is switched on and the reactor has fuel, a built hydroponics bay turns up to 0.05 water a second (what the hydroponics room leaves) into as much food and a built air scrubber refills the air reserve 0.3 a second, up to its 1 200 capacity, before the reserve's leak. Both burn fuel for their draw, which `powerDraw` includes. The school and archive vault draw nothing and do nothing in the watch; their effects belong to the generation turn. Empty and refitting bays do nothing.
 - A built hydroponics bay or air scrubber has a power switch, held like a room's: `ship.modulePower` starts on, `startWatch` copies it to `watch.modulePower`, `toggleModulePower` flips it at once (also while paused or out of fuel), `endWatch` hands back the latest, and the generation turn switches every module back on. An empty or refitting bay, a school and an archive vault have no switch: the command returns the same watch. The reactor room's power button still switches only the reactor room.
 - The hydroponics room and the modules are chosen before the tick's fuel burn, so they still work on the tick the fuel runs out; life support stops on that tick.

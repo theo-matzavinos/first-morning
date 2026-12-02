@@ -171,3 +171,49 @@
 .hud-bays li {
   padding: 2px 0;
 }
+
+.hud-note {
+  margin: 4px 0 6px;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+.hud-wide {
+  width: 100%;
+}
+
+.hud-team {
+  margin: 0 0 6px;
+  padding: 0;
+  font-size: 11px;
+  list-style: none;
+}
+
+.hud-team li {
+  padding: 2px 0;
+}
+
+.hud-team .is-dead {
+  color: var(--alert);
+}
+
+/* A Pick toggle sits at the end of its crew row; "Picked" says it in text. */
+.hud-crew li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.hud-crew .hud-pick {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  align-items: center;
+  color: var(--accent);
+}
+
+.hud-crew .hud-pick button {
+  padding: 1px 6px;
+  font-size: 11px;
+}

@@ -2,6 +2,7 @@ import { runAir } from "./air";
 import { clone } from "./clone";
 import { runCrew } from "./crew";
 import { advanceDrones } from "./drones";
+import { runEva } from "./eva";
 import { checkFailure } from "./failure";
 import { runPower } from "./power";
 import type { Watch } from "./watch";
@@ -23,6 +24,7 @@ export function step(watch: Watch): Watch {
   runPower(draft, SECONDS_PER_TICK);
   runAir(draft, SECONDS_PER_TICK);
   runCrew(draft, SECONDS_PER_TICK);
+  runEva(draft);
   draft.tick += 1;
   checkFailure(draft);
 

@@ -1,4 +1,4 @@
-import { createMemo, For } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
 
 import {
   BAY_IDS,
@@ -7,14 +7,19 @@ import {
   canEndWatch,
   canSwitchModule,
   DECK,
+  EVA_TEAM_MAX,
   isModulePowered,
+  isOutside,
   TICKS_PER_SECOND,
   type Bay,
   type BayId,
   type Command,
+  type CrewId,
+  type CrewMember,
   type Drone,
   type Watch,
 } from "../sim";
+import { EvaPanel, expeditionAnnouncement, hitsAnnounced } from "./eva-panel";
 import { SPEEDS, type Speed } from "./tick-clock";
 
 export type Phase = "running" | "ended" | "failed";
@@ -36,19 +41,97 @@ const DOORS = Object.values(DECK.doors);
 const ROOMS = Object.values(DECK.rooms);
 
 // The sidebar beside the deck: the watch's numbers, time controls, End watch,
-// a button for every deck command (the keyboard path), and the crew.
+// a button for every deck command (the keyboard path), and the crew. An
+// expedition watch shows its target and EVA team where a breach watch shows
+// the breach.
 export function WatchHud(props: HudProps) {
   const isPlayable = () => props.ready && props.phase === "running";
+  // Who the player has picked for the EVA team, in pick order: UI state until
+  // Launch sends it.
+  const [picks, setPicks] = createSignal<readonly CrewId[]>([]);
+  const canPick = (member: CrewMember) => {
+    const expedition = props.watch.expedition;
+
+    return expedition !== null && !expedition.launched && member.alive && member.eva === null;
+  };
+
+  function togglePick(crewId: CrewId): void {
+    setPicks((current) => {
+      if (current.includes(crewId)) {
+        return current.filter((other) => other !== crewId);
+      }
+
+      if (current.length >= EVA_TEAM_MAX) {
+        return current;
+      }
+
+      return [...current, crewId];
+    });
+  }
+
+  // The hits the live region had shown before the sortie ended. Updating it
+  // is idempotent per snapshot, so a re-run of the memo gives the same line.
+  let hitsShown = 0;
+  const liveLine = createMemo(() => {
+    const watch = props.watch;
+
+    if (watch.expedition !== null) {
+      hitsShown = hitsAnnounced(hitsShown, watch, watch.expedition);
+    }
+
+    return announcement(watch, props.phase, hitsShown);
+  });
+
   // A watch's bays never change, but the snapshot does every tick: the list is
   // rebuilt with equal ids, so For keeps each button (and its focus).
   const switchable = createMemo(() =>
     BAY_IDS.filter((bayId) => canSwitchModule(props.watch, bayId)),
   );
 
+  // The crew list, with a Pick toggle on each member who can go on EVA.
+  function crewList() {
+    return (
+      <>
+        <h2 class="hud-heading">Crew</h2>
+        <ul class="hud-crew">
+          <For each={props.watch.crew} keyed={(member) => member.id}>
+            {(member) => (
+              <li class={{ "is-dead": !member().alive }}>
+                <span>
+                  {member().name} · {member().skill?.kind ?? "no trade"} · {placeLine(member())} ·{" "}
+                  {activityLine(member().alive, member().activity)}
+                </span>
+                {/* The label stays "Pick", so its name matches what is shown;
+                      aria-pressed and the "Picked" text carry the state. */}
+                <Show when={canPick(member())}>
+                  <span class="hud-pick">
+                    <Show when={picks().includes(member().id)}>Picked</Show>
+                    <button
+                      type="button"
+                      aria-pressed={pressed(picks().includes(member().id))}
+                      aria-label={`Pick ${member().name} for the EVA team`}
+                      disabled={
+                        !isPlayable() ||
+                        (!picks().includes(member().id) && picks().length >= EVA_TEAM_MAX)
+                      }
+                      onClick={() => togglePick(member().id)}
+                    >
+                      Pick
+                    </button>
+                  </span>
+                </Show>
+              </li>
+            )}
+          </For>
+        </ul>
+      </>
+    );
+  }
+
   return (
     <aside class="hud" aria-label="Watch">
       <p class="hud-announcement" role="status" aria-live="polite" aria-atomic="true">
-        {announcement(props.watch, props.phase)}
+        {liveLine()}
       </p>
 
       <h1 class="hud-title">First Morning</h1>
@@ -78,9 +161,11 @@ export function WatchHud(props: HudProps) {
       <p class="hud-line">
         Crew {livingCrew(props.watch)} / {props.watch.crew.length}
       </p>
-      <p class="hud-line">
-        Breach <strong>{breachLine(props.watch)}</strong>
-      </p>
+      <Show when={props.watch.breach !== null}>
+        <p class="hud-line">
+          Breach <strong>{breachLine(props.watch)}</strong>
+        </p>
+      </Show>
       <p class="hud-line">
         Drones <strong>{props.watch.drones.map(droneLine).join(" · ")}</strong>
       </p>
@@ -114,6 +199,23 @@ export function WatchHud(props: HudProps) {
       >
         End watch
       </button>
+
+      {/* An expedition watch puts the sortie and the crew to pick from first, so
+          they show without scrolling past the ship's controls. */}
+      <Show when={props.watch.expedition}>
+        {(expedition) => (
+          <>
+            <EvaPanel
+              watch={props.watch}
+              expedition={expedition()}
+              playable={isPlayable()}
+              picks={picks()}
+              onCommand={props.onCommand}
+            />
+            {crewList()}
+          </>
+        )}
+      </Show>
 
       {/* Each toggle keeps one name; its state is the description and aria-pressed. */}
       <h2 class="hud-heading">Ship</h2>
@@ -165,13 +267,15 @@ export function WatchHud(props: HudProps) {
             </span>
           </button>
         ))}
-        <button
-          type="button"
-          disabled={!isPlayable() || !canDispatchDrone(props.watch)}
-          onClick={() => props.onCommand({ type: "dispatchDrone" })}
-        >
-          Dispatch drone
-        </button>
+        <Show when={props.watch.breach !== null}>
+          <button
+            type="button"
+            disabled={!isPlayable() || !canDispatchDrone(props.watch)}
+            onClick={() => props.onCommand({ type: "dispatchDrone" })}
+          >
+            Dispatch drone
+          </button>
+        </Show>
       </div>
 
       <h2 class="hud-heading">Bays</h2>
@@ -183,17 +287,7 @@ export function WatchHud(props: HudProps) {
         ))}
       </ul>
 
-      <h2 class="hud-heading">Crew</h2>
-      <ul class="hud-crew">
-        <For each={props.watch.crew} keyed={(member) => member.id}>
-          {(member) => (
-            <li class={{ "is-dead": !member().alive }}>
-              {member().name} · {member().skill?.kind ?? "no trade"} · {member().roomId} ·{" "}
-              {activityLine(member().alive, member().activity)}
-            </li>
-          )}
-        </For>
-      </ul>
+      <Show when={props.watch.expedition === null}>{crewList()}</Show>
     </aside>
   );
 }
@@ -260,12 +354,16 @@ function breachLine(watch: Watch): string {
     return "not yet";
   }
 
+  if (watch.breach === null) {
+    return "none";
+  }
+
   return `${title(watch.breach.roomId)} · ${status}`;
 }
 
 function droneLine(drone: Drone): string {
-  if (drone.phase === "docked") {
-    return "docked";
+  if (drone.phase === "docked" || drone.phase === "covering") {
+    return drone.phase;
   }
 
   return `${drone.phase} ${Math.ceil(drone.ticksLeft / TICKS_PER_SECOND)}s`;
@@ -299,11 +397,24 @@ function moduleState(watch: Watch, bayId: BayId): string {
 }
 
 function activityLine(isAlive: boolean, activity: string): string {
-  if (isAlive) {
-    return activity;
+  if (!isAlive) {
+    return "dead";
   }
 
-  return "dead";
+  if (activity === "eva") {
+    return "on EVA";
+  }
+
+  return activity;
+}
+
+// Past the airlock nobody is in a room.
+function placeLine(member: CrewMember): string {
+  if (isOutside(member)) {
+    return "outside";
+  }
+
+  return member.roomId;
 }
 
 function finalLine(watch: Watch, phase: Phase): string {
@@ -323,11 +434,19 @@ function finalLine(watch: Watch, phase: Phase): string {
 }
 
 // Only the crisis and the end are announced; numbers and the clock never are.
-function announcement(watch: Watch, phase: Phase): string {
+function announcement(watch: Watch, phase: Phase, hitsBeforeEnd: number): string {
   const final = finalLine(watch, phase);
 
   if (final !== "") {
     return final;
+  }
+
+  if (watch.expedition !== null) {
+    return expeditionAnnouncement(watch, watch.expedition, hitsBeforeEnd);
+  }
+
+  if (watch.breach === null) {
+    return "";
   }
 
   const status = breachStatus(watch);
