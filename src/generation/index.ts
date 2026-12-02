@@ -3,6 +3,16 @@
 export { FULL_ARCHIVE, keepCount, type Archive, type ArchiveRecordId } from "./archive";
 export { CURRICULUM_POINTS, evenCurriculum, type Curriculum } from "./curriculum";
 export { GenerationTurn } from "./generation-turn";
+export {
+  buildCapacity,
+  countEngineers,
+  hasModule,
+  moduleRefusal,
+  refitRefusal,
+  type Engineers,
+  type RefitPlan,
+  type RefitProgress,
+} from "./refit";
 export { isTeachable, JOURNEYMAN, teachingSources, type Teaching } from "./teaching";
 export {
   deathOdds,

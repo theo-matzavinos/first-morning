@@ -2,15 +2,25 @@ import { createSignal, Show } from "solid-js";
 
 import { GenerationTurn } from "../generation";
 import { WatchView } from "../watch/watch-view";
-import { afterFail, afterTurn, afterWatch, parseRunSeed, startRun, type Screen } from "./flow";
+import {
+  afterFail,
+  afterTurn,
+  afterWatch,
+  parseFeedstock,
+  parseRunSeed,
+  startRun,
+  type Screen,
+} from "./flow";
 import { ShipWentQuiet } from "./ship-went-quiet";
 
 // The run: watch, generation turn, next watch, until the ship goes quiet.
 // `?seed=<integer>` replays a run's start; otherwise, and on every Restart, the
-// run seed is random.
+// run seed is random. Under `pnpm dev`, `?feedstock=<n>` starts every run,
+// Restart included, with that much feedstock.
 export function App() {
+  const start = { feedstock: devFeedstock() };
   const [screen, setScreen] = createSignal<Screen>(
-    startRun(parseRunSeed(location.search) ?? randomSeed()),
+    startRun(parseRunSeed(location.search) ?? randomSeed(), start),
   );
 
   const watch = () => only(screen(), "watch");
@@ -47,7 +57,7 @@ export function App() {
             failure={current.failure}
             watchNumber={current.number}
             runSeed={current.runSeed}
-            onRestart={() => setScreen(startRun(randomSeed()))}
+            onRestart={() => setScreen(startRun(randomSeed(), start))}
           />
         )}
       </Show>
@@ -66,6 +76,17 @@ function only<Kind extends Screen["kind"]>(
   }
 
   return screen as Extract<Screen, { kind: Kind }>;
+}
+
+// Only the dev server, whatever its NODE_ENV: it gives every module a hot
+// context, and a build sets import.meta.hot to undefined in every mode, so
+// NODE_ENV=development or --mode development can't ship the lever.
+function devFeedstock(): number {
+  if (import.meta.hot === undefined) {
+    return 0;
+  }
+
+  return parseFeedstock(location.search);
 }
 
 function randomSeed(): number {

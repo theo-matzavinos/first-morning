@@ -3,6 +3,8 @@ import { SKILLS, type Person, type Ship, type SkillKind } from "../sim";
 import { keepCount, type Archive, type ArchiveRecordId } from "./archive";
 import { CURRICULUM_POINTS, evenCurriculum, teachablePoints, type Curriculum } from "./curriculum";
 import "./generation-turn.css";
+import { hasModule, type RefitPlan } from "./refit";
+import { RefitPanel, RefitReport } from "./refit-panel";
 import { isTeachable, JOURNEYMAN, teachingSources, type Teaching } from "./teaching";
 import { passGeneration, type TurnOutcome } from "./turn";
 
@@ -32,20 +34,35 @@ const RECORD_NAMES: Record<ArchiveRecordId, string> = {
   "earth-culture": "Earth culture",
 };
 
-// The screen between watches: the player sets the curriculum and keeps half the
-// archive, then twenty years pass. Mount one per turn (keyed); it never changes
+// The screen between watches: the player sets the curriculum, keeps half the
+// archive and may plan a refit, then twenty years pass. Mount one per turn (keyed); it never changes
 // its props and hands the next ship and archive back through onContinue.
 export function GenerationTurn(props: GenerationTurnProps) {
   const [curriculum, setCurriculum] = createSignal<Curriculum>(evenCurriculum());
   const [chosen, setChosen] = createSignal<readonly ArchiveRecordId[]>([]);
   const [outcome, setOutcome] = createSignal<TurnOutcome | null>(null);
+  const [refit, setRefit] = createSignal<RefitPlan | null>(null);
   let chooseHeading: HTMLHeadingElement | undefined;
   let outcomeHeading: HTMLHeadingElement | undefined;
   // Claimed synchronously, so two presses before the host unmounts the screen
   // still hand the next ship over once.
   let isHandedOver = false;
 
-  const toKeep = createMemo(() => keepCount(props.archive));
+  // Modules built as the turn starts; one finishing in it works from the next.
+  const hasSchool = createMemo(() => hasModule(props.ship.bays, "school"));
+  const hasVault = createMemo(() => hasModule(props.ship.bays, "archive-vault"));
+  const toKeep = createMemo(() => keepCount(props.archive, props.ship.bays));
+  const vaultNote = createMemo(() => {
+    if (!hasVault()) {
+      return null;
+    }
+
+    if (toKeep() > Math.ceil(props.archive.length / 2)) {
+      return "+1 for the archive vault";
+    }
+
+    return "the archive vault has nothing more to keep";
+  });
   // With no more records than room to keep them, nothing is chosen: all stay.
   const isForced = createMemo(() => props.archive.length <= toKeep());
   const kept = createMemo(() => {
@@ -151,7 +168,7 @@ export function GenerationTurn(props: GenerationTurnProps) {
       passGeneration(
         props.ship,
         props.archive,
-        { curriculum: curriculum(), kept: kept() },
+        { curriculum: curriculum(), kept: kept(), refit: refit() },
         props.seed,
       ),
     );
@@ -271,6 +288,7 @@ export function GenerationTurn(props: GenerationTurnProps) {
             <fieldset class="turn-archive">
               <legend>
                 Archive · keep {toKeep()} of {props.archive.length}
+                <Show when={vaultNote()}>{(note) => <> · {note()}</>}</Show>
               </legend>
               <Show when={props.archive.length > 0} fallback={<p>The archive is empty.</p>}>
                 <ul>
@@ -297,6 +315,8 @@ export function GenerationTurn(props: GenerationTurnProps) {
                 The rest of the archive's cells die this turn. What is not kept is gone for good.
               </p>
             </fieldset>
+
+            <RefitPanel ship={props.ship} plan={refit()} onPlan={setRefit} />
 
             <div class="turn-actions">
               <Show when={missing()}>{(reason) => <p class="turn-missing">{reason()}</p>}</Show>
@@ -360,7 +380,8 @@ export function GenerationTurn(props: GenerationTurnProps) {
                 <For each={result().born}>
                   {(person) => (
                     <li>
-                      {person.name}, {person.age}, {describeApprentice(person, result().teaching)}
+                      {person.name}, {person.age},{" "}
+                      {describeApprentice(person, result().teaching, hasSchool())}
                     </li>
                   )}
                 </For>
@@ -403,6 +424,8 @@ export function GenerationTurn(props: GenerationTurnProps) {
                 The archive still holds Earth's songs.
               </Show>
             </p>
+
+            <RefitReport refits={result().refits} capacity={result().capacity} />
 
             <h2>The crew now ({result().ship.crew.length})</h2>
             <ul class="turn-roster">
@@ -503,7 +526,11 @@ function apprenticeShare(points: number, teaching: Teaching, teachable: number):
   return `${Math.round((points / teachable) * 100)}%`;
 }
 
-function describeApprentice(person: Person, teaching: Record<SkillKind, Teaching>): string {
+function describeApprentice(
+  person: Person,
+  teaching: Record<SkillKind, Teaching>,
+  hasSchool: boolean,
+): string {
   if (person.skill === null) {
     return "untrained";
   }
@@ -512,6 +539,10 @@ function describeApprentice(person: Person, teaching: Record<SkillKind, Teaching
 
   if (teaching[person.skill.kind].journeymen > 0) {
     return `${person.skill.kind} ${level}, taught by journeymen`;
+  }
+
+  if (hasSchool) {
+    return `${person.skill.kind} ${level}, from the manual, with the school`;
   }
 
   return `${person.skill.kind} ${level}, from the manual alone`;

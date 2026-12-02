@@ -49,6 +49,9 @@ export type Ship = {
   breachedRoom: RoomId | null;
   // What each bay holds; the generation turn writes refits, a watch only reads.
   bays: Record<BayId, Bay>;
+  // Each bay's power switch, like roomPower. It matters only for a built module
+  // that draws power (canSwitchModule).
+  modulePower: Record<BayId, boolean>;
 };
 
 const STARTING_CREW = 10;
@@ -112,5 +115,6 @@ export function createShip(seed: number): Ship {
     doorOpen: eachDoor(() => true),
     breachedRoom: null,
     bays: eachBay(() => ({ status: "empty" })),
+    modulePower: eachBay(() => true),
   };
 }

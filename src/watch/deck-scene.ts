@@ -8,14 +8,20 @@ import {
 } from "pixi.js";
 
 import {
+  BAYS,
   breachStatus,
+  canSwitchModule,
   DECK,
   DRONE_PHASE_TICKS,
+  isModulePowered,
   isRoomPowered,
+  type BayId,
+  type BayLayout,
   type Command,
   type CrewId,
   type CrewMember,
   type DoorLayout,
+  type ModuleKind,
   type RoomLayout,
   type Watch,
 } from "../sim";
@@ -29,12 +35,19 @@ import {
 } from "./projection";
 
 // The deck in placeholder shapes, seen through the tilted camera in
-// projection.ts. Floors lie flat; walls, doors and crew stand on them and are
-// drawn back to front, so whatever is nearer the camera covers what is behind.
+// projection.ts. Floors lie flat; walls, doors, modules and crew stand on them
+// and are drawn back to front, so whatever is nearer the camera covers what is
+// behind.
 
 // In tiles.
 const WALL_HEIGHT = 0.8;
 const WALL_THICKNESS = 0.25;
+// A built module: a low box set back from the room wall behind its bay, so the
+// wall's south face still shows above it.
+const MODULE_HEIGHT = 0.4;
+const MODULE_INSET = 0.4;
+// Each side, so modules in neighbouring bays read as separate boxes.
+const MODULE_SIDE_GAP = 0.15;
 const DOOR_HALF_WIDTH = 0.6;
 const MARKER_HEIGHT = 0.6;
 // How far outside the hull an outbound drone appears.
@@ -43,13 +56,28 @@ const DOOR_HIT_PADDING = 0.15;
 
 // In scene units, before the view is scaled to fit.
 const MARKER_RADIUS = 14;
+const LABEL_PADDING = 3;
 const MARGIN = 0.06;
 const PRIMARY_BUTTON = 0;
+
+const MODULE_COLORS: Record<ModuleKind, number> = {
+  "hydroponics-bay": 0x518766,
+  "air-scrubber": 0x3e8991,
+  school: 0xc49951,
+  "archive-vault": 0xa18cc8,
+};
+
+// Multiplies an unpowered module's colours; opaque, so nothing shows through.
+const UNPOWERED_TINT = 0x6e6e6e;
+const POWERED_TINT = 0xffffff;
 
 const COLORS = {
   floorLit: 0x24414b,
   floorDark: 0x171c24,
   floorAirless: 0x5a2328,
+  bayFloor: 0x12161c,
+  bayEdge: 0x3a4a52,
+  bayHatch: 0x3d474e,
   edge: 0x56747d,
   wallTop: 0x6f8790,
   wallSouth: 0x2e4049,
@@ -79,7 +107,7 @@ export function createDeckScene(
 ): DeckScene {
   const view = new Container();
   const floorLayer = new Container();
-  // Walls, doors and crew, ordered by how far south they stand (zIndex).
+  // Walls, doors, modules and crew, ordered by how far south they stand (zIndex).
   const standingLayer = new Container({ sortableChildren: true });
   const markerLayer = new Container();
 
@@ -230,6 +258,100 @@ export function createDeckScene(
   markerLayer.addChild(breachMarker, droneMarker);
 
   const crewMarkers = new Map<CrewId, Graphics>();
+  // The modules with a power switch, redrawn as it moves. What a bay holds is
+  // fixed for the watch, so the bays are drawn once, from the first snapshot.
+  const switchable = new Map<BayId, Graphics>();
+  let areBaysDrawn = false;
+
+  function addBays(current: Watch) {
+    for (const layout of Object.values(BAYS)) {
+      const bay = current.bays[layout.id];
+
+      if (bay.status === "built") {
+        addModule(layout, bay.module, canSwitchModule(current, layout.id));
+
+        continue;
+      }
+
+      // Empty and refitting bays are floor the crew can't reach: they take no clicks.
+      const floor = new Graphics({ eventMode: "none" });
+
+      floor
+        .poly(projectBox({ ...bayRect(layout), height: 0 }).top)
+        .fill(COLORS.bayFloor)
+        .stroke({ color: COLORS.bayEdge, width: 1.5 });
+
+      let text = `${layout.id} · empty`;
+
+      if (bay.status === "refitting") {
+        text = `${bay.module} · ${Math.round(bay.progress * 100)}%`;
+        hatch(floor, layout);
+      }
+
+      floorLayer.addChild(floor, bayLabel(text, project(layout.x + 0.3, layout.y + 0.3)));
+    }
+  }
+
+  // Hit wherever the box is painted, its outline stroke and corners included:
+  // the body takes the hit and the tap bubbles to the fitting. A module with a
+  // switch toggles it; a school or vault takes the click and does nothing, so
+  // it never falls to the wall behind.
+  function addModule(layout: BayLayout, module: ModuleKind, hasSwitch: boolean) {
+    const box = projectBox({
+      x: layout.x + MODULE_SIDE_GAP,
+      y: layout.y + MODULE_INSET,
+      width: layout.width - MODULE_SIDE_GAP * 2,
+      depth: layout.height - MODULE_INSET,
+      height: MODULE_HEIGHT,
+    });
+    const fitting = new Container({ eventMode: "static", zIndex: layout.y + layout.height });
+    const body = new Graphics({ eventMode: "static" });
+    const color = MODULE_COLORS[module];
+
+    drawBox(body, box, {
+      top: color,
+      south: mixColor(COLORS.floorDark, color, 0.5),
+      side: mixColor(COLORS.floorDark, color, 0.65),
+    });
+    // Round joins: Pixi hit-tests a stroke as its distance to each segment, so a
+    // miter corner would be painted beyond the hit and pass the tap to the wall.
+    body.poly(box.outline).stroke({ color: COLORS.edge, width: 1.5, join: "round" });
+
+    if (hasSwitch) {
+      body.cursor = "pointer";
+      fitting.on("pointertap", onPrimaryTap({ type: "toggleModulePower", bayId: layout.id }));
+      switchable.set(layout.id, body);
+    }
+
+    const corner = project(
+      layout.x + MODULE_SIDE_GAP + 0.3,
+      layout.y + MODULE_INSET + 0.3,
+      MODULE_HEIGHT,
+    );
+
+    const label = bayLabel(module, corner);
+
+    fitting.addChild(body, labelPlate(label), label);
+    standingLayer.addChild(fitting);
+  }
+
+  function drawBays(current: Watch) {
+    if (!areBaysDrawn) {
+      areBaysDrawn = true;
+      addBays(current);
+    }
+
+    // One write per frame: Pixi skips a tint equal to the current one.
+    for (const [bayId, body] of switchable) {
+      let tint = UNPOWERED_TINT;
+
+      if (isModulePowered(current, bayId)) {
+        tint = POWERED_TINT;
+      }
+
+      body.tint = tint;
+    }
+  }
 
   function drawRooms(current: Watch) {
     for (const { room, floor, quad } of rooms) {
@@ -344,6 +466,7 @@ export function createDeckScene(
   return {
     draw(previous, current, alpha) {
       drawRooms(current);
+      drawBays(current);
       drawDoors(current);
       drawBreach(current);
       drawCrew(previous, current, alpha);
@@ -384,6 +507,50 @@ function drawBox(
 
   graphics.poly(box.south).fill(colors.south);
   graphics.poly(box.top).fill(colors.top);
+}
+
+// A dark plate behind a module's name: the roof colours are too light, and a
+// dimmed roof too dark, for the label alone. It takes no clicks; the body does.
+function labelPlate(label: Text): Graphics {
+  return new Graphics({ eventMode: "none" })
+    .roundRect(
+      label.x - LABEL_PADDING,
+      label.y - LABEL_PADDING,
+      label.width + LABEL_PADDING * 2,
+      label.height + LABEL_PADDING * 2,
+      3,
+    )
+    .fill(COLORS.bayFloor);
+}
+
+function bayLabel(text: string, at: { x: number; y: number }): Text {
+  const label = new Text({
+    text,
+    eventMode: "none",
+    style: { fill: COLORS.label, fontFamily: "monospace", fontSize: 13, letterSpacing: 0.7 },
+  });
+
+  label.position.set(at.x, at.y);
+
+  return label;
+}
+
+// Diagonal lines across a bay being built, one a tile apart.
+function hatch(graphics: Graphics, layout: BayLayout) {
+  const { x, y, width, height: depth } = layout;
+
+  for (let offset = 1 - depth; offset < width; offset += 1) {
+    const start = project(x + Math.max(0, offset), y + Math.max(0, -offset));
+    const end = project(x + Math.min(width, offset + depth), y + Math.min(depth, width - offset));
+
+    graphics.moveTo(start.x, start.y).lineTo(end.x, end.y);
+  }
+
+  graphics.stroke({ color: COLORS.bayHatch, width: 1.5 });
+}
+
+function bayRect(bay: BayLayout): { x: number; y: number; width: number; depth: number } {
+  return { x: bay.x, y: bay.y, width: bay.width, depth: bay.height };
 }
 
 function roomRect(room: RoomLayout): { x: number; y: number; width: number; depth: number } {
@@ -594,8 +761,8 @@ function doorReach(door: DoorLayout, shape: DeckBox): DeckBox {
   };
 }
 
-// The whole deck with its walls, and the room an outbound drone needs beyond
-// the north and south hulls.
+// The whole deck with its walls and bays, and the room an outbound drone needs
+// beyond the north and south hulls.
 function deckOutline(): number[] {
   const deck = projectBox({
     x: DECK_EXTENT.x,

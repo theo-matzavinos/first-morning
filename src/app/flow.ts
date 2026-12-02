@@ -67,14 +67,34 @@ export function parseRunSeed(search: string): number | null {
   return toSeed(requested);
 }
 
-export function startRun(seed: number): WatchScreen {
+// The feedstock a run starts with from `?feedstock=`: a whole nonnegative
+// number written in digits only, else 0. A dev lever to try refits before
+// expeditions bring feedstock in; the app reads it only under `pnpm dev`.
+export function parseFeedstock(search: string): number {
+  const requested = new URLSearchParams(search).get("feedstock") ?? "";
+  const feedstock = Number(requested);
+  const isDigits = /^\d+$/.test(requested);
+
+  if (!isDigits || !Number.isSafeInteger(feedstock)) {
+    return 0;
+  }
+
+  return feedstock;
+}
+
+// `feedstock` replaces the ship's starting feedstock (0).
+export function startRun(
+  seed: number,
+  { feedstock = 0 }: { feedstock?: number } = {},
+): WatchScreen {
   const runSeed = toSeed(seed);
+  const ship = createShip(runSeed);
 
   return {
     kind: "watch",
     runSeed,
     number: 1,
-    ship: createShip(runSeed),
+    ship: { ...ship, resources: { ...ship.resources, feedstock } },
     archive: FULL_ARCHIVE,
     seed: watchSeed(runSeed, 1),
   };

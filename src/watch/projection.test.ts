@@ -8,6 +8,12 @@ const center = {
   y: DECK_EXTENT.y + DECK_EXTENT.depth / 2,
 };
 
+describe("DECK_EXTENT", () => {
+  it("takes in the rooms and the bays along the south wall", () => {
+    expect(DECK_EXTENT).toEqual({ x: 0, y: 0, width: 24, depth: 14 });
+  });
+});
+
 describe("project", () => {
   it("puts the deck's centre at the scene origin", () => {
     const origin = project(center.x, center.y);
