@@ -6,6 +6,8 @@ real-time watches and guiding each new generation across the ~20-year turns betw
 
 Work in progress: the playable skeleton is being built.
 
+Play it at https://theo-matzavinos.github.io/first-morning/ (deployed from `main`).
+
 ## Develop
 
 Tested with Node 26 and pnpm 12.
