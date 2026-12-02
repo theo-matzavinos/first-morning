@@ -1,0 +1,162 @@
+/* The generation turn screen. Placeholder look; colours from src/app/theme.css. */
+.generation-turn {
+  height: 100%;
+  overflow: auto;
+  padding: 24px 32px 48px;
+}
+
+.turn-phase {
+  max-width: 960px;
+  margin: 0 auto;
+}
+
+.turn-heading {
+  margin: 0 0 4px;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.turn-heading:focus {
+  outline: none;
+}
+
+.turn-phase h2,
+.turn-phase legend {
+  margin: 20px 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-dim);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.turn-lede,
+.turn-note {
+  color: var(--text-dim);
+}
+
+.turn-columns {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) 2fr;
+  gap: 32px;
+}
+
+.turn-phase fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.turn-phase ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.turn-phase li {
+  padding: 2px 0;
+}
+
+.turn-name {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.turn-curriculum table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.turn-curriculum th,
+.turn-curriculum td {
+  padding: 4px 8px 4px 0;
+  text-align: left;
+  font-weight: normal;
+}
+
+.turn-curriculum thead th {
+  color: var(--text-dim);
+}
+
+.turn-curriculum tr.is-lost td:nth-child(2) {
+  color: #d08770;
+}
+
+.turn-stepper {
+  white-space: nowrap;
+}
+
+.turn-stepper output {
+  display: inline-block;
+  min-width: 2ch;
+  text-align: center;
+}
+
+.turn-phase button {
+  min-width: 28px;
+  padding: 4px 10px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.turn-phase button:disabled,
+.turn-phase button[aria-disabled="true"] {
+  color: var(--text-dim);
+  opacity: 0.5;
+  cursor: default;
+}
+
+.turn-phase button:focus-visible,
+.turn-phase input:focus-visible {
+  outline: 2px solid var(--text-dim);
+  outline-offset: 2px;
+}
+
+.turn-phase .turn-archive {
+  margin-top: 24px;
+}
+
+.turn-archive ul {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px 24px;
+}
+
+.turn-warning {
+  color: #d08770;
+}
+
+.turn-actions {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  justify-content: flex-end;
+  margin-top: 24px;
+}
+
+.turn-missing {
+  margin: 0;
+  color: var(--text-dim);
+}
+
+.turn-primary {
+  padding: 8px 16px;
+}
+
+/* Stack the roster and curriculum when the screen is narrow (or zoomed in). */
+@media (max-width: 900px) {
+  .turn-columns {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .turn-archive ul {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
