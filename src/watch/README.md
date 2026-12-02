@@ -25,7 +25,7 @@ import { WatchView } from "../watch/watch-view";
 
 ## Play
 
-- The deck: click a door to open or close it, a room to switch its power, the breach marker to dispatch a drone. Only the primary mouse button acts.
+- The deck: click a door to open or close it, a room (its floor or the walls that show of it; where a nearer room's back wall covers the floor behind, the nearer room) to switch its power, the breach marker to dispatch a drone. A door takes clicks wherever it is drawn, and a short reach (0.15 tiles) beyond it over the floor in front of and behind it, so a thin door stays easy to hit; any wall that shows, beside a doorway or in front of a door, goes to the room. Only the primary mouse button acts.
 - The sidebar: Pause, 1x/2x/4x and End watch (enabled once the breach is sealed or patched); the Ship section has a button for every door, every room's power and Dispatch drone, so the whole watch can be played from the keyboard.
 - The sidebar shows the seed this watch started from. The app (`src/app/flow.ts`) derives it from the run seed, so it isn't a `?seed=` value: `?seed=<integer>` seeds the whole run, and the quiet screen shows that run seed. What happens after a watch's start depends on the commands issued.
 
@@ -34,4 +34,5 @@ import { WatchView } from "../watch/watch-view";
 - `watch-view.tsx`: owns the watch snapshots, the tick loop and the callbacks.
 - `tick-clock.ts`: the fixed tick, separate from frames (`dueTicks`, `runTicks`).
 - `deck-scene.ts`: the Pixi scene; draws snapshots and reports clicks as commands.
+- `projection.ts`: the fixed camera, top-down with a 3/4 tilt and a mild perspective. `project(x, y, z)` maps a deck point (tiles, `z` up from the floor) to scene units and `projectBox` gives a box's visible faces and outline; everything drawn on the deck, and every hit area, goes through it.
 - `hud.tsx`: the sidebar.
