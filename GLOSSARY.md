@@ -29,3 +29,5 @@ _Avoid_: kid, student
 
 **Lost skill**: A skill nobody can be taught: no journeyman holds it and its manual is gone from the archive. It never comes back.
 _Avoid_: forgotten skill
+
+**Drone**: A repair craft that patches a breach from outside the hull. One at a time can be dispatched to the breach.

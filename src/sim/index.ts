@@ -10,7 +10,7 @@ export {
   type DroneId,
   type DronePhase,
 } from "./drones";
-export { powerDraw } from "./power";
+export { isRoomPowered, powerDraw } from "./power";
 export {
   createShip,
   SKILLS,
