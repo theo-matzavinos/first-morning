@@ -11,12 +11,14 @@ import {
   startRun,
   type Screen,
 } from "./flow";
+import { Epilogue } from "./epilogue";
 import { ShipWentQuiet } from "./ship-went-quiet";
 
-// The run: watch, generation turn, next watch, until the ship goes quiet.
-// `?seed=<integer>` replays a run's start; otherwise, and on every Restart, the
-// run seed is random. Under `pnpm dev`, `?feedstock=<n>` starts every run,
-// Restart included, with that much feedstock.
+// The run: watch, generation turn, next watch, for the voyage's six turns,
+// then the epilogue; or until the ship goes quiet. `?seed=<integer>` replays a
+// run's start; otherwise, and on every Restart or New run, the run seed is
+// random. Under `pnpm dev`, `?feedstock=<n>` starts every run,
+// Restart and New run included, with that much feedstock.
 export function App() {
   const start = { feedstock: devFeedstock() };
   const [screen, setScreen] = createSignal<Screen>(
@@ -26,6 +28,7 @@ export function App() {
   const watch = () => only(screen(), "watch");
   const turn = () => only(screen(), "turn");
   const quiet = () => only(screen(), "quiet");
+  const epilogue = () => only(screen(), "epilogue");
 
   // Each handler builds the next screen from the one it was mounted with, never
   // from screen(), so it can't read a value Solid hasn't committed yet.
@@ -36,6 +39,7 @@ export function App() {
           <WatchView
             ship={current.ship}
             seed={current.seed}
+            number={current.number}
             onEnd={(ship) => setScreen(afterWatch(current, ship))}
             onFail={(failure) => setScreen(afterFail(current, failure))}
           />
@@ -47,6 +51,7 @@ export function App() {
             ship={current.ship}
             archive={current.archive}
             seed={current.seed}
+            number={current.number}
             onContinue={(next) => setScreen(afterTurn(current, next))}
           />
         )}
@@ -58,6 +63,16 @@ export function App() {
             watchNumber={current.number}
             runSeed={current.runSeed}
             onRestart={() => setScreen(startRun(randomSeed(), start))}
+          />
+        )}
+      </Show>
+      <Show when={epilogue()} keyed>
+        {(current) => (
+          <Epilogue
+            ship={current.ship}
+            archive={current.archive}
+            runSeed={current.runSeed}
+            onNewRun={() => setScreen(startRun(randomSeed(), start))}
           />
         )}
       </Show>

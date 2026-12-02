@@ -16,6 +16,7 @@ import {
 import { nextFloat, toSeed } from "../sim/rng";
 import { FULL_ARCHIVE, type Archive, type ArchiveRecordId } from "./archive";
 import { evenCurriculum, type Curriculum } from "./curriculum";
+import { yearsBurn } from "./fuel";
 import { isTeachable, teachingSources } from "./teaching";
 import { deathOdds, passGeneration, TARGET_CREW, type TurnChoices, type TurnOutcome } from "./turn";
 import { breachOf } from "../sim/testing";
@@ -454,7 +455,10 @@ describe("passGeneration", () => {
     expect(outcome.ship.breachedRoom).toBeNull();
     expect(Object.values(outcome.ship.roomPower).every(Boolean)).toBe(true);
     expect(Object.values(outcome.ship.doorOpen).every(Boolean)).toBe(true);
-    expect(outcome.ship.resources).toEqual(ended.resources);
+    expect(outcome.ship.resources).toEqual({
+      ...ended.resources,
+      fuel: ended.resources.fuel - yearsBurn(ended.bays),
+    });
     expect(next.failure).toBeNull();
     expect(breachStatus(next)).toBe("pending");
     expect(breachOf(next).startTick).toBeGreaterThan(0);

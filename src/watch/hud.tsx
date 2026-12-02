@@ -2,6 +2,7 @@ import { createMemo, createSignal, For, Show } from "solid-js";
 
 import {
   BAY_IDS,
+  BRAKING_RESERVE,
   breachStatus,
   canDispatchDrone,
   canEndWatch,
@@ -11,6 +12,7 @@ import {
   isModulePowered,
   isOutside,
   TICKS_PER_SECOND,
+  VOYAGE_TURNS,
   type Bay,
   type BayId,
   type Command,
@@ -26,6 +28,8 @@ export type Phase = "running" | "ended" | "failed";
 
 type HudProps = {
   watch: Watch;
+  // The watch's place in the voyage, 1..VOYAGE_TURNS.
+  number: number;
   phase: Phase;
   // False until the deck is drawn, and for good if the renderer failed.
   ready: boolean;
@@ -36,6 +40,10 @@ type HudProps = {
   onSpeed: (speed: Speed) => void;
   onEndWatch: () => void;
 };
+
+// The bar's full scale: a fresh ship's tank. Nothing refuels, so fuel never
+// passes it.
+const FUEL_BAR_MAX = 10_000;
 
 const DOORS = Object.values(DECK.doors);
 const ROOMS = Object.values(DECK.rooms);
@@ -136,7 +144,7 @@ export function WatchHud(props: HudProps) {
 
       <h1 class="hud-title">First Morning</h1>
       <p class="hud-line">
-        Watch {clock(props.watch.tick)} · Seed {props.watch.seed}
+        Watch {props.number} of {VOYAGE_TURNS} · {clock(props.watch.tick)} · Seed {props.watch.seed}
       </p>
 
       <dl class="hud-resources">
@@ -157,6 +165,17 @@ export function WatchHud(props: HudProps) {
           <dd>{Math.floor(props.watch.resources.airReserve)}</dd>
         </div>
       </dl>
+      {/* The bar is a picture of the line below it, so only the line is read. */}
+      <div
+        class={{ "hud-fuel-bar": true, "is-short": isShort(props.watch.resources.fuel) }}
+        aria-hidden="true"
+      >
+        <div class="hud-fuel-fill" style={{ width: `${barShare(props.watch.resources.fuel)}%` }} />
+        <div class="hud-fuel-reserve" style={{ left: `${barShare(BRAKING_RESERVE)}%` }} />
+      </div>
+      <p class={{ "hud-line": true, "is-short": isShort(props.watch.resources.fuel) }}>
+        {reserveLine(props.watch.resources.fuel)}
+      </p>
 
       <p class="hud-line">
         Crew {livingCrew(props.watch)} / {props.watch.crew.length}
@@ -290,6 +309,50 @@ export function WatchHud(props: HudProps) {
       <Show when={props.watch.expedition === null}>{crewList()}</Show>
     </aside>
   );
+}
+
+// The fuel against the braking reserve, from the raw comparison: a shortfall
+// under one unit still reads as short.
+export function reserveLine(fuel: number): string {
+  const spare = fuel - BRAKING_RESERVE;
+  const reserve = `Braking reserve ${BRAKING_RESERVE}`;
+
+  if (spare === 0) {
+    return `${reserve} · reserve met`;
+  }
+
+  if (spare > 0) {
+    return `${reserve} · ${wholeOrUnderOne(spare)} to spare`;
+  }
+
+  return `${reserve} · ${shortfall(-spare)} short`;
+}
+
+function isShort(fuel: number): boolean {
+  return fuel < BRAKING_RESERVE;
+}
+
+function barShare(fuel: number): number {
+  return Math.min(100, (fuel / FUEL_BAR_MAX) * 100);
+}
+
+// Whole units; a sliver above zero isn't shown as none.
+function wholeOrUnderOne(amount: number): string {
+  if (amount < 1) {
+    return "under 1";
+  }
+
+  return String(Math.floor(amount));
+}
+
+// Rounded up against the floored fuel above it, so the two add up to the
+// reserve; a sliver is "under 1".
+function shortfall(amount: number): string {
+  if (amount < 1) {
+    return "under 1";
+  }
+
+  return String(Math.ceil(amount));
 }
 
 function pressed(isPressed: boolean): "true" | "false" {

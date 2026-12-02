@@ -1,7 +1,16 @@
 import { flush, For, Show } from "solid-js";
 
-import { EXPEDITION_FUEL_COST, TARGETS, type HazardKind, type Ship, type TargetKind } from "../sim";
+import {
+  BRAKING_RESERVE,
+  EXPEDITION_FUEL_COST,
+  TARGETS,
+  type HazardKind,
+  type Ship,
+  type TargetKind,
+} from "../sim";
 import { expeditionRefusal } from "./expedition";
+import { fuelAfterTurn } from "./fuel";
+import { formatFuel } from "./fuel-panel";
 
 // The expedition part of the generation turn: the targets in range this turn
 // and one optional choice in the choose phase, and what was chosen in the
@@ -33,8 +42,6 @@ type ExpeditionOfferProps = {
 };
 
 export function ExpeditionOffer(props: ExpeditionOfferProps) {
-  const fuelLeft = () => props.ship.resources.fuel - EXPEDITION_FUEL_COST;
-
   // Reads lag until Solid flushes, so apply earlier edits before reading.
   function choose(target: TargetKind | null): void {
     flush();
@@ -43,7 +50,9 @@ export function ExpeditionOffer(props: ExpeditionOfferProps) {
 
   return (
     <section class="turn-expedition" aria-labelledby="turn-expedition-heading">
-      <h2 id="turn-expedition-heading">Expedition · {fuelText(props.ship.resources.fuel)} fuel</h2>
+      <h2 id="turn-expedition-heading">
+        Expedition · {formatFuel(props.ship.resources.fuel)} fuel
+      </h2>
       <Show
         when={props.offers.length > 0}
         fallback={<p class="turn-note">No targets in range this turn.</p>}
@@ -78,7 +87,7 @@ export function ExpeditionOffer(props: ExpeditionOfferProps) {
                       />{" "}
                       {capitalise(TARGET_NAMES[target])} · {describeHaul(target)} ·{" "}
                       {describeHazard(target)} · {EXPEDITION_FUEL_COST} fuel
-                      <Show when={reason} fallback={<>, leaves {fuelText(fuelLeft())}</>}>
+                      <Show when={reason} fallback={<>, {describeLeft(props.ship, target)}</>}>
                         {(text) => <> · {text()}</>}
                       </Show>
                     </label>
@@ -88,15 +97,10 @@ export function ExpeditionOffer(props: ExpeditionOfferProps) {
             </For>
           </ul>
         </fieldset>
-        <p class="turn-warning" role="status">
-          <Show when={props.choice !== null && fuelLeft() === 0}>
-            This leaves no fuel: nothing aboard will be powered in the next watch.
-          </Show>
-        </p>
         <p class="turn-note">
-          The fuel is burned when the years pass. The target is in range during the next watch, in
-          place of a breach: send up to three crew out on EVA and call them back before their suit
-          air runs out.
+          The fuel is burned when the years pass, with the years' own burn. The target is in range
+          during the next watch, in place of a breach: send up to three crew out on EVA and call
+          them back before their suit air runs out.
         </p>
       </Show>
     </section>
@@ -151,14 +155,23 @@ function describeHazard(target: TargetKind): string {
   return `${names} about every ${spec.hazardEverySeconds} s each`;
 }
 
-// Whole units, as the watch shows fuel; a sliver above zero isn't shown as
-// none, so the number agrees with the no-fuel warning.
-function fuelText(fuel: number): string {
-  if (fuel > 0 && fuel < 1) {
-    return "under 1";
+// What an offer expeditionRefusal accepts leaves after the turn (the
+// expedition and the years' burn, as passGeneration charges them), and whether
+// that is below the braking reserve or empty. Offers come only before the last
+// turn, so an empty tank always means an unpowered next watch; the warning
+// sits on the option so it shows where the choice is made.
+export function describeLeft(ship: Ship, target: TargetKind): string {
+  const fuel = fuelAfterTurn(ship, target);
+
+  if (fuel === 0) {
+    return "leaves 0 after the years, below the braking reserve: nothing aboard will be powered in the next watch";
   }
 
-  return String(Math.floor(fuel));
+  if (fuel < BRAKING_RESERVE) {
+    return `leaves ${formatFuel(fuel)} after the years, below the braking reserve`;
+  }
+
+  return `leaves ${formatFuel(fuel)} after the years`;
 }
 
 function capitalise(text: string): string {

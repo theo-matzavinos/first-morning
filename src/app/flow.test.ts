@@ -3,6 +3,7 @@ import { describe, expect, test } from "vitest";
 import { FULL_ARCHIVE, keepCount, type Archive } from "../generation/archive";
 import { evenCurriculum } from "../generation/curriculum";
 import { expeditionOffers } from "../generation/expedition";
+import { yearsBurn } from "../generation/fuel";
 import { passGeneration, type TurnChoices } from "../generation/turn";
 import {
   canCoverTeam,
@@ -18,6 +19,7 @@ import {
   type Failure,
   type Ship,
   type Watch,
+  VOYAGE_TURNS,
 } from "../sim";
 import {
   afterFail,
@@ -28,6 +30,7 @@ import {
   startRun,
   turnSeed,
   watchSeed,
+  type Screen,
   type TurnScreen,
   type WatchScreen,
 } from "./flow";
@@ -49,6 +52,17 @@ function sealAndEnd(screen: WatchScreen): Ship {
   }
 
   return endWatch(watch);
+}
+
+// afterTurn for a turn before the last, which always starts the next watch.
+function nextWatch(turn: TurnScreen, next: { ship: Ship; archive: Archive }): WatchScreen {
+  const screen = afterTurn(turn, next);
+
+  if (screen.kind !== "watch") {
+    throw new Error(`expected a watch after turn ${turn.number}, got ${screen.kind}`);
+  }
+
+  return screen;
 }
 
 // Turn 1 of run 5; what it hands over is up to each test.
@@ -97,9 +111,11 @@ describe("the full loop with an expedition", () => {
       turn1.seed,
     );
 
-    expect(outcome.ship.resources.fuel).toBe(turn1.ship.resources.fuel - EXPEDITION_FUEL_COST);
+    expect(outcome.ship.resources.fuel).toBe(
+      turn1.ship.resources.fuel - EXPEDITION_FUEL_COST - yearsBurn(turn1.ship.bays),
+    );
 
-    watchScreen = afterTurn(turn1, outcome);
+    watchScreen = nextWatch(turn1, outcome);
 
     let watch = startWatch(watchScreen.ship, watchScreen.seed);
 
@@ -197,7 +213,7 @@ describe("transitions", () => {
   test("a turn hands its ship and archive to the next watch", () => {
     const turn = afterWatch(startRun(7), sealAndEnd(startRun(7)));
     const next = { ship: createShip(99), archive: ["earth-culture"] as Archive };
-    const watch = afterTurn(turn, next);
+    const watch = nextWatch(turn, next);
 
     expect(watch.kind).toBe("watch");
     expect(watch.number).toBe(2);
@@ -207,7 +223,7 @@ describe("transitions", () => {
     expect(watch.seed).toBe(watchSeed(7, 2));
   });
 
-  test("resources and crew pass through a real turn into the next watch unchanged", () => {
+  test("resources and crew pass through a real turn into the next watch, less the years' fuel", () => {
     const turn = afterWatch(startRun(3), sealAndEnd(startRun(3)));
     const outcome = passGeneration(
       turn.ship,
@@ -218,11 +234,14 @@ describe("transitions", () => {
       },
       turn.seed,
     );
-    const watch = afterTurn(turn, outcome);
+    const watch = nextWatch(turn, outcome);
     const started = startWatch(watch.ship, watch.seed);
 
     expect(started.resources).toEqual(outcome.ship.resources);
-    expect(started.resources).toEqual(turn.ship.resources);
+    expect(started.resources).toEqual({
+      ...turn.ship.resources,
+      fuel: turn.ship.resources.fuel - yearsBurn(turn.ship.bays),
+    });
     expect(started.crew.map((member) => member.id)).toEqual(outcome.ship.crew.map((p) => p.id));
     expect(watch.archive).toEqual(["manual:engineering", "manual:medicine", "earth-culture"]);
 
@@ -234,7 +253,7 @@ describe("transitions", () => {
   });
 
   test("a failed watch becomes the quiet screen with its number and run seed", () => {
-    const watch = afterTurn(TURN_1, { ship: createShip(1), archive: FULL_ARCHIVE });
+    const watch = nextWatch(TURN_1, { ship: createShip(1), archive: FULL_ARCHIVE });
 
     expect(afterFail(watch, "air-out")).toEqual({
       kind: "quiet",
@@ -246,8 +265,8 @@ describe("transitions", () => {
 
   test("the quiet screen names the watch that failed, first or later", () => {
     const watch1 = startRun(9);
-    const watch3 = afterTurn(
-      afterWatch(afterTurn(afterWatch(watch1, watch1.ship), watch1), watch1.ship),
+    const watch3 = nextWatch(
+      afterWatch(nextWatch(afterWatch(watch1, watch1.ship), watch1), watch1.ship),
       watch1,
     );
 
@@ -256,10 +275,82 @@ describe("transitions", () => {
   });
 });
 
+describe("the voyage", () => {
+  test.each([1, 2, 3, 4, 5])("turn %i starts the next watch", (number) => {
+    const turn: TurnScreen = { ...TURN_1, number, seed: turnSeed(5, number) };
+    const next = { ship: createShip(99), archive: FULL_ARCHIVE };
+
+    expect(afterTurn(turn, next)).toEqual({
+      kind: "watch",
+      runSeed: 5,
+      number: number + 1,
+      ship: next.ship,
+      archive: next.archive,
+      seed: watchSeed(5, number + 1),
+    });
+  });
+
+  test("the last turn leads to the epilogue with the outcome's ship and archive", () => {
+    const turn: TurnScreen = { ...TURN_1, number: VOYAGE_TURNS, seed: turnSeed(5, VOYAGE_TURNS) };
+    const next = { ship: createShip(99), archive: ["earth-culture"] as Archive };
+    const epilogue = afterTurn(turn, next);
+
+    expect(epilogue).toEqual({
+      kind: "epilogue",
+      runSeed: 5,
+      ship: next.ship,
+      archive: next.archive,
+    });
+
+    if (epilogue.kind !== "epilogue") {
+      throw new Error("expected the epilogue");
+    }
+
+    expect(epilogue.ship).toBe(next.ship);
+    expect(epilogue.archive).toBe(next.archive);
+  });
+
+  test("a played run reaches the epilogue after six watches and six turns, no seventh watch", () => {
+    let screen: Screen = startRun(5);
+    const watches: number[] = [];
+    let last: Ship | null = null;
+
+    while (screen.kind === "watch") {
+      watches.push(screen.number);
+
+      const turn = afterWatch(screen, sealAndEnd(screen));
+      const outcome = passGeneration(turn.ship, turn.archive, keepFirst(turn), turn.seed);
+
+      last = outcome.ship;
+      screen = afterTurn(turn, outcome);
+    }
+
+    expect(watches).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(screen.kind).toBe("epilogue");
+    expect(screen.kind === "epilogue" && screen.ship).toBe(last);
+  });
+
+  test("a failed sixth watch goes quiet; the deceleration check never runs", () => {
+    const turn5: TurnScreen = { ...TURN_1, number: 5, seed: turnSeed(5, 5) };
+    const watch6 = nextWatch(turn5, {
+      ship: { ...createShip(1), crew: [] },
+      archive: FULL_ARCHIVE,
+    });
+
+    expect(watch6.number).toBe(VOYAGE_TURNS);
+    expect(afterFail(watch6, failureOf(startWatch(watch6.ship, watch6.seed)))).toEqual({
+      kind: "quiet",
+      runSeed: 5,
+      number: 6,
+      failure: "crew-dead",
+    });
+  });
+});
+
 describe("fail routes across a turn", () => {
   test("an all-dead turn starts the next watch failed, crew dead", () => {
     const empty: Ship = { ...createShip(1), crew: [] };
-    const watch = afterTurn(TURN_1, { ship: empty, archive: FULL_ARCHIVE });
+    const watch = nextWatch(TURN_1, { ship: empty, archive: FULL_ARCHIVE });
     const started = startWatch(watch.ship, watch.seed);
 
     expect(afterFail(watch, failureOf(started))).toEqual({
@@ -277,7 +368,7 @@ describe("fail routes across a turn", () => {
       breachedRoom: null,
       resources: { ...fresh.resources, airReserve: 0.01 },
     };
-    const watch = afterTurn(TURN_1, { ship: nearlyOut, archive: FULL_ARCHIVE });
+    const watch = nextWatch(TURN_1, { ship: nearlyOut, archive: FULL_ARCHIVE });
     const started = startWatch(watch.ship, watch.seed);
 
     expect(started.failure).toBeNull();
@@ -298,9 +389,9 @@ describe("seeds", () => {
   test("run 1 follows the replay schedule: ship 1, watch n 1000n + 2, turn n 1000n + 3", () => {
     const watch1 = startRun(1);
     const turn1 = afterWatch(watch1, watch1.ship);
-    const watch2 = afterTurn(turn1, { ship: watch1.ship, archive: watch1.archive });
+    const watch2 = nextWatch(turn1, { ship: watch1.ship, archive: watch1.archive });
     const turn2 = afterWatch(watch2, watch2.ship);
-    const watch3 = afterTurn(turn2, { ship: watch2.ship, archive: watch2.archive });
+    const watch3 = nextWatch(turn2, { ship: watch2.ship, archive: watch2.archive });
 
     expect([watch1.seed, turn1.seed, watch2.seed, turn2.seed, watch3.seed]).toEqual([
       1002, 1003, 2002, 2003, 3002,

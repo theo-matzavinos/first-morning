@@ -1,0 +1,200 @@
+import { describe, expect, test } from "vitest";
+
+import {
+  BRAKING_RESERVE,
+  createShip,
+  decelerationCheck,
+  EXPEDITION_FUEL_COST,
+  type Bay,
+  type BayId,
+  type Ship,
+  type TargetKind,
+} from "../sim";
+import { FULL_ARCHIVE, type ArchiveRecordId } from "./archive";
+import { evenCurriculum } from "./curriculum";
+import { expeditionOffers } from "./expedition";
+import { fuelAfterTurn, moduleYearsBurn, turnFuel, yearsBurn, yearsBurnParts } from "./fuel";
+import { passGeneration, type TurnChoices } from "./turn";
+
+const KEEP_THREE: ArchiveRecordId[] = ["manual:engineering", "manual:medicine", "earth-culture"];
+
+function choices(extra: Partial<TurnChoices> = {}): TurnChoices {
+  return { curriculum: evenCurriculum(), kept: KEEP_THREE, ...extra };
+}
+
+function shipWith({
+  fuel = 10_000,
+  bays = {},
+}: {
+  fuel?: number;
+  bays?: Partial<Record<BayId, Bay>>;
+}): Ship {
+  const ship = createShip(1);
+
+  return {
+    ...ship,
+    resources: { ...ship.resources, fuel },
+    bays: { ...ship.bays, ...bays },
+  };
+}
+
+// The first turn seed from 1 that offers `target`.
+function seedOffering(target: TargetKind): number {
+  for (let seed = 1; seed <= 10_000; seed += 1) {
+    if (expeditionOffers(seed).includes(target)) {
+      return seed;
+    }
+  }
+
+  throw new Error("no seed found");
+}
+
+describe("the years' burn", () => {
+  test("keeps every room running: 40 a unit of draw, 440 a turn", () => {
+    expect(yearsBurn(createShip(1).bays)).toBe(440);
+    expect(yearsBurnParts(createShip(1).bays)).toEqual({ rooms: 440, modules: [], total: 440 });
+  });
+
+  test("adds every built module that draws power, in bay order", () => {
+    const bays = shipWith({
+      bays: {
+        "bay-1": { status: "built", module: "air-scrubber" },
+        "bay-2": { status: "built", module: "school" },
+        "bay-3": { status: "built", module: "hydroponics-bay" },
+      },
+    }).bays;
+
+    expect(yearsBurn(bays)).toBe(640);
+    expect(yearsBurnParts(bays)).toEqual({
+      rooms: 440,
+      modules: [
+        { module: "air-scrubber", fuel: 80 },
+        { module: "hydroponics-bay", fuel: 120 },
+      ],
+      total: 640,
+    });
+  });
+
+  test("a module still refitting adds nothing yet", () => {
+    const bays = shipWith({
+      bays: { "bay-1": { status: "refitting", module: "hydroponics-bay", progress: 0.5 } },
+    }).bays;
+
+    expect(yearsBurn(bays)).toBe(440);
+  });
+
+  test("a module's switch doesn't matter: the years charge what is built", () => {
+    const built = shipWith({ bays: { "bay-1": { status: "built", module: "air-scrubber" } } });
+    const switchedOff = { ...built, modulePower: { ...built.modulePower, "bay-1": false } };
+    const outcome = passGeneration(switchedOff, FULL_ARCHIVE, choices(), 1);
+
+    expect(outcome.yearsBurned).toBe(520);
+    expect(outcome.ship.resources.fuel).toBe(10_000 - 520);
+  });
+
+  test("a module finishing this turn adds from the next turn", () => {
+    const ship = shipWith({
+      bays: { "bay-1": { status: "refitting", module: "air-scrubber", progress: 0.75 } },
+    });
+    const first = passGeneration(ship, FULL_ARCHIVE, choices(), 1);
+
+    expect(first.ship.bays["bay-1"]).toEqual({ status: "built", module: "air-scrubber" });
+    expect(first.yearsBurned).toBe(440);
+
+    const second = passGeneration(
+      first.ship,
+      first.archive,
+      choices({ kept: first.archive.slice(0, 2) }),
+      2,
+    );
+
+    expect(second.yearsBurned).toBe(520);
+  });
+
+  test("a module's price is its draw at the same rate", () => {
+    expect(moduleYearsBurn("hydroponics-bay")).toBe(120);
+    expect(moduleYearsBurn("air-scrubber")).toBe(80);
+    expect(moduleYearsBurn("school")).toBe(0);
+    expect(moduleYearsBurn("archive-vault")).toBe(0);
+  });
+});
+
+describe("a turn's fuel", () => {
+  test("charges the expedition first, then the years", () => {
+    expect(turnFuel(shipWith({ fuel: 6_100 }), "comet")).toEqual({
+      expedition: EXPEDITION_FUEL_COST,
+      years: 440,
+      after: 5_160,
+    });
+    expect(turnFuel(shipWith({ fuel: 6_100 }), null)).toEqual({
+      expedition: 0,
+      years: 440,
+      after: 5_660,
+    });
+  });
+
+  test("the years burn only what is left: a remainder after the expedition dries out", () => {
+    expect(turnFuel(shipWith({ fuel: 700 }), "comet")).toEqual({
+      expedition: 500,
+      years: 200,
+      after: 0,
+    });
+    expect(turnFuel(shipWith({ fuel: 300 }), null)).toEqual({
+      expedition: 0,
+      years: 300,
+      after: 0,
+    });
+    expect(turnFuel(shipWith({ fuel: 0 }), null)).toEqual({ expedition: 0, years: 0, after: 0 });
+  });
+
+  test("passGeneration applies the same rule and reports the years' share", () => {
+    const seed = seedOffering("comet");
+
+    for (const fuel of [10_000, 6_100, 700, 500]) {
+      const ship = shipWith({ fuel });
+      const outcome = passGeneration(ship, FULL_ARCHIVE, choices({ expedition: "comet" }), seed);
+      const expected = turnFuel(ship, "comet");
+
+      expect(outcome.ship.resources.fuel).toBe(expected.after);
+      expect(outcome.ship.resources.fuel).toBe(fuelAfterTurn(ship, "comet"));
+      expect(outcome.yearsBurned).toBe(expected.years);
+    }
+  });
+
+  test("an expedition is still refused below its cost, and exactly its cost leaves none", () => {
+    const seed = seedOffering("comet");
+
+    expect(() =>
+      passGeneration(shipWith({ fuel: 499 }), FULL_ARCHIVE, choices({ expedition: "comet" }), seed),
+    ).toThrow(`needs ${EXPEDITION_FUEL_COST} fuel`);
+
+    const exact = passGeneration(
+      shipWith({ fuel: 500 }),
+      FULL_ARCHIVE,
+      choices({ expedition: "comet" }),
+      seed,
+    );
+
+    expect(exact.ship.resources.fuel).toBe(0);
+    expect(exact.yearsBurned).toBe(0);
+  });
+
+  test("whether the ship can still brake after the turn", () => {
+    const atReserve = passGeneration(
+      shipWith({ fuel: BRAKING_RESERVE + 440 }),
+      FULL_ARCHIVE,
+      choices(),
+      1,
+    );
+    const justBelow = passGeneration(
+      shipWith({ fuel: BRAKING_RESERVE + 439.5 }),
+      FULL_ARCHIVE,
+      choices(),
+      1,
+    );
+
+    expect(atReserve.ship.resources.fuel).toBe(BRAKING_RESERVE);
+    expect(decelerationCheck(atReserve.ship)).toBe("arrived");
+    expect(decelerationCheck(justBelow.ship)).toBe("overshot");
+  });
+});

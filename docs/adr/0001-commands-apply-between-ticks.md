@@ -20,6 +20,10 @@ In the game, a watch the player ends with End watch now goes to a generation tur
 - Crew alive at End watch are handed to the turn alive; whether they reach the next watch is down to the turn's deaths by age. If none survive, the next watch starts failed (crew dead).
 - An unfinished drone's sealed breach is still carried out of the watch by `endWatch`, but the turn repairs it, so in the game's flow it no longer starts the next watch. A caller of the sim API that starts the next watch straight from `endWatch`'s ship still gets it.
 
+## Update (2026-12-02): the turn also burns the years' fuel
+
+The six-turn voyage (slice D5) adds the years' burn: besides an expedition's 500, each generation turn burns 40 fuel per unit of draw of the rooms and the built drawing modules, clamped at 0 (docs/adr/0004). So resources no longer pass through a turn unchanged but for feedstock and an expedition: fuel always falls by the years' burn, or to 0. The rules above still hold for every turn but the last: the next watch only starts with less fuel, and with none nothing is powered. The last turn (`VOYAGE_TURNS`) hands its ship to the deceleration check and the epilogue instead of a watch.
+
 ## Update (2026-12-02): expedition commands follow the same rule
 
 Expedition watches (slice D4) add `launchEva {crewIds}`, `coverTeam` and `recall`. Each applies at once, also while paused, and one that can't apply returns the same watch: a second launch or recall is refused, and two quick taps on Cover send one drone, because the second sees the cover slot taken. Launched crew still walk to the airlock on the next ticks, and a recall turns the team back from where the latest snapshot has them.

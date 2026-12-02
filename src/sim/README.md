@@ -34,6 +34,17 @@ if (canEndWatch(watch)) {
 - A `Ship` carries living crew (stable `crew-<n>` ids from `nextCrewNumber`), resources, room power, door settings, a sealed but unpatched breach, its bays and their power switches, the target chosen for the next watch (`expedition`) and whether a probe's record came home (`recoveredRecord`) into the next watch.
 - Resources are fuel, food, water, the air reserve and feedstock. Feedstock starts at 0; only EVA crew landing a haul change it in a watch (refits spend it in the turn).
 
+## The voyage
+
+```ts
+import { BRAKING_RESERVE, decelerationCheck, VOYAGE_TURNS } from "../sim";
+
+VOYAGE_TURNS; // 6: watches and generation turns 1..6, about 120 years
+decelerationCheck(ship); // "arrived" when ship.resources.fuel >= BRAKING_RESERVE (5000), else "overshot"
+```
+
+- The check runs once, on the ship the sixth generation turn returns, at full precision: 4 999.6 overshoots. `afterTurn` (`src/app/flow.ts`) hands that ship to the epilogue screen, and `writeEpilogue` (`src/app/epilogue.tsx`) runs the check. A watch that fails first ends the run before it. Nothing refuels, so fuel only falls from the fresh ship's 10 000: rooms and modules burn it in a watch, and the generation turn burns the years' burn and any expedition (src/generation/README.md # Fuel).
+
 ## Expeditions
 
 ```ts

@@ -9,6 +9,7 @@ import {
   type ModuleKind,
   type Ship,
 } from "../sim";
+import { moduleYearsBurn } from "./fuel";
 import {
   buildCapacity,
   countEngineers,
@@ -43,6 +44,9 @@ type RefitPanelProps = {
   plan: RefitPlan | null;
   // Called with one whole plan, or null for none, on every choice.
   onPlan: (plan: RefitPlan | null) => void;
+  // On the voyage's last turn no later turn burns fuel for what is built, so
+  // a module's price in fuel isn't shown.
+  isLastTurn: boolean;
 };
 
 export function RefitPanel(props: RefitPanelProps) {
@@ -158,6 +162,9 @@ export function RefitPanel(props: RefitPanelProps) {
                         onChange={() => chooseModule(module)}
                       />{" "}
                       {capitalise(MODULE_NAMES[module])} · {MODULES[module].feedstockCost} feedstock
+                      <Show when={refitFuelNote(module, props.isLastTurn)}>
+                        {(note) => <> · {note()}</>}
+                      </Show>
                       <Show when={reason}>{(text) => <> · {text()}</>}</Show>
                     </label>
                   </li>
@@ -289,4 +296,18 @@ function plural(count: number, one: string, many: string): string {
   }
 
   return many;
+}
+
+// A drawing module's price in fuel, shown where the refit is chosen: what it
+// adds to every later turn's years' burn. None on the last turn, whatever the
+// option's state, since no turn follows to charge it; none for a module that
+// draws nothing.
+export function refitFuelNote(module: ModuleKind, isLastTurn: boolean): string | null {
+  const fuel = moduleYearsBurn(module);
+
+  if (isLastTurn || fuel === 0) {
+    return null;
+  }
+
+  return `+${fuel} fuel a turn, from the turn after it is built`;
 }

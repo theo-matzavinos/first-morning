@@ -62,8 +62,17 @@ _Avoid_: forgotten skill
 
 **Drone**: A craft that works from outside the hull: in a breach watch it patches the breach, one dispatched at a time; in an expedition watch it covers the EVA team, one at a time.
 
-**Run**: One voyage from a fresh ship until the ship goes quiet: watches and generation turns in turn. Restart begins a new run.
+**Run**: One voyage from a fresh ship: watches and generation turns in turn, six of each when the voyage is completed and it ends at the epilogue, fewer when a watch fails first and the ship goes quiet. Restart or New run begins a new run.
 _Avoid_: game, playthrough
+
+**Braking reserve**: The fuel the ship must still hold after the last generation turn to brake at the star. The deceleration check compares fuel against it: at least the reserve, the ship arrives; less, it overshoots.
+_Avoid_: safety margin, minimum fuel
+
+**Years' burn**: The fuel a generation turn burns to keep the rooms and the built modules that draw power running for its twenty years. Fuel only: the years add no food or air.
+_Avoid_: upkeep, maintenance
+
+**Epilogue**: The screen after the last generation turn that tells how the voyage ended: arrived (who landed, the skills, archive and modules they kept) or overshot (the star went by).
+_Avoid_: game over, victory screen
 
 **Feedstock**: Raw mass the ship can build with. Arrives only through expeditions; spent only on refits.
 _Avoid_: materials, resources (resources is the wider set)

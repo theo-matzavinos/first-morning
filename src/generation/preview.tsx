@@ -3,11 +3,14 @@ import { createSignal, onSettled, Show } from "solid-js";
 import "../app/theme.css";
 import {
   createShip,
+  decelerationCheck,
   doorsOf,
   endWatch,
   issue,
   startWatch,
   step,
+  VOYAGE_TURNS,
+  type Ending,
   type Failure,
   type Ship,
 } from "../sim";
@@ -15,7 +18,8 @@ import { toSeed } from "../sim/rng";
 import { FULL_ARCHIVE, GenerationTurn, type Archive } from ".";
 
 // Dev-only page: plays real watches headlessly to a sealed end and mounts a
-// generation turn between them, turn after turn. ?seed=<n> picks the run.
+// generation turn between them, turn after turn, until the voyage's last turn
+// hands over to the deceleration check. ?seed=<n> picks the run.
 
 type Turn = { number: number; ship: Ship; archive: Archive; seed: number };
 
@@ -57,7 +61,25 @@ function playWatch(ship: Ship, seed: number): Ship | Failure {
 function Preview() {
   const [turn, setTurn] = createSignal<Turn | null>(null);
   const [failure, setFailure] = createSignal<Failure | null>(null);
+  const [ending, setEnding] = createSignal<Ending | null>(null);
   let failureMessage: HTMLParagraphElement | undefined;
+  let endingMessage: HTMLParagraphElement | undefined;
+
+  // After the last turn no watch follows: the app shows the epilogue; the
+  // preview only names the check's result.
+  function continueFrom(current: Turn, ship: Ship, archive: Archive): void {
+    if (current.number >= VOYAGE_TURNS) {
+      setTurn(null);
+      setEnding(decelerationCheck(ship));
+      onSettled(() => {
+        endingMessage?.focus();
+      });
+
+      return;
+    }
+
+    begin(current.number + 1, ship, archive);
+  }
 
   function begin(number: number, ship: Ship, archive: Archive): void {
     const ended = playWatch(ship, seedFor(number, 1));
@@ -92,13 +114,21 @@ function Preview() {
           </p>
         )}
       </Show>
+      <Show when={ending()}>
+        {(result) => (
+          <p class="preview-failure" tabindex="-1" ref={(element) => (endingMessage = element)}>
+            The voyage is over: the deceleration check says {result()}.
+          </p>
+        )}
+      </Show>
       <Show when={turn()} keyed>
         {(current) => (
           <GenerationTurn
             ship={current.ship}
             archive={current.archive}
             seed={current.seed}
-            onContinue={(next) => begin(current.number + 1, next.ship, next.archive)}
+            number={current.number}
+            onContinue={(next) => continueFrom(current, next.ship, next.archive)}
           />
         )}
       </Show>
