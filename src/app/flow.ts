@@ -1,9 +1,9 @@
 import { FULL_ARCHIVE, type Archive } from "../generation/archive";
-import { createShip, type Failure, type Ship } from "../sim";
+import { createShip, VOYAGE_TURNS, type Failure, type Ship } from "../sim";
 import { toSeed } from "../sim/rng";
 
-// The run's flow: a watch, then a generation turn, then the next watch, until a
-// watch fails and the ship goes quiet. Pure, so the app holds one Screen and
+// The run's flow: a watch, then a generation turn, then the next watch, for
+// VOYAGE_TURNS turns, then the epilogue; a failed watch ends it early, quiet. Pure, so the app holds one Screen and
 // every transition builds the next one from the screen it leaves.
 
 export type WatchScreen = {
@@ -34,7 +34,16 @@ export type QuietScreen = {
   failure: Failure;
 };
 
-export type Screen = WatchScreen | TurnScreen | QuietScreen;
+// After the last turn: the deceleration check and the epilogue it leads to.
+export type EpilogueScreen = {
+  kind: "epilogue";
+  runSeed: number;
+  // What the last turn's passGeneration returned.
+  ship: Ship;
+  archive: Archive;
+};
+
+export type Screen = WatchScreen | TurnScreen | QuietScreen | EpilogueScreen;
 
 // Each use gets its own stream, as in src/generation/preview.tsx: the ship takes
 // the run seed itself, watch n and turn n offsets 1 and 2 past 1000 n. With
@@ -111,7 +120,15 @@ export function afterWatch(watch: WatchScreen, ship: Ship): TurnScreen {
   };
 }
 
-export function afterTurn(turn: TurnScreen, next: { ship: Ship; archive: Archive }): WatchScreen {
+// The next watch, or after the voyage's last turn the epilogue.
+export function afterTurn(
+  turn: TurnScreen,
+  next: { ship: Ship; archive: Archive },
+): WatchScreen | EpilogueScreen {
+  if (turn.number >= VOYAGE_TURNS) {
+    return { kind: "epilogue", runSeed: turn.runSeed, ship: next.ship, archive: next.archive };
+  }
+
   const number = turn.number + 1;
 
   return {

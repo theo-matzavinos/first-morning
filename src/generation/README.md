@@ -4,21 +4,31 @@ The generation turn between watches: pure, seeded rules and the Solid screen tha
 
 ## Use
 
-Mount one `GenerationTurn` per turn, keyed, with the Ship `endWatch` returned, the archive still held and a seed of its own (not the one `createShip` or the watch used: each restarts the same random stream). The game's host is `src/app/app.tsx` (seeds from `src/app/flow.ts`); the snippet below is the minimal shape.
+Mount one `GenerationTurn` per turn, keyed, with the Ship `endWatch` returned, the archive still held, a seed of its own (not the one `createShip` or the watch used: each restarts the same random stream) and its place in the voyage. The game's host is `src/app/app.tsx`, and `afterTurn` in `src/app/flow.ts` decides what follows a turn: the next watch, or after turn `VOYAGE_TURNS` the epilogue. The snippet below is the minimal shape.
 
 ```tsx
 import { Show } from "solid-js";
 import { GenerationTurn, type Archive } from "../generation";
-import type { Ship } from "../sim";
+import { VOYAGE_TURNS, type Ship } from "../sim";
 
-type Turn = { ship: Ship; archive: Archive; seed: number };
+type Turn = { ship: Ship; archive: Archive; seed: number; number: number };
 
 // The host sets `turn` when a watch ends (the Ship endWatch returned, the archive it
-// carries, FULL_ARCHIVE on the first turn) and clears it when beginWatch starts the next.
+// carries, FULL_ARCHIVE on the first turn) and clears it when it moves on.
 function BetweenWatches(props: {
   turn: Turn | null;
-  beginWatch: (ship: Ship, archive: Archive) => void;
+  beginWatch: (number: number, ship: Ship, archive: Archive) => void;
+  endVoyage: (ship: Ship, archive: Archive) => void;
 }) {
+  // No watch follows the last turn: its outcome goes to the deceleration check.
+  function continueFrom(current: Turn, next: { ship: Ship; archive: Archive }) {
+    if (current.number >= VOYAGE_TURNS) {
+      props.endVoyage(next.ship, next.archive);
+    } else {
+      props.beginWatch(current.number + 1, next.ship, next.archive);
+    }
+  }
+
   return (
     <Show when={props.turn} keyed>
       {(current) => (
@@ -26,9 +36,12 @@ function BetweenWatches(props: {
           ship={current.ship}
           archive={current.archive}
           seed={current.seed}
+          // The turn's place in the voyage, 1..VOYAGE_TURNS: turn 6 offers no target and
+          // its button brakes for the star.
+          number={current.number}
           // next: { ship: Ship; archive: Archive }. Pass the values on: a signal set
           // in this handler still reads its old value until Solid flushes.
-          onContinue={(next) => props.beginWatch(next.ship, next.archive)}
+          onContinue={(next) => continueFrom(current, next)}
         />
       )}
     </Show>
@@ -43,15 +56,20 @@ import {
   evenCurriculum,
   expeditionOffers,
   expeditionRefusal,
-  FULL_ARCHIVE,
   keepCount,
   passGeneration,
+  recoverRecord,
   refitRefusal,
   type RefitPlan,
 } from "../generation";
+import { VOYAGE_TURNS } from "../sim";
 
-// Keep the first 3 records, or 4 with an archive vault built.
-const kept = FULL_ARCHIVE.slice(0, keepCount(FULL_ARCHIVE, ship.bays));
+// `archive` is what the ship carries (FULL_ARCHIVE on the first turn). A record the
+// last watch's EVA crew brought home is held this turn too, so choose from `held`;
+// passGeneration makes the same recoverRecord call itself.
+const { archive: held } = recoverRecord(ship, archive, seed);
+// Keep the first 3 of 6, or one more with an archive vault built.
+const kept = held.slice(0, keepCount(held, ship.bays));
 // Optional. refitRefusal gives null, or why it can't go ahead ("needs 40 feedstock").
 const draft = { bayId: "bay-2", module: "air-scrubber" } as const;
 let refit: RefitPlan | null = null;
@@ -60,18 +78,21 @@ if (refitRefusal(ship, draft) === null) {
   refit = draft;
 }
 
-// Optional too. One of this turn's offers, if the fuel covers it.
-const offers = expeditionOffers(seed); // [] | ["comet"] | ["debris-field", "derelict-probe"]
+// Optional too. One of this turn's offers, if the fuel covers it. The rules don't know
+// the turn's number: on the last turn (number === VOYAGE_TURNS) the caller offers
+// nothing, as the screen does, since no watch follows to meet a target.
+const offers = number < VOYAGE_TURNS ? expeditionOffers(seed) : []; // [] | ["comet"] | ["debris-field", "derelict-probe"]
 const expedition = offers.find((target) => expeditionRefusal(ship, seed, target) === null) ?? null;
 
 const outcome = passGeneration(
   ship,
-  FULL_ARCHIVE,
+  archive,
   { curriculum: evenCurriculum(), kept, refit, expedition },
   seed,
 );
 // { ship, archive, died: { person, ageAtDeath }[], born, teaching, forgotten,
-//   refits: { bayId, module, progress, gained }[], capacity, expedition, recovered }
+//   refits: { bayId, module, progress, gained }[], capacity, expedition, recovered,
+//   yearsBurned }
 ```
 
 ## Refits
@@ -89,17 +110,44 @@ A refit builds one module (`MODULES` in src/sim) into an empty bay. The player p
 A turn may offer targets for the next watch (src/sim/README.md # Expeditions plays it out).
 
 - **Offers.** `expeditionOffers(seed)`: none a quarter of the time, one half the time, two distinct a quarter, from a stream salted off the turn seed, so choosing one changes no death, birth or lesson.
-- **Choice.** At most one, or none. `expeditionRefusal` gives null, "not in range this turn" or "needs 500 fuel"; exactly `EXPEDITION_FUEL_COST` is enough and leaves none (the screen warns that nothing will be powered). `passGeneration` throws the refusal, burns the fuel once and sets `ship.expedition`, so the next watch is an expedition watch.
+- **Choice.** At most one, or none. `expeditionRefusal` gives null, "not in range this turn" or "needs 500 fuel"; exactly `EXPEDITION_FUEL_COST` is enough and leaves none for the years (# Fuel). `passGeneration` throws the refusal, burns the fuel once and sets `ship.expedition`, so the next watch is an expedition watch. The last turn of the voyage offers none: the ship is turning to brake.
 - **A record brought home.** When the last watch's EVA crew carried a derelict probe's record aboard (`ship.recoveredRecord`), `recoverRecord(ship, archive, seed)` picks one of the records the ship has lost, from its own salted stream, and puts it back in archive order. The screen calls it once at mount and `passGeneration` makes the same call, so the keep count, the list, a forced keep, teaching and `forgotten` all include it; the outcome names it in `recovered`. Kept, a recovered manual teaches again; dropped, it is forgotten again.
+
+## Fuel
+
+Every turn burns the years' fuel, and a turn with an expedition burns that first; nothing refuels (docs/adr/0004):
+
+```ts
+import { expeditionRefusal, fuelAfterTurn, passGeneration, yearsBurn } from "../generation";
+
+// A ship with a built hydroponics bay.
+yearsBurn(ship.bays); // 560: 40 × (11 room draw + 3 hydroponics bay)
+
+// Only with no target, or one expeditionRefusal accepts (at least 500 fuel):
+// fuelAfterTurn doesn't check, and passGeneration throws the refusal.
+if (expeditionRefusal(ship, seed, "comet") === null) {
+  fuelAfterTurn(ship, "comet"); // fuel 6000: 4940; fuel 700: 0 (the years take the 200 left)
+}
+fuelAfterTurn(ship, null); // fuel 6000: 5440
+
+const outcome = passGeneration(ship, archive, choices, seed);
+outcome.ship.resources.fuel === fuelAfterTurn(ship, choices.expedition ?? null); // the same rule
+outcome.yearsBurned; // what the years actually burned: 560, or 200 in the 700 case
+```
+
+- **Expedition.** A chosen target burns `EXPEDITION_FUEL_COST` (500) first.
+- **The years' burn.** Then the twenty years burn `YEARS_FUEL_PER_DRAW` (40) per unit of draw: the rooms' 11 (440) and each built module that draws power (hydroponics bay 3 → 120, air scrubber 2 → 80), whatever its switch says and whether or not the fuel lasts. A module finished this turn counts from the next; a refit under way, a school and an archive vault burn nothing. With less fuel than the burn, the years burn what is left and the ship leaves the turn dry: a next watch starts with nothing powered, and after the last turn the deceleration check sees 0. Fuel only: the years add no food or air. `passGeneration` applies the same rule as `fuelAfterTurn` and reports the years' part as `yearsBurned`.
+- **The screen.** The Fuel section shows the fuel now against the braking reserve, the years' burn by part, what is left after the turn with the chosen target (a live region, which also warns when nothing will be powered in the next watch) and what the turns after need at least for standing power; on the last turn, the deceleration check instead. Each target says what it leaves after the years, and that nothing will be powered in the next watch when that is 0; each drawing module's refit option says its years' burn. The outcome reports the fuel burned and the balance against the reserve.
+- **The last turn.** Turn `VOYAGE_TURNS` (6) offers no target, warns that a record not kept can't be found again, drops the refit options' fuel price (no turn follows) and its button reads "Brake for the star": the app runs `decelerationCheck` on the outcome and shows the epilogue.
 
 ## The turn, in order
 
 1. A record the last watch's EVA crew brought home is put back in the archive. The player keeps `keepCount(archive, ship.bays)` records (half of those held, rounded up: 6 → 3 → 2 → 1 → 1; with an archive vault, one more up to all of them), spreads `CURRICULUM_POINTS` (10) hours across the skills, may plan one refit and may choose one offered target.
 2. Judged at the turn's start: who can teach (journeymen, level ≥ 0.5, alive now, and the kept manuals; a skill with neither is lost), the build capacity, and whether a school or vault is built.
-3. The planned refit's feedstock is charged and its bay starts at 0; the capacity builds the refits under way (# Refits). A chosen target's fuel is burned.
+3. Fuel: a chosen target's 500, then the years' burn, from the bays as the turn started (# Fuel). The planned refit's feedstock is charged and its bay starts at 0; the capacity builds the refits under way (# Refits).
 4. Deaths, by the age each person would reach at the turn's end (`deathOdds`: under 50 5%, 50s 15%, 60s 30%, 70s 60%, 80+ 90%).
 5. Births refill the crew to `TARGET_CREW` (10) if anyone survived. Newborns take ids from `nextCrewNumber` and are 16–20 at the turn's end.
 6. The newborns are the apprentices, split across teachable skills by the curriculum (whole people, largest remainder, seeded ties). Taught by journeymen they reach 0.5–0.9; from a manual alone, 0.3× that (0.7× with a school). With no hour on a teachable skill they stay untrained.
-7. Survivors are 20 years older. A sealed but unpatched breach that `endWatch` carried is repaired during the turn (no drone involved), every door opens and every room's and module's power is switched on; resources carry over unchanged but for the feedstock a refit spent and the fuel an expedition burned, so with no fuel left nothing is actually powered.
+7. Survivors are 20 years older. A sealed but unpatched breach that `endWatch` carried is repaired during the turn (no drone involved), every door opens and every room's and module's power is switched on; resources carry over unchanged but for the feedstock a refit spent and the fuel the expedition and the years burned, so with no fuel left nothing is actually powered.
 
-`preview.html` is a dev-only page (`pnpm dev`, then `/src/generation/preview.html?seed=1`) that plays real watches headlessly to a sealed end and runs a turn between them. An offered target can be chosen there and its fuel is charged, but the preview ends that expedition watch at tick zero with nobody launched, so the EVA itself needs the main app. The build ignores it.
+`preview.html` is a dev-only page (`pnpm dev`, then `/src/generation/preview.html?seed=1`) that plays real watches headlessly to a sealed end and runs a turn between them, for the voyage's six turns, then names the deceleration check's result. An offered target can be chosen there and its fuel is charged, but the preview ends that expedition watch at tick zero with nobody launched, so the EVA itself needs the main app. The build ignores it.

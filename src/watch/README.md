@@ -12,6 +12,7 @@ import { WatchView } from "../watch/watch-view";
     <WatchView
       ship={session.ship} // read once, at mount
       seed={session.seed} // read once, at mount
+      number={session.number} // the watch's place in the voyage, 1..VOYAGE_TURNS; read once, at mount
       onEnd={(next) => showGenerationTurn(next)} // End watch pressed; next = endWatch(latest snapshot)
       onFail={(failure) => showShipWentQuiet(failure)} // the watch failed
     />
@@ -19,7 +20,7 @@ import { WatchView } from "../watch/watch-view";
 </Show>;
 ```
 
-- `ship` and `seed` are read once, at mount: a new watch needs a new view. With a keyed `Show`, swap the session object. The callbacks are read when they are called.
+- `ship`, `seed` and `number` are read once, at mount: a new watch needs a new view. With a keyed `Show`, swap the session object. The callbacks are read when they are called.
 - `onEnd` and `onFail` each fire at most once, on a microtask after the view has stopped: its controls are disabled, the sidebar shows the end, and the deck (once it is up) shows the last snapshot. They never fire after the view is unmounted, so a callback may unmount it at once. `onFail` also fires for a ship that starts failed (no crew, no air reserve), without waiting for the renderer.
 - The view renders its own `Stage`, so each watch has its own Pixi application.
 
@@ -30,6 +31,7 @@ import { WatchView } from "../watch/watch-view";
 - The sidebar: Pause, 1x/2x/4x and End watch (enabled once the breach is sealed or patched, or in an expedition watch once nobody alive is outside); the Ship section has a button for every door, every room's power, each switchable module's power (`aria-pressed` is the switch; "On · no fuel" when it is on but the reactor is dry) and Dispatch drone, so the whole watch can be played from the keyboard. The Bays list shows what each bay holds.
 - An expedition watch opens the corridor's east wall at the airlock and frames the target beyond it (the camera is unchanged; the scene fits a wider picture). The target shows once it is in range. Crew sent on EVA wear a suit colour, with a tether from the airlock while outside; a cover drone flies from the airlock to a fixed post above the work spots and back, and a ring marks every hazard hit. A breach watch draws exactly as before.
 - In an expedition watch the sidebar shows the target and the haul aboard instead of the breach, then the EVA team and the crew list straight under End watch, ahead of the Ship section, so they show without scrolling: a Pick toggle on each crew row (up to three), Launch EVA, then a line per member who went (phase, suit air, what they carry, hits) with Recall team and Cover the team. The suit clock rounds down, so a working member whose clock reads the crossing time (0:15) or more still has the air to get back (from partway out it takes less). A breach watch keeps the Ship, Bays, Crew order. Launch, Recall and Cover leave focus on the EVA team heading. The live region holds one line: before launch, that the target is in range; during the sortie, the newest hit with the running hit count (so a repeated phrase still changes) and anyone lost, followed, whenever someone is crossing out or working and a drone can go (also after a hit frees the slot), by the cue that the team can be covered; once nobody is out, the sortie's end, which keeps each loss's name and names a hit that arrived in the same batch as the end and was never shown (one that killed the last one out, or struck their cover); the HUD keeps the hit count it had shown before the end for this. Haul aboard adds the record once a probe's record has landed. Hits that land between two reads collapse into the newest.
+- The sidebar's first line is "Watch 3 of 6 · 0:42 · Seed 123". Under the resources a bar shows fuel on the scale of a fresh ship's 10 000 tank, with a mark at the braking reserve, filled in the alert colour once fuel is below it; it is decorative (`aria-hidden`), and the line under it says the same in words: "Braking reserve 5000 · 2310 to spare", "· reserve met" or "· 300 short" (`reserveLine`, from the raw comparison, so a sliver either side reads "under 1").
 - The sidebar shows the seed this watch started from. The app (`src/app/flow.ts`) derives it from the run seed, so it isn't a `?seed=` value: `?seed=<integer>` seeds the whole run, and the quiet screen shows that run seed. What happens after a watch's start depends on the commands issued.
 
 ## Files

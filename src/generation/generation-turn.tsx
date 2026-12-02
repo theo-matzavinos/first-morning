@@ -1,9 +1,17 @@
 import { createMemo, createSignal, flush, For, onSettled, Show } from "solid-js";
-import { SKILLS, type Person, type Ship, type SkillKind, type TargetKind } from "../sim";
+import {
+  SKILLS,
+  VOYAGE_TURNS,
+  type Person,
+  type Ship,
+  type SkillKind,
+  type TargetKind,
+} from "../sim";
 import { keepCount, type Archive, type ArchiveRecordId } from "./archive";
 import { CURRICULUM_POINTS, evenCurriculum, teachablePoints, type Curriculum } from "./curriculum";
 import { expeditionOffers, recoverRecord } from "./expedition";
 import { ExpeditionOffer, ExpeditionReport } from "./expedition-offer";
+import { FuelPanel, FuelReport } from "./fuel-panel";
 import "./generation-turn.css";
 import { hasModule, type RefitPlan } from "./refit";
 import { RefitPanel, RefitReport } from "./refit-panel";
@@ -16,6 +24,10 @@ export type GenerationTurnProps = {
   // The records still held, before any a probe's EVA brought home.
   archive: Archive;
   seed: number;
+  // The turn's place in the voyage, 1..VOYAGE_TURNS. Read once, at mount. The
+  // last turn offers no target (no watch follows it) and hands over to the
+  // deceleration check.
+  number: number;
   onContinue: (next: { ship: Ship; archive: Archive }) => void;
 };
 
@@ -50,7 +62,13 @@ export function GenerationTurn(props: GenerationTurnProps) {
   // call passGeneration makes. Props never change, so once is enough.
   const arrival = recoverRecord(props.ship, props.archive, props.seed);
   const held = arrival.archive;
-  const offers = expeditionOffers(props.seed);
+  const isLastTurn = props.number >= VOYAGE_TURNS;
+  let offers = expeditionOffers(props.seed);
+
+  if (isLastTurn) {
+    offers = [];
+  }
+
   let chooseHeading: HTMLHeadingElement | undefined;
   let outcomeHeading: HTMLHeadingElement | undefined;
   // Claimed synchronously, so two presses before the host unmounts the screen
@@ -207,12 +225,22 @@ export function GenerationTurn(props: GenerationTurnProps) {
               tabindex="-1"
               ref={(element) => (chooseHeading = element)}
             >
-              Generation turn
+              Generation turn {props.number} of {VOYAGE_TURNS}
             </h1>
-            <p class="turn-lede">
-              Twenty years will pass before the next watch. Decide what this generation learns, and
-              what the ship remembers.
-            </p>
+            <Show
+              when={isLastTurn}
+              fallback={
+                <p class="turn-lede">
+                  Twenty years will pass before the next watch. Decide what this generation learns,
+                  and what the ship remembers.
+                </p>
+              }
+            >
+              <p class="turn-lede">
+                Twenty years to the star. Then the ship turns and brakes, if the fuel holds. Decide
+                what this last generation learns, and what the ship remembers.
+              </p>
+            </Show>
 
             <div class="turn-columns">
               <section aria-labelledby="turn-crew-heading">
@@ -323,21 +351,48 @@ export function GenerationTurn(props: GenerationTurnProps) {
                   </For>
                 </ul>
               </Show>
-              <p class="turn-note">
-                The rest of the archive's cells die this turn. What is not kept is lost, unless an
-                expedition finds a copy.
-              </p>
+              <Show
+                when={isLastTurn}
+                fallback={
+                  <p class="turn-note">
+                    The rest of the archive's cells die this turn. What is not kept is lost, unless
+                    an expedition finds a copy.
+                  </p>
+                }
+              >
+                <p class="turn-note">
+                  The rest of the archive's cells die this turn. What is not kept is lost: no
+                  expedition is left to find a copy.
+                </p>
+              </Show>
             </fieldset>
 
-            <RefitPanel ship={props.ship} plan={refit()} onPlan={setRefit} />
+            <FuelPanel ship={props.ship} expedition={expedition()} number={props.number} />
 
-            <ExpeditionOffer
+            <RefitPanel
               ship={props.ship}
-              seed={props.seed}
-              offers={offers}
-              choice={expedition()}
-              onChoose={setExpedition}
+              plan={refit()}
+              onPlan={setRefit}
+              isLastTurn={isLastTurn}
             />
+
+            <Show
+              when={!isLastTurn}
+              fallback={
+                <section class="turn-expedition" aria-labelledby="turn-expedition-heading">
+                  <h2 id="turn-expedition-heading">Expedition</h2>
+                  <p class="turn-note">The ship is turning to brake. No target can be met.</p>
+                </section>
+              }
+            >
+              <ExpeditionOffer
+                ship={props.ship}
+                seed={props.seed}
+                offers={offers}
+                choice={expedition()}
+                onChoose={setExpedition}
+              />
+            </Show>
 
             <div class="turn-actions">
               <Show when={missing()}>{(reason) => <p class="turn-missing">{reason()}</p>}</Show>
@@ -454,6 +509,7 @@ export function GenerationTurn(props: GenerationTurnProps) {
               </Show>
             </p>
 
+            <FuelReport yearsBurned={result().yearsBurned} fuel={result().ship.resources.fuel} />
             <RefitReport refits={result().refits} capacity={result().capacity} />
             <ExpeditionReport expedition={result().expedition} />
 
@@ -471,7 +527,9 @@ export function GenerationTurn(props: GenerationTurnProps) {
 
             <div class="turn-actions">
               <button type="button" class="turn-primary" onClick={() => handOver(result())}>
-                Begin the next watch
+                <Show when={isLastTurn} fallback="Begin the next watch">
+                  Brake for the star
+                </Show>
               </button>
             </div>
           </section>

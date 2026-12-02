@@ -3,6 +3,7 @@
 export { FULL_ARCHIVE, keepCount, type Archive, type ArchiveRecordId } from "./archive";
 export { CURRICULUM_POINTS, evenCurriculum, type Curriculum } from "./curriculum";
 export { expeditionOffers, expeditionRefusal, recoverRecord, type Recovery } from "./expedition";
+export { fuelAfterTurn, YEARS_FUEL_PER_DRAW, yearsBurn } from "./fuel";
 export { GenerationTurn } from "./generation-turn";
 export {
   buildCapacity,

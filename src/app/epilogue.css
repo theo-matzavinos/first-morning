@@ -1,0 +1,52 @@
+/* The end of a voyage. Placeholder look, like the quiet screen; colours from
+   theme.css. The screen scrolls itself, since .app hides overflow, so a short
+   or zoomed viewport still reaches New run. */
+.epilogue {
+  display: flex;
+  height: 100%;
+  overflow: auto;
+  padding: 32px 16px;
+}
+
+.epilogue-content {
+  max-width: 40rem;
+  margin: auto;
+  overflow-wrap: anywhere;
+}
+
+.epilogue-heading {
+  margin: 0 0 16px;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.epilogue-heading:focus {
+  outline: none;
+}
+
+.epilogue-paragraph {
+  margin: 0 0 12px;
+  line-height: 1.5;
+}
+
+.epilogue-facts {
+  margin: 20px 0 24px;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.epilogue-new-run {
+  padding: 8px 20px;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  background: var(--button);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.epilogue-new-run:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}

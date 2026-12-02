@@ -4,6 +4,7 @@ import { createShip, EXPEDITION_FUEL_COST, TARGET_KINDS, type Ship, type TargetK
 import { FULL_ARCHIVE, keepCount, type Archive, type ArchiveRecordId } from "./archive";
 import { evenCurriculum } from "./curriculum";
 import { expeditionOffers, expeditionRefusal, recoverRecord } from "./expedition";
+import { yearsBurn } from "./fuel";
 import { passGeneration, type TurnChoices } from "./turn";
 
 const KEEP_THREE: ArchiveRecordId[] = ["manual:engineering", "manual:medicine", "earth-culture"];
@@ -117,19 +118,21 @@ describe("choosing a target", () => {
       seed,
     );
 
-    expect(outcome.ship.resources.fuel).toBe(ship.resources.fuel - EXPEDITION_FUEL_COST);
+    expect(outcome.ship.resources.fuel).toBe(
+      ship.resources.fuel - EXPEDITION_FUEL_COST - yearsBurn(ship.bays),
+    );
     expect(outcome.ship.expedition).toBe("derelict-probe");
     expect(outcome.expedition).toBe("derelict-probe");
   });
 
-  test("declining leaves the fuel and sends no target", () => {
+  test("declining burns only the years' fuel and sends no target", () => {
     const seed = offerSeed((offers) => offers.length > 0);
     const ship = createShip(1);
 
     for (const declined of [choices(), choices({ expedition: null })]) {
       const outcome = passGeneration(ship, FULL_ARCHIVE, declined, seed);
 
-      expect(outcome.ship.resources.fuel).toBe(ship.resources.fuel);
+      expect(outcome.ship.resources.fuel).toBe(ship.resources.fuel - yearsBurn(ship.bays));
       expect(outcome.ship.expedition).toBeNull();
       expect(outcome.expedition).toBeNull();
     }
@@ -160,7 +163,10 @@ describe("choosing a target", () => {
 
     expect(outcome.ship.expedition).toBe("debris-field");
     expect(outcome.ship.bays["bay-1"]).toMatchObject({ module: "air-scrubber" });
-    expect(outcome.ship.resources.fuel).toBe(ship.resources.fuel - EXPEDITION_FUEL_COST);
+    // The scrubber is only refitting, so the years charge the rooms alone.
+    expect(outcome.ship.resources.fuel).toBe(
+      ship.resources.fuel - EXPEDITION_FUEL_COST - yearsBurn(ship.bays),
+    );
   });
 });
 

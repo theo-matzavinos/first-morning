@@ -56,6 +56,7 @@ export {
   type SkillKind,
 } from "./ship";
 export { step, TICKS_PER_SECOND } from "./step";
+export { BRAKING_RESERVE, decelerationCheck, VOYAGE_TURNS, type Ending } from "./voyage";
 export {
   canEndWatch,
   endWatch,

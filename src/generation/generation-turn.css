@@ -201,7 +201,10 @@
   color: var(--text-dim);
 }
 
-/* The expedition warning is a live region that stays mounted; empty, it takes no room. */
-.turn-expedition .turn-warning:empty {
-  margin: 0;
+.turn-phase .turn-fuel {
+  margin-top: 24px;
+}
+
+.turn-fuel p {
+  margin: 4px 0;
 }

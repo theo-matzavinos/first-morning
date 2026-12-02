@@ -1,17 +1,10 @@
-import {
-  eachBay,
-  EXPEDITION_FUEL_COST,
-  SKILLS,
-  type Person,
-  type Ship,
-  type SkillKind,
-  type TargetKind,
-} from "../sim";
+import { eachBay, SKILLS, type Person, type Ship, type SkillKind, type TargetKind } from "../sim";
 import { eachDoor, eachRoom } from "../sim/deck";
 import { nextFloat, nextInt, pick, toSeed, type RngSource } from "../sim/rng";
 import { FULL_ARCHIVE, keepCount, type Archive, type ArchiveRecordId } from "./archive";
 import { apportion, CURRICULUM_POINTS, type Curriculum } from "./curriculum";
 import { expeditionRefusal, recoverRecord } from "./expedition";
+import { turnFuel } from "./fuel";
 import { SHIPBORN_NAMES } from "./names";
 import {
   buildCapacity,
@@ -68,6 +61,9 @@ export type TurnOutcome = {
   expedition: TargetKind | null;
   // The record a derelict probe's EVA brought home, back in the archive this turn.
   recovered: ArchiveRecordId | null;
+  // The fuel the twenty years burned after the expedition's (yearsBurn's total,
+  // or less when the tank ran dry).
+  yearsBurned: number;
 };
 
 // The chance to die during the turn, by the age the person would reach at its end.
@@ -110,12 +106,8 @@ export function passGeneration(
   // Judged at the turn's start, like teaching: crew who die in the skip still
   // build, and modules finishing this turn work from the next one.
   const teaching = teachingSources(ship.crew, nextArchive);
-  let fuel = ship.resources.fuel;
-
-  if (expedition !== null) {
-    fuel -= EXPEDITION_FUEL_COST;
-  }
-
+  // The expedition first, then the years, from the bays as the turn starts.
+  const fuel = turnFuel(ship, expedition);
   const capacity = buildCapacity(ship.crew);
   const built = buildRefits(ship, refit, capacity);
   let manualOnlyRate = MANUAL_ONLY_RATE;
@@ -156,7 +148,7 @@ export function passGeneration(
     ship: {
       crew: [...survivors, ...born],
       nextCrewNumber: ship.nextCrewNumber + born.length,
-      resources: { ...ship.resources, feedstock: built.feedstock, fuel },
+      resources: { ...ship.resources, feedstock: built.feedstock, fuel: fuel.after },
       roomPower: eachRoom(() => true),
       doorOpen: eachDoor(() => true),
       breachedRoom: null,
@@ -175,6 +167,7 @@ export function passGeneration(
     capacity,
     expedition,
     recovered,
+    yearsBurned: fuel.years,
   };
 }
 
