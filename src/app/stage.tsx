@@ -1,8 +1,15 @@
 import { createSignal, onSettled, Show } from "solid-js";
 import { Application } from "pixi.js";
 
-// The PixiJS canvas the ship is drawn on. Empty until the watch view renders into it.
-export function Stage() {
+type StageProps = {
+  // Called once the renderer is up and its canvas attached. The cleanup it
+  // returns runs when the stage is disposed, before the app is destroyed.
+  onReady: (app: Application) => (() => void) | void;
+};
+
+// The PixiJS canvas a watch is drawn on. Stage owns the Application: it starts
+// it, hands it to `onReady`, and destroys it exactly once.
+export function Stage(props: StageProps) {
   let host: HTMLDivElement | undefined;
   const [failure, setFailure] = createSignal<string | undefined>(undefined);
 
@@ -14,48 +21,87 @@ export function Stage() {
     const container = host;
     const app = new Application();
     let isDisposed = false;
+    let isDestroyed = false;
     let isReady = false;
+    let cleanup: (() => void) | void = undefined;
+
+    function destroyApp() {
+      if (isDestroyed) {
+        return;
+      }
+
+      isDestroyed = true;
+      app.destroy(true);
+    }
+
+    function showFailure(error: unknown) {
+      console.error("The PixiJS renderer failed to start", error);
+
+      if (!isDisposed) {
+        setFailure(String(error));
+      }
+    }
 
     // init is async; if the stage is disposed first, destroy once init settles.
-    void app.init({ resizeTo: container, background: "#07090c", antialias: true }).then(
-      () => {
-        if (isDisposed) {
-          app.destroy(true);
+    void app.init({ resizeTo: container, background: "#07090c", antialias: true }).then(() => {
+      if (isDisposed) {
+        destroyApp();
 
-          return;
+        return;
+      }
+
+      container.appendChild(app.canvas);
+
+      try {
+        cleanup = props.onReady(app);
+      } catch (error) {
+        destroyApp();
+        showFailure(error);
+
+        return;
+      }
+
+      // onReady may dispose the stage's owner itself; finish that disposal now.
+      if (isDisposed) {
+        try {
+          cleanup?.();
+        } finally {
+          destroyApp();
         }
 
-        container.appendChild(app.canvas);
-        isReady = true;
-      },
-      (error: unknown) => {
-        console.error("The PixiJS renderer failed to start", error);
-        setFailure(String(error));
-      },
-    );
+        return;
+      }
+
+      isReady = true;
+    }, showFailure);
 
     return () => {
       isDisposed = true;
 
-      if (isReady) {
-        app.destroy(true);
+      if (!isReady) {
+        return;
+      }
+
+      try {
+        cleanup?.();
+      } finally {
+        destroyApp();
       }
     };
   });
 
   return (
-    <>
-      <div
-        class="stage"
-        ref={(element) => {
-          host = element;
-        }}
-      />
+    <div
+      class="stage"
+      ref={(element) => {
+        host = element;
+      }}
+    >
       <Show when={failure() !== undefined}>
         <p class="stage-failure" role="alert">
           The renderer couldn't start: {failure()}
         </p>
       </Show>
-    </>
+    </div>
   );
 }
