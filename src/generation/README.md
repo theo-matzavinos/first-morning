@@ -4,7 +4,7 @@ The generation turn between watches: pure, seeded rules and the Solid screen tha
 
 ## Use
 
-Mount one `GenerationTurn` per turn, keyed, with the Ship `endWatch` returned, the archive still held and a seed of its own (not the one `createShip` or the watch used: each restarts the same random stream).
+Mount one `GenerationTurn` per turn, keyed, with the Ship `endWatch` returned, the archive still held and a seed of its own (not the one `createShip` or the watch used: each restarts the same random stream). The game's host is `src/app/app.tsx` (seeds from `src/app/flow.ts`); the snippet below is the minimal shape.
 
 ```tsx
 import { Show } from "solid-js";
@@ -53,6 +53,6 @@ const outcome = passGeneration(ship, FULL_ARCHIVE, { curriculum: evenCurriculum(
 3. Deaths, by the age each person would reach at the turn's end (`deathOdds`: under 50 5%, 50s 15%, 60s 30%, 70s 60%, 80+ 90%).
 4. Births refill the crew to `TARGET_CREW` (10) if anyone survived. Newborns take ids from `nextCrewNumber` and are 16–20 at the turn's end.
 5. The newborns are the apprentices, split across teachable skills by the curriculum (whole people, largest remainder, seeded ties). Taught by journeymen they reach 0.5–0.9; from a manual alone, 0.3× that. With no hour on a teachable skill they stay untrained.
-6. Survivors are 20 years older. A sealed but unpatched breach that `endWatch` carried is patched, every door opens and every room is powered; resources carry over unchanged.
+6. Survivors are 20 years older. A sealed but unpatched breach that `endWatch` carried is repaired during the turn (no drone involved), every door opens and every room's power is switched on; resources carry over unchanged, so with no fuel left nothing is actually powered.
 
 `preview.html` is a dev-only page (`pnpm dev`, then `/src/generation/preview.html?seed=1`) that plays real watches headlessly to a sealed end and runs a turn between them. The build ignores it.

@@ -11,3 +11,11 @@ End watch reads the latest snapshot, so commands issued since the last tick coun
 - A drone that was dispatched but hasn't finished is not a patch, so ending before its patch tick carries the sealed breach into the next watch.
 
 Replays record commands with the tick they were issued at.
+
+## Update (2026-12-02): the generation turn sits between watches
+
+In the game, a watch the player ends with End watch now goes to a generation turn (a watch that fails goes to "the ship went quiet" instead). The turn repairs a breach `endWatch` carried (a repair during the turn, not a drone's patch), opens every door and switches every room's power on, but leaves resources as they were; with no fuel, the switches are on and still nothing is powered. So, for a watch ended with End watch:
+
+- Ending while paused with a reserve the next tick would have emptied hands that reserve to the turn as is. If crew survive the turn, the next watch starts with full room air and its first tick draws only the reserve's leak (0.02), so it fails on its first tick only when the reserve is at most that (0.01, say); a little more (0.03) survives the first tick and runs down later.
+- Crew alive at End watch are handed to the turn alive; whether they reach the next watch is down to the turn's deaths by age. If none survive, the next watch starts failed (crew dead).
+- An unfinished drone's sealed breach is still carried out of the watch by `endWatch`, but the turn repairs it, so in the game's flow it no longer starts the next watch. A caller of the sim API that starts the next watch straight from `endWatch`'s ship still gets it.

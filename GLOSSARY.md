@@ -31,3 +31,6 @@ _Avoid_: kid, student
 _Avoid_: forgotten skill
 
 **Drone**: A repair craft that patches a breach from outside the hull. One at a time can be dispatched to the breach.
+
+**Run**: One voyage from a fresh ship until the ship goes quiet: watches and generation turns in turn. Restart begins a new run.
+_Avoid_: game, playthrough
