@@ -6,7 +6,7 @@ The watch simulation advances in fixed ticks, but a player's command (toggle a d
 
 End watch reads the latest snapshot, so commands issued since the last tick count:
 
-- Sealing while paused and ending at once hands off the ship even if the air reserve would have run out on the next tick; the next watch then fails early.
+- Sealing while paused and ending at once hands off the ship even if the air reserve would have run out on the next tick; the next watch then fails early, unless a running air scrubber (ADR 0002) refills the reserve faster than it drains (see the update below).
 - Crew still alive in the sealed room at that moment are handed off alive, where one more tick could have killed them.
 - A drone that was dispatched but hasn't finished is not a patch, so ending before its patch tick carries the sealed breach into the next watch.
 
@@ -16,6 +16,6 @@ Replays record commands with the tick they were issued at.
 
 In the game, a watch the player ends with End watch now goes to a generation turn (a watch that fails goes to "the ship went quiet" instead). The turn repairs a breach `endWatch` carried (a repair during the turn, not a drone's patch), opens every door and switches every room's power on, but leaves resources as they were; with no fuel, the switches are on and still nothing is powered. So, for a watch ended with End watch:
 
-- Ending while paused with a reserve the next tick would have emptied hands that reserve to the turn as is. If crew survive the turn, the next watch starts with full room air and its first tick draws only the reserve's leak (0.02), so it fails on its first tick only when the reserve is at most that (0.01, say); a little more (0.03) survives the first tick and runs down later.
+- Ending while paused with a reserve the next tick would have emptied hands that reserve to the turn as is. If crew survive the turn, the next watch starts with full room air and its first tick draws only the reserve's leak (0.02). Without a running air scrubber it fails on its first tick only when the reserve is at most that (0.01, say); a little more (0.03) survives the first tick and runs down later. A running scrubber (ADR 0002) refills 0.03 a tick before the leak, so any positive reserve survives the first tick. After that, with full rooms and fuel, one scrubber raises the reserve 0.01 a tick (two, 0.04) until another draw or the 1 200 cap binds; once the fuel runs out the scrubber stops and the reserve drains again. A reserve of 0 still fails as the watch starts.
 - Crew alive at End watch are handed to the turn alive; whether they reach the next watch is down to the turn's deaths by age. If none survive, the next watch starts failed (crew dead).
 - An unfinished drone's sealed breach is still carried out of the watch by `endWatch`, but the turn repairs it, so in the game's flow it no longer starts the next watch. A caller of the sim API that starts the next watch straight from `endWatch`'s ship still gets it.

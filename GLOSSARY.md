@@ -34,3 +34,15 @@ _Avoid_: forgotten skill
 
 **Run**: One voyage from a fresh ship until the ship goes quiet: watches and generation turns in turn. Restart begins a new run.
 _Avoid_: game, playthrough
+
+**Feedstock**: Raw mass the ship can build with. Arrives only through expeditions; spent only on refits.
+_Avoid_: materials, resources (resources is the wider set)
+
+**Bay**: An empty frame in the deck where one module can be built. The deck has three.
+_Avoid_: slot, empty room
+
+**Module**: A buildable room fitted into a bay: hydroponics bay, air scrubber, school or archive vault.
+_Avoid_: building, structure
+
+**Refit**: Building a module into a bay. Planned in a generation turn, built by the crew over the following years.
+_Avoid_: construction, upgrade

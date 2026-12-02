@@ -31,4 +31,23 @@ if (canEndWatch(watch)) {
 - `breachStatus` is `pending`, `venting`, `sealed` (every door of the room closed) or `patched` (a drone repaired it). `canEndWatch` is true once it is sealed or patched and the run hasn't failed.
 - `watch.failure` is `air-out` (the air reserve is empty) or `crew-dead`; a failed watch no longer changes.
 - `DECK` holds the fixed layout in deck tile coordinates: room rectangles and door points.
-- A `Ship` carries living crew (stable `crew-<n>` ids from `nextCrewNumber`), resources, room power, door settings and a sealed but unpatched breach into the next watch.
+- A `Ship` carries living crew (stable `crew-<n>` ids from `nextCrewNumber`), resources, room power, door settings, a sealed but unpatched breach and its bays into the next watch.
+- Resources are fuel, food, water, the air reserve and feedstock. Feedstock starts at 0; nothing in the watch changes it (expeditions bring it in, refits spend it).
+
+## Bays and modules
+
+```ts
+import { BAY_IDS, BAYS, isModulePowered, MODULE_KINDS, MODULES, type Ship } from "../sim";
+
+ship.bays["bay-1"]; // { status: "empty" } | { status: "refitting", module, progress } | { status: "built", module }
+BAYS["bay-1"]; // { id, x, y, width, height }: frozen geometry in deck tiles, a row along the deck's south wall
+MODULES["air-scrubber"]; // { feedstockCost: 40, powerDraw: 2 }
+isModulePowered(watch, "bay-1"); // built, of a kind that draws power, and the reactor has fuel
+```
+
+- `createShip` gives three empty bays. The generation turn owns `Ship.bays`: today `passGeneration` carries it through unchanged, and slice D3 adds refits (planning one, advancing its progress from 0 to 1, finishing it). A watch copies it as `watch.bays`, never changes it, and `endWatch` hands it back.
+- Modules are sealed fittings, not rooms in the watch (docs/adr/0002): no door, no air, no breach, and crew never enter a bay. `DECK`, `RoomId` and `DoorId` are unchanged.
+- While the reactor has fuel, a built hydroponics bay turns up to 0.05 water a second (what the hydroponics room leaves) into as much food and a built air scrubber refills the air reserve 0.3 a second, up to its 1 200 capacity, before the reserve's leak. Both burn fuel for their draw, which `powerDraw` includes. The school and archive vault draw nothing and do nothing in the watch; their effects belong to the generation turn. Empty and refitting bays do nothing.
+- Modules have no switch: the HUD's reactor power button switches the reactor room only, and modules keep running while there is fuel.
+- The hydroponics room and the modules are chosen before the tick's fuel burn, so they still work on the tick the fuel runs out; life support stops on that tick.
+- Bays stay outside the room and door network, so the sim gives the same routes at the same door and air conditions. A watch with built modules matches one with empty bays in everything but resources and bays while none of the resources the existing rules check runs short in either: fuel (room power), the air reserve (life support top-ups, the leak and `air-out`) and food and water (meals). Past that, the modules act through resources: a scrubber can keep a breached deck breathing longer or keep the reserve above zero, and module draw can empty the fuel sooner, which unpowers rooms that crew and life support check.

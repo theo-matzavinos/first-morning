@@ -1,3 +1,4 @@
+import type { Bay, BayId } from "./bays";
 import { isBreachResolved } from "./breach";
 import { clone } from "./clone";
 import { randomSpot } from "./crew";
@@ -49,6 +50,8 @@ export type Watch = {
   rooms: Record<RoomId, { powered: boolean; air: number }>;
   doors: Record<DoorId, { open: boolean }>;
   resources: Resources;
+  // The Ship's bays, unchanged for the whole watch.
+  bays: Record<BayId, Bay>;
   drones: Drone[];
   breach: Breach;
   failure: Failure | null;
@@ -127,6 +130,7 @@ export function startWatch(ship: Ship, seed: number): Watch {
     rooms,
     doors: eachDoor((doorId) => ({ open: carried.doorOpen[doorId] })),
     resources: carried.resources,
+    bays: carried.bays,
     drones: dockedDrones(),
     breach,
     failure: null,
@@ -173,5 +177,6 @@ export function endWatch(watch: Watch): Ship {
     roomPower: eachRoom((roomId) => watch.rooms[roomId].powered),
     doorOpen: eachDoor((doorId) => watch.doors[doorId].open),
     breachedRoom,
+    bays: watch.bays,
   });
 }
