@@ -12,6 +12,7 @@ export {
   type DronePhase,
 } from "./drones";
 export {
+  canSwitchModule,
   isModulePowered,
   MODULE_KINDS,
   MODULES,

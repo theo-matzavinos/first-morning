@@ -5,6 +5,7 @@ import {
   createShip,
   doorsOf,
   endWatch,
+  isModulePowered,
   issue,
   startWatch,
   step,
@@ -458,18 +459,9 @@ describe("passGeneration", () => {
     expect(next.breach.startTick).toBeGreaterThan(0);
   });
 
-  test("bays and feedstock pass from a watch through the turn into the next watch", () => {
-    const fresh = createShip(11);
-    const ship: Ship = {
-      ...fresh,
-      resources: { ...fresh.resources, airReserve: 1_000, feedstock: 25 },
-      bays: {
-        "bay-1": { status: "built", module: "air-scrubber" },
-        "bay-2": { status: "refitting", module: "school", progress: 0.5 },
-        "bay-3": { status: "empty" },
-      },
-    };
-    const started = startWatch(ship, 1011);
+  // Plays a watch from the ship to its breach, seals it and ends the watch.
+  function endSealedWatch(ship: Ship, seed: number): Ship {
+    const started = startWatch(ship, seed);
     let watch = started;
 
     // Each step must advance, so a watch that fails early (and stops changing)
@@ -488,13 +480,43 @@ describe("passGeneration", () => {
       watch = issue(watch, { type: "toggleDoor", doorId: door.id });
     }
 
-    const outcome = passGeneration(endWatch(watch), FULL_ARCHIVE, choices(), 1012);
+    return endWatch(watch);
+  }
+
+  // Seed 11's crew has one engineering journeyman: 0.5 of a refit a turn.
+  function shipWithBays(crew: (crew: Person[]) => Person[] = (same) => same): Ship {
+    const fresh = createShip(11);
+
+    return {
+      ...fresh,
+      crew: crew(fresh.crew),
+      resources: { ...fresh.resources, airReserve: 1_000, feedstock: 25 },
+      bays: {
+        "bay-1": { status: "built", module: "air-scrubber" },
+        "bay-2": { status: "refitting", module: "school", progress: 0.5 },
+        "bay-3": { status: "empty" },
+      },
+    };
+  }
+
+  test("with nobody to build, bays and feedstock pass from a watch through the turn into the next watch", () => {
+    const ship = shipWithBays((crew) =>
+      crew.map((member) => {
+        if (member.skill?.kind === "engineering") {
+          return { ...member, skill: null };
+        }
+
+        return member;
+      }),
+    );
+    const outcome = passGeneration(endSealedWatch(ship, 1011), FULL_ARCHIVE, choices(), 1012);
     const next = startWatch(outcome.ship, 2011);
     const nextWithoutScrubber = startWatch(
       { ...outcome.ship, bays: { ...outcome.ship.bays, "bay-1": { status: "empty" } } },
       2011,
     );
 
+    expect(outcome.capacity).toBe(0);
     expect(outcome.ship.bays).toEqual(ship.bays);
     expect(next.bays).toEqual(ship.bays);
     expect(next.resources.feedstock).toBe(25);
@@ -505,5 +527,54 @@ describe("passGeneration", () => {
 
     expect(next.resources.airReserve).toBeLessThan(1_200);
     expect(refilled).toBeCloseTo(0.03, 9);
+  });
+
+  test("a refit under way builds over the turn without a new plan or a second charge", () => {
+    const ship = shipWithBays();
+    const ended = endSealedWatch(ship, 1011);
+    const outcome = passGeneration(ended, FULL_ARCHIVE, choices(), 1012);
+    const next = startWatch(outcome.ship, 2011);
+
+    expect(outcome.capacity).toBe(0.5);
+    expect(outcome.refits).toEqual([
+      { bayId: "bay-2", module: "school", progress: 1, gained: 0.5 },
+    ]);
+    expect(outcome.ship.bays).toEqual({
+      "bay-1": { status: "built", module: "air-scrubber" },
+      "bay-2": { status: "built", module: "school" },
+      "bay-3": { status: "empty" },
+    });
+    expect(ended.bays).toEqual(ship.bays);
+    expect(next.bays).toEqual(outcome.ship.bays);
+    expect(next.resources.feedstock).toBe(25);
+  });
+
+  test("a module switched off at End watch is switched back on by the turn", () => {
+    const fresh = createShip(11);
+    const ship: Ship = {
+      ...fresh,
+      bays: { ...fresh.bays, "bay-2": { status: "built", module: "air-scrubber" } },
+    };
+    const started = startWatch(ship, 1011);
+    let watch = started;
+
+    while (watch.tick < started.breach.startTick) {
+      const next = step(watch);
+
+      expect(next.tick).toBe(watch.tick + 1);
+      watch = next;
+    }
+
+    for (const door of doorsOf(watch.breach.roomId)) {
+      watch = issue(watch, { type: "toggleDoor", doorId: door.id });
+    }
+
+    const ended = endWatch(issue(watch, { type: "toggleModulePower", bayId: "bay-2" }));
+    const outcome = passGeneration(ended, FULL_ARCHIVE, choices(), 1012);
+    const next = startWatch(outcome.ship, 2011);
+
+    expect(ended.modulePower["bay-2"]).toBe(false);
+    expect(outcome.ship.modulePower).toEqual({ "bay-1": true, "bay-2": true, "bay-3": true });
+    expect(isModulePowered(next, "bay-2")).toBe(true);
   });
 });

@@ -18,6 +18,7 @@ import {
   afterFail,
   afterTurn,
   afterWatch,
+  parseFeedstock,
   parseRunSeed,
   startRun,
   turnSeed,
@@ -69,6 +70,20 @@ describe("startRun", () => {
 
   test("normalises the run seed to 32 bits", () => {
     expect(startRun(-1).runSeed).toBe(2 ** 32 - 1);
+  });
+
+  test("can start with feedstock; the rest of the ship and the seeds are as without it", () => {
+    const plain = startRun(42);
+    const stocked = startRun(42, { feedstock: 200 });
+
+    expect(plain.ship.resources.feedstock).toBe(0);
+    expect(startRun(42, {}).ship).toEqual(plain.ship);
+    expect(stocked.ship.resources.feedstock).toBe(200);
+    expect({ ...stocked.ship, resources: { ...stocked.ship.resources, feedstock: 0 } }).toEqual(
+      plain.ship,
+    );
+    expect(stocked.seed).toBe(plain.seed);
+    expect(stocked.runSeed).toBe(plain.runSeed);
   });
 });
 
@@ -239,5 +254,29 @@ describe("parseRunSeed", () => {
     ["?seed=-1", 2 ** 32 - 1],
   ])("%s -> %s", (search, expected) => {
     expect(parseRunSeed(search)).toBe(expected);
+  });
+});
+
+describe("parseFeedstock", () => {
+  test.each([
+    ["", 0],
+    ["?feedstock=", 0],
+    ["?feedstock=200", 200],
+    ["?feedstock=0", 0],
+    ["?feedstock=007", 7],
+    ["?seed=5&feedstock=40", 40],
+    ["?feedstock=40air", 0],
+    ["?feedstock=-5", 0],
+    ["?feedstock=1e3", 0],
+    ["?feedstock=1.5", 0],
+    ["?feedstock=%2040", 0],
+    ["?feedstock=9007199254740992", 0],
+    ["?feedstock=9007199254740991", 9007199254740991],
+  ])("%s -> %s", (search, expected) => {
+    expect(parseFeedstock(search)).toBe(expected);
+  });
+
+  test("leaves the seed alone", () => {
+    expect(parseRunSeed("?seed=5&feedstock=40")).toBe(5);
   });
 });

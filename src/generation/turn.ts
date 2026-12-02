@@ -1,20 +1,36 @@
-import { SKILLS, type Person, type Ship, type SkillKind } from "../sim";
+import { eachBay, SKILLS, type Person, type Ship, type SkillKind } from "../sim";
 import { eachDoor, eachRoom } from "../sim/deck";
 import { nextFloat, nextInt, pick, toSeed, type RngSource } from "../sim/rng";
 import { FULL_ARCHIVE, keepCount, type Archive, type ArchiveRecordId } from "./archive";
 import { apportion, CURRICULUM_POINTS, type Curriculum } from "./curriculum";
 import { SHIPBORN_NAMES } from "./names";
+import {
+  buildCapacity,
+  buildRefits,
+  hasModule,
+  refitRefusal,
+  type RefitPlan,
+  type RefitProgress,
+} from "./refit";
 import { JOURNEYMAN, teachingSources, type Teaching } from "./teaching";
 
 // The twenty years between watches: who can teach, who dies, who is born and
-// what they learn. Pure and seeded: the same inputs give the same outcome.
+// what they learn, and what the crew build. Pure and seeded: the same inputs
+// give the same outcome.
 
 export const TARGET_CREW = 10;
 export const YEARS_PER_TURN = 20;
 
 const MANUAL_ONLY_RATE = 0.3;
+// With a school built, an apprentice taught from a manual alone learns this much.
+const SCHOOL_MANUAL_ONLY_RATE = 0.7;
 
-export type TurnChoices = { curriculum: Curriculum; kept: readonly ArchiveRecordId[] };
+export type TurnChoices = {
+  curriculum: Curriculum;
+  kept: readonly ArchiveRecordId[];
+  // At most one new refit a turn; omitted or null starts none.
+  refit?: RefitPlan | null;
+};
 
 export type Death = {
   // As they were at the turn's start.
@@ -32,6 +48,10 @@ export type TurnOutcome = {
   teaching: Record<SkillKind, Teaching>;
   // Records dropped this turn.
   forgotten: ArchiveRecordId[];
+  // Every bay under way this turn, the one just planned included, in bay order.
+  refits: RefitProgress[];
+  // How much of a refit the crew could build this turn, judged at its start.
+  capacity: number;
 };
 
 // The chance to die during the turn, by the age the person would reach at its end.
@@ -61,12 +81,24 @@ export function passGeneration(
   choices: TurnChoices,
   seed: number,
 ): TurnOutcome {
-  const nextArchive = validateKept(archive, choices.kept);
+  const nextArchive = validateKept(archive, choices.kept, keepCount(archive, ship.bays));
+  const { refit = null } = choices;
 
   validateCurriculum(choices.curriculum);
+  validateRefit(ship, refit);
 
   const source: RngSource = { rng: toSeed(seed) };
+  // Judged at the turn's start, like teaching: crew who die in the skip still
+  // build, and modules finishing this turn work from the next one.
   const teaching = teachingSources(ship.crew, nextArchive);
+  const capacity = buildCapacity(ship.crew);
+  const built = buildRefits(ship, refit, capacity);
+  let manualOnlyRate = MANUAL_ONLY_RATE;
+
+  if (hasModule(ship.bays, "school")) {
+    manualOnlyRate = SCHOOL_MANUAL_ONLY_RATE;
+  }
+
   const died: Death[] = [];
   const survivors: Person[] = [];
 
@@ -85,7 +117,7 @@ export function passGeneration(
 
   const born = bear(source, survivors, ship.nextCrewNumber);
 
-  teach(source, born, choices.curriculum, teaching);
+  teach(source, born, choices.curriculum, teaching, manualOnlyRate);
 
   const forgotten: ArchiveRecordId[] = [];
 
@@ -99,17 +131,20 @@ export function passGeneration(
     ship: {
       crew: [...survivors, ...born],
       nextCrewNumber: ship.nextCrewNumber + born.length,
-      resources: { ...ship.resources },
+      resources: { ...ship.resources, feedstock: built.feedstock },
       roomPower: eachRoom(() => true),
       doorOpen: eachDoor(() => true),
       breachedRoom: null,
-      bays: structuredClone(ship.bays),
+      bays: built.bays,
+      modulePower: eachBay(() => true),
     },
     archive: nextArchive,
     died,
     born,
     teaching,
     forgotten,
+    refits: built.refits,
+    capacity,
   };
 }
 
@@ -151,6 +186,7 @@ function teach(
   born: Person[],
   curriculum: Curriculum,
   teaching: Record<SkillKind, Teaching>,
+  manualOnlyRate: number,
 ): void {
   const counts = apportion(born.length, curriculum, teaching, source);
   const slots: SkillKind[] = [];
@@ -182,7 +218,7 @@ function teach(
     let level = JOURNEYMAN + 0.4 * nextFloat(source);
 
     if (teaching[skill].journeymen === 0) {
-      level *= MANUAL_ONLY_RATE;
+      level *= manualOnlyRate;
     }
 
     person.skill = { kind: skill, level };
@@ -191,7 +227,7 @@ function teach(
 
 // The kept records must be ones still held, without repeats, and exactly as
 // many as the archive's dying cells leave room for. Returns them in archive order.
-function validateKept(archive: Archive, kept: readonly ArchiveRecordId[]): Archive {
+function validateKept(archive: Archive, kept: readonly ArchiveRecordId[], count: number): Archive {
   const seen = new Set<ArchiveRecordId>();
 
   // An indexed loop, so a hole in a sparse array is checked rather than skipped.
@@ -200,17 +236,29 @@ function validateKept(archive: Archive, kept: readonly ArchiveRecordId[]): Archi
     const isValid = record !== undefined && archive.includes(record) && !seen.has(record);
 
     if (!isValid) {
-      throw new Error(`keep ${keepCount(archive)} distinct records the archive still holds`);
+      throw new Error(`keep ${count} distinct records the archive still holds`);
     }
 
     seen.add(record);
   }
 
-  if (seen.size !== keepCount(archive)) {
-    throw new Error(`keep ${keepCount(archive)} distinct records the archive still holds`);
+  if (seen.size !== count) {
+    throw new Error(`keep ${count} distinct records the archive still holds`);
   }
 
   return FULL_ARCHIVE.filter((record) => kept.includes(record));
+}
+
+function validateRefit(ship: Ship, refit: RefitPlan | null): void {
+  if (refit === null) {
+    return;
+  }
+
+  const reason = refitRefusal(ship, refit);
+
+  if (reason !== null) {
+    throw new Error(`can't refit ${refit.bayId} with the ${refit.module}: ${reason}`);
+  }
 }
 
 function validateCurriculum(curriculum: Curriculum): void {

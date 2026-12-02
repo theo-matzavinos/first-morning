@@ -26,7 +26,8 @@ import { WatchView } from "../watch/watch-view";
 ## Play
 
 - The deck: click a door to open or close it, a room (its floor or the walls that show of it; where a nearer room's back wall covers the floor behind, the nearer room) to switch its power, the breach marker to dispatch a drone. A door takes clicks wherever it is drawn, and a short reach (0.15 tiles) beyond it over the floor in front of and behind it, so a thin door stays easy to hit; any wall that shows, beside a doorway or in front of a door, goes to the room. Only the primary mouse button acts.
-- The sidebar: Pause, 1x/2x/4x and End watch (enabled once the breach is sealed or patched); the Ship section has a button for every door, every room's power and Dispatch drone, so the whole watch can be played from the keyboard.
+- The bays along the south wall: an empty bay is dim floor, a bay being built is hatched with the module and its progress, and a built module is a low box set back from the wall behind it. Clicking a module that draws power (hydroponics bay, air scrubber) switches it; it is dimmed while unpowered (switched off, or the reactor is out of fuel). A school or archive vault takes the click and does nothing, and empty or refitting bays take none.
+- The sidebar: Pause, 1x/2x/4x and End watch (enabled once the breach is sealed or patched); the Ship section has a button for every door, every room's power, each switchable module's power (`aria-pressed` is the switch; "On · no fuel" when it is on but the reactor is dry) and Dispatch drone, so the whole watch can be played from the keyboard. The Bays list shows what each bay holds.
 - The sidebar shows the seed this watch started from. The app (`src/app/flow.ts`) derives it from the run seed, so it isn't a `?seed=` value: `?seed=<integer>` seeds the whole run, and the quiet screen shows that run seed. What happens after a watch's start depends on the commands issued.
 
 ## Files

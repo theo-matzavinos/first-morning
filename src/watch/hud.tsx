@@ -1,11 +1,16 @@
-import { For } from "solid-js";
+import { createMemo, For } from "solid-js";
 
 import {
+  BAY_IDS,
   breachStatus,
   canDispatchDrone,
   canEndWatch,
+  canSwitchModule,
   DECK,
+  isModulePowered,
   TICKS_PER_SECOND,
+  type Bay,
+  type BayId,
   type Command,
   type Drone,
   type Watch,
@@ -34,6 +39,11 @@ const ROOMS = Object.values(DECK.rooms);
 // a button for every deck command (the keyboard path), and the crew.
 export function WatchHud(props: HudProps) {
   const isPlayable = () => props.ready && props.phase === "running";
+  // A watch's bays never change, but the snapshot does every tick: the list is
+  // rebuilt with equal ids, so For keeps each button (and its focus).
+  const switchable = createMemo(() =>
+    BAY_IDS.filter((bayId) => canSwitchModule(props.watch, bayId)),
+  );
 
   return (
     <aside class="hud" aria-label="Watch">
@@ -123,6 +133,23 @@ export function WatchHud(props: HudProps) {
             <span id={`door-${door.id}-state`}>{doorState(props.watch.doors[door.id].open)}</span>
           </button>
         ))}
+        <For each={switchable()}>
+          {(bayId) => (
+            <button
+              type="button"
+              aria-pressed={pressed(props.watch.modulePower[bayId])}
+              aria-labelledby={`module-${bayId}`}
+              aria-describedby={`module-${bayId}-state`}
+              disabled={!isPlayable()}
+              onClick={() => props.onCommand({ type: "toggleModulePower", bayId })}
+            >
+              <span id={`module-${bayId}`}>
+                {bayName(bayId)} {moduleName(props.watch.bays[bayId])} power
+              </span>
+              <span id={`module-${bayId}-state`}>{moduleState(props.watch, bayId)}</span>
+            </button>
+          )}
+        </For>
         {ROOMS.map((room) => (
           <button
             type="button"
@@ -146,6 +173,15 @@ export function WatchHud(props: HudProps) {
           Dispatch drone
         </button>
       </div>
+
+      <h2 class="hud-heading">Bays</h2>
+      <ul class="hud-bays">
+        {BAY_IDS.map((bayId) => (
+          <li>
+            {bayName(bayId)} · {bayLine(props.watch.bays[bayId])}
+          </li>
+        ))}
+      </ul>
 
       <h2 class="hud-heading">Crew</h2>
       <ul class="hud-crew">
@@ -179,6 +215,30 @@ function clock(tick: number): string {
 
 function title(id: string): string {
   return id.charAt(0).toUpperCase() + id.slice(1);
+}
+
+function bayName(bayId: BayId): string {
+  return title(bayId.replace("-", " "));
+}
+
+function moduleName(bay: Bay): string {
+  if (bay.status === "empty") {
+    return "";
+  }
+
+  return bay.module.replaceAll("-", " ");
+}
+
+function bayLine(bay: Bay): string {
+  if (bay.status === "empty") {
+    return "empty";
+  }
+
+  if (bay.status === "refitting") {
+    return `${moduleName(bay)}, ${Math.round(bay.progress * 100)}% built`;
+  }
+
+  return moduleName(bay);
 }
 
 function livingCrew(watch: Watch): number {
@@ -225,6 +285,17 @@ function switchState(isOn: boolean): string {
   }
 
   return "Off";
+}
+
+// The switch's position; a switched-on module the reactor can't feed says so.
+function moduleState(watch: Watch, bayId: BayId): string {
+  const isOn = watch.modulePower[bayId];
+
+  if (isOn && !isModulePowered(watch, bayId)) {
+    return "On · no fuel";
+  }
+
+  return switchState(isOn);
 }
 
 function activityLine(isAlive: boolean, activity: string): string {

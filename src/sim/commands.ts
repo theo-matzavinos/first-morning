@@ -1,11 +1,15 @@
+import type { BayId } from "./bays";
 import { clone } from "./clone";
 import type { DoorId, RoomId } from "./deck";
 import { canDispatchDrone, launchDrone } from "./drones";
+import { canSwitchModule } from "./modules";
 import type { Watch } from "./watch";
 
 export type Command =
   | { type: "toggleDoor"; doorId: DoorId }
   | { type: "toggleRoomPower"; roomId: RoomId }
+  // Only a built module that draws power has a switch.
+  | { type: "toggleModulePower"; bayId: BayId }
   // The first docked drone heads for the breach.
   | { type: "dispatchDrone" };
 
@@ -17,6 +21,10 @@ export function issue(watch: Watch, command: Command): Watch {
   }
 
   if (command.type === "dispatchDrone" && !canDispatchDrone(watch)) {
+    return watch;
+  }
+
+  if (command.type === "toggleModulePower" && !canSwitchModule(watch, command.bayId)) {
     return watch;
   }
 
@@ -34,6 +42,11 @@ export function issue(watch: Watch, command: Command): Watch {
       const room = draft.rooms[command.roomId];
 
       room.powered = !room.powered;
+
+      break;
+    }
+    case "toggleModulePower": {
+      draft.modulePower[command.bayId] = !draft.modulePower[command.bayId];
 
       break;
     }

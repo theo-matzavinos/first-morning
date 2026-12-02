@@ -161,3 +161,13 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+.hud-bays {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hud-bays li {
+  padding: 2px 0;
+}

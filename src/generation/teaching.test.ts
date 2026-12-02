@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import type { Person } from "../sim";
+import { createShip, type Person } from "../sim";
 import { FULL_ARCHIVE, keepCount } from "./archive";
 import { isTeachable, teachingSources } from "./teaching";
 
@@ -21,7 +21,8 @@ describe("archive", () => {
   });
 
   test("keeps half of what is left, rounded up", () => {
-    const counts = [6, 3, 2, 1, 0].map((size) => keepCount(FULL_ARCHIVE.slice(0, size)));
+    const bays = createShip(1).bays;
+    const counts = [6, 3, 2, 1, 0].map((size) => keepCount(FULL_ARCHIVE.slice(0, size), bays));
 
     expect(counts).toEqual([3, 2, 1, 1, 0]);
   });

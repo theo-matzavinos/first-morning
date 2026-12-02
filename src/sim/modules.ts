@@ -5,9 +5,9 @@ import type { Watch } from "./watch";
 
 // The rooms a refit can fit into a bay. The hydroponics bay and air scrubber
 // work during a watch while the reactor has fuel; the school and archive vault
-// do their work in the generation turn and draw nothing here. Modules have no
-// power switch of their own (docs/adr/0002). Numbers are first guesses, to tune
-// by play.
+// do their work in the generation turn and draw nothing here. A module that
+// draws power has a switch, held like a room's (docs/adr/0002). Numbers are
+// first guesses, to tune by play.
 
 export const MODULE_KINDS = Object.freeze([
   "hydroponics-bay",
@@ -19,7 +19,7 @@ export const MODULE_KINDS = Object.freeze([
 export type ModuleKind = (typeof MODULE_KINDS)[number];
 
 export type ModuleSpec = {
-  // Spent when the refit is planned.
+  // Charged when a generation turn passes with the refit planned.
   readonly feedstockCost: number;
   // Burned like a room's while the module runs.
   readonly powerDraw: number;
@@ -65,17 +65,23 @@ const WATCH_EFFECTS: Record<ModuleKind, (resources: Resources, seconds: number) 
   "archive-vault": () => {},
 };
 
-// Built, of a kind that draws power, and the reactor has fuel.
-export function isModulePowered(watch: Watch, bayId: BayId): boolean {
+// Built and of a kind that draws power: the school and archive vault have
+// nothing to switch.
+export function canSwitchModule(watch: Watch, bayId: BayId): boolean {
   const bay = watch.bays[bayId];
 
   if (bay.status !== "built") {
     return false;
   }
 
-  const drawsPower = MODULES[bay.module].powerDraw > 0;
+  return MODULES[bay.module].powerDraw > 0;
+}
 
-  return drawsPower && watch.resources.fuel > 0;
+// Switchable, switched on, and the reactor has fuel.
+export function isModulePowered(watch: Watch, bayId: BayId): boolean {
+  const isSwitchedOn = watch.modulePower[bayId];
+
+  return canSwitchModule(watch, bayId) && isSwitchedOn && watch.resources.fuel > 0;
 }
 
 // Every module powered right now, in bay order.

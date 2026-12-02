@@ -1,4 +1,4 @@
-import { DECK } from "../sim";
+import { BAYS, DECK } from "../sim";
 
 // The fixed camera the deck is seen through: south of the deck, above it, and
 // pitched down toward it (top-down with a 3/4 tilt). This is the one place that
@@ -125,18 +125,18 @@ export function projectBox(box: DeckBox): ProjectedBox {
   };
 }
 
-// The rectangle every room fits in, in tiles.
+// The rectangle every room and bay fits in, in tiles.
 function deckExtent(): { x: number; y: number; width: number; depth: number } {
   let west = Infinity;
   let north = Infinity;
   let east = -Infinity;
   let south = -Infinity;
 
-  for (const room of Object.values(DECK.rooms)) {
-    west = Math.min(west, room.x);
-    north = Math.min(north, room.y);
-    east = Math.max(east, room.x + room.width);
-    south = Math.max(south, room.y + room.height);
+  for (const area of [...Object.values(DECK.rooms), ...Object.values(BAYS)]) {
+    west = Math.min(west, area.x);
+    north = Math.min(north, area.y);
+    east = Math.max(east, area.x + area.width);
+    south = Math.max(south, area.y + area.height);
   }
 
   return { x: west, y: north, width: east - west, depth: south - north };

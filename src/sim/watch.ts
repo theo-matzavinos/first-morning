@@ -52,6 +52,8 @@ export type Watch = {
   resources: Resources;
   // The Ship's bays, unchanged for the whole watch.
   bays: Record<BayId, Bay>;
+  // Each bay's power switch (toggleModulePower); endWatch hands it back.
+  modulePower: Record<BayId, boolean>;
   drones: Drone[];
   breach: Breach;
   failure: Failure | null;
@@ -131,6 +133,7 @@ export function startWatch(ship: Ship, seed: number): Watch {
     doors: eachDoor((doorId) => ({ open: carried.doorOpen[doorId] })),
     resources: carried.resources,
     bays: carried.bays,
+    modulePower: carried.modulePower,
     drones: dockedDrones(),
     breach,
     failure: null,
@@ -178,5 +181,6 @@ export function endWatch(watch: Watch): Ship {
     doorOpen: eachDoor((doorId) => watch.doors[doorId].open),
     breachedRoom,
     bays: watch.bays,
+    modulePower: watch.modulePower,
   });
 }
