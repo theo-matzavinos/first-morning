@@ -19,11 +19,25 @@ export type RoomCondition =
 // far a repair has come; the generation turn's REPAIR (refit.ts) prices it.
 export const REPAIR_WORK = 0.5;
 
-// The ship systems the ray damages. P3 only marks them; their repair and what
-// they gate come later.
+// The ship systems the ray damages. Navigation comes back when a generation
+// turn restores its record through the archive; the drive is repaired in the
+// work queue, like a room. Until navigation works the distance to the star is
+// unknown; until the drive works every turn coasts.
 export type SystemId = "drive" | "navigation";
 
-export type SystemCondition = "working" | "damaged";
+export type SystemCondition =
+  | { status: "working" }
+  | { status: "damaged" }
+  // The drive's repair, planned in a generation turn and built over the
+  // following years; progress is the work done so far, up to DRIVE_WORK.
+  | { status: "repairing"; progress: number };
+
+// The work the drive's repair takes: half a module's, like a room's.
+export const DRIVE_WORK = 0.5;
+
+export function isWorking(condition: SystemCondition): boolean {
+  return condition.status === "working";
+}
 
 export function isOnline(condition: RoomCondition): boolean {
   return condition.status === "online";

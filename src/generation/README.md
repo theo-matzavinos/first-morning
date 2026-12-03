@@ -57,6 +57,7 @@ The screen focuses its own headings; whatever replaces it owns focus there. The 
 ```ts
 import {
   archiveForTurn,
+  burnRefusal,
   defaultBirthSource,
   defaultCrewTarget,
   evenCurriculum,
@@ -96,6 +97,8 @@ if (refitRefusal(ship, draft) === null) {
 // one ("the ship is turning to brake") and the screen offers none.
 const offers = reachesStar(ship) ? [] : expeditionOffers(seed); // [] | ["comet"] | ["debris-field", "derelict-probe"]
 const expedition = offers.find((target) => expeditionRefusal(ship, seed, target) === null) ?? null;
+// Optional: push, if the drive works and the fuel the expedition leaves pays for it (# The drive).
+const burn = burnRefusal(ship, "push", expedition) === null ? "push" : "coast";
 
 // Optional. Sleepers to wake as the turn starts, by their bank ids. wakeRefusal gives
 // null, or why not ("life support has 1 place free"); passGeneration throws it.
@@ -113,14 +116,15 @@ const birthSource = defaultBirthSource(ship);
 const outcome = passGeneration(
   ship,
   archive,
-  { curriculum: evenCurriculum(), kept, refit, expedition, wake, crewTarget, birthSource, restore },
+  { curriculum: evenCurriculum(), kept, refit, expedition, wake, crewTarget, birthSource, restore, burn },
   seed,
 );
 // { ship, archive, died: { person, ageAtDeath }[], born, diedYoung: Person[],
 //   birthSource, teaching, forgotten,
 //   integration: { integrators, integrated, unintegrated: Person[], hours, untrained, schism },
-//   refits: (({ bayId, module } | { roomId }) & { progress, work, gained })[],
-//   capacity, expedition, recovered, restored, yearsBurned, woken: Person[],
+//   refits: (({ bayId, module } | { roomId } | { system: "drive" }) & { progress, work, gained })[],
+//   capacity, expedition, recovered, restored, navigationRestored, yearsBurned, woken: Person[],
+//   burn, travelled, driveFuel,
 //   birthStop: "approach" | "zero" | "nobody" | "capacity" | "target" | "parents" | "embryos" }
 ```
 
@@ -136,11 +140,11 @@ The ship carries frozen cargo in `ship.cryo` (src/sim/cryo.ts): five sleepers, e
 
 ## Refits
 
-The crew's work: a refit builds one module (`MODULES` in src/sim) into an empty bay, and a room repair brings an offline room back online (`REPAIR`: 20 feedstock and 0.5 work, half a module's). The player plans at most one new job a turn (`RefitPlan` is `{ bayId, module }` or `{ roomId }`); `passGeneration` charges its feedstock once, as the turn passes, and the crew build it over the years. The screen's section is headed Work.
+The crew's work: a refit builds one module (`MODULES` in src/sim) into an empty bay, a room repair brings an offline room back online (`REPAIR`: 20 feedstock and 0.5 work, half a module's), and the drive's repair brings the drive back (`DRIVE_REPAIR`, priced the same; # The drive). The player plans at most one new job a turn (`RefitPlan` is `{ bayId, module }`, `{ roomId }` or `{ system: "drive" }`); `passGeneration` charges its feedstock once, as the turn passes, and the crew build it over the years. The screen's section is headed Work.
 
 - **Pace.** `buildCapacity(crew)`: 0.5 work (half a module) a turn per engineering journeyman and 0.25 per other engineer (any engineering level below 0.5), counted from the crew at the turn's start, so crew who die in the skip still count and the apprentices born in it build from the next turn. With nobody who knows engineering, refits stall. Rates are quarters, so progress is exact and reaches 1 exactly.
-- **Queue.** Several jobs can be under way. The turn's capacity goes to the job with the least work left first (ties: rooms in deck order, then bays in bay order), each up to its `work` (1 for a module, 0.5 for a repair); then the bay is built or the room online. With modules alone that is nearest done first. A job can wait a turn behind another (`gained` 0 while `capacity` > 0). A repair under way leaves the room `repairing`: still unpowered in the next watch and giving no places until done.
-- **One of each.** A module built or under way can't be planned again; a plan must name an empty bay and the feedstock must cover the cost (exactly enough is fine). A repair needs an offline room (not one already repairing) and 20 feedstock, whatever the bays hold. `refitRefusal`, `moduleRefusal` and `repairRefusal` give the reason; `passGeneration` throws it. The Work section's `moduleJobRefusal` puts "every bay is in use" ahead of a feedstock shortfall for a module not yet placed, since more feedstock wouldn't make room for it. The drive and navigation are damaged too, but can't be repaired yet: the Work section says so.
+- **Queue.** Several jobs can be under way. The turn's capacity goes to the job with the least work left first (ties: rooms in deck order, then the drive, then bays in bay order), each up to its `work` (1 for a module, 0.5 for a repair); then the bay is built or the room online. With modules alone that is nearest done first. A job can wait a turn behind another (`gained` 0 while `capacity` > 0). A repair under way leaves the room `repairing`: still unpowered in the next watch and giving no places until done.
+- **One of each.** A module built or under way can't be planned again; a plan must name an empty bay and the feedstock must cover the cost (exactly enough is fine). A repair needs an offline room (not one already repairing) and 20 feedstock, whatever the bays hold. `refitRefusal`, `moduleRefusal`, `repairRefusal` and `driveRepairRefusal` give the reason; `passGeneration` throws it. The Work section's `moduleJobRefusal` puts "every bay is in use" ahead of a feedstock shortfall for a module not yet placed, since more feedstock wouldn't make room for it. The Work section's systems note (`describeSystems`) says what navigation and the drive need, with this turn's restore applied.
 - **Effects.** A school or archive vault counts only if it was built when the turn started (one finishing this turn works from the next). The school raises the learning of apprentices taught from a manual alone from 0.3× to 0.7×. The archive vault keeps one more record: `min(held, ceil(held / 2) + 1)`. Neither needs fuel.
 - **Try refits without an expedition.** A run starts with the ray's 40 salvaged feedstock and only expeditions bring more. Under `pnpm dev`, open the app with `?feedstock=<n>` (a whole number in digits, such as `http://localhost:5173/?seed=424&feedstock=200`) and every run starts with that much, Restart included; anything else keeps the salvage. The dev server reads it whatever its `NODE_ENV`; any build ignores it, whatever its mode or `NODE_ENV` (`parseFeedstock` in src/app/flow.ts, `devFeedstock` in src/app/app.tsx).
 
@@ -158,12 +162,41 @@ The ray corrupts three records (`ship.corrupted`, src/sim/README.md # The ray). 
 
 - **Restore.** A turn that starts with the archive room online may restore one (`TurnChoices.restore`). `restoreRefusal(ship, record)` gives null, "the archive room is offline", "the archive room is still being repaired" or "<record> isn't corrupted"; `passGeneration` throws it.
 - **Held from its turn.** `archiveForTurn(ship, archive, seed, restore)` returns `{ archive, recovered, restored }`: the probe's record first (from the incoming held list), then the restore, both in archive order. The screen and `passGeneration` make the same call, so a restored record counts toward the keep count and can be kept or dropped; a restored manual teaches that turn if kept. Dropped, it is forgotten like any other record, and a probe may find a copy later. `outcome.restored` names it; `outcome.ship.corrupted` is the rest.
-- **The screen.** The Archive section lists the corrupted records under the keep list, with a restore choice that's disabled, with the reason, until the archive room works. Choosing a restore adds it to the list at once; un-choosing it drops it from the kept choices, and if fewer may then be kept than are checked, the most recently checked original is unchecked and a note names it. A forced keep stays checked when a restore makes it a choice. The outcome says what was restored, and "Restored by a woken sleeper" names a skill a living woken journeyman holds (`skillReturn`, matched against `outcome.woken`), "Teachable again from a restored manual" one a kept restored manual brought back, both when both hold, and "Teachable again by a journeyman trained this turn" one whose only teacher is an apprentice trained by a sleeper who has since died. Its Earth culture line (`cultureLine`) tells a held, a still-corrupted (restorable) and a lost Earth culture apart. On the last turn (`restoreNote`, `cultureLine` with `isLastTurn`) nothing is called restorable later: with the archive room down the note says no turn is left to restore a record, and the outcome says only that Earth's songs are still corrupted.
+- **The screen.** The Archive section lists the corrupted records under the keep list, with a restore choice that's disabled, with the reason, until the archive room works. Choosing a corrupted record's restore adds it to the list at once; un-choosing it drops it from the kept choices, and if fewer may then be kept than are checked, the most recently checked original is unchecked and a note names it. A forced keep stays checked when a restore makes it a choice. A navigation restore never joins the list: the screen and `passGeneration` pass `restoredRecord(restore)`, which is null for navigation, to `archiveForTurn`. The outcome says what was restored, and "Restored by a woken sleeper" names a skill a living woken journeyman holds (`skillReturn`, matched against `outcome.woken`), "Teachable again from a restored manual" one a kept restored manual brought back, both when both hold, and "Teachable again by a journeyman trained this turn" one whose only teacher is an apprentice trained by a sleeper who has since died. Its Earth culture line (`cultureLine`) tells a held, a still-corrupted (restorable) and a lost Earth culture apart. On the last turn (`restoreNote`, `cultureLine` with `isLastTurn`) nothing is called restorable later: with the archive room down the note says no turn is left to restore a record, and the outcome says only that Earth's songs are still corrupted.
 - **At the star.** The epilogue names every record still corrupted, in every ending; a corrupted Earth culture reads as corrupted, not lost.
+
+## The drive
+
+The ray damages navigation and the drive. Blind, the ship coasts 0.4 ly a turn and nothing shows the distance. A turn that restores the nav record sees from its start: the distance and the turns left show, the drive's repair can be planned, and the ship still coasts. A turn after the drive's repair is done can cruise or push (docs/adr/0010-the-approach-always-coasts.md):
+
+```ts
+import { BURNS, travel } from "../sim";
+import { burnRefusal, driveRepairRefusal, restoreRefusal, systemsForTurn } from "../generation";
+
+// 1. Navigation: restored through the archive, like a corrupted record, once the archive room works.
+// restoreRefusal gives null, "the archive room is offline", "… still being repaired" or
+// "navigation isn't damaged"; stage only a restore it accepts, as the screen and passGeneration do.
+const restore = restoreRefusal(ship, "navigation") === null ? "navigation" : null;
+const staged = { ...ship, systems: systemsForTurn(ship, restore) }; // navigation works from this turn's start
+
+// 2. The drive: a Work job once navigation works (a restore this turn counts).
+driveRepairRefusal(staged); // null, "needs navigation", "already under way", "the drive works", "needs 20 feedstock"
+
+// 3. A burn, from the turn after the repair is done.
+burnRefusal(ship, "push", expedition); // null, "the ship is turning to brake", "the drive is still being repaired",
+//                                      // "the drive is damaged", "needs 1000 fuel" (after the expedition)
+travel(ship, "push"); // 10, or less near the star; the approach covers what is left
+```
+
+- **Navigation.** `TurnChoices.restore` takes `"navigation"` as well as a corrupted record (`Restore`); it shares the archive's one restore a turn. It never joins the held archive (`restoredRecord` gives null), so the keep count doesn't change. `outcome.navigationRestored` says it happened.
+- **The drive's repair.** `{ system: "drive" }` in the queue (# Refits): 20 feedstock, 0.5 work, `repairing` with its progress across turns. Repaired in a turn, it can burn from the next.
+- **Burns.** `TurnChoices.burn` is `"coast"` (the default), `"cruise"` or `"push"` (`BURNS`). A paid burn needs a working drive, a turn that isn't the approach, and its full price in the fuel the expedition leaves. `outcome.burn`, `outcome.travelled` and `outcome.driveFuel` report it.
+- **The screen.** The lede gives the distance and the turns left at the chosen burn, or "Navigation is down: the distance to the star is unknown." while blind; blind on the approach it reads "The star fills the forward view: this turn brakes for it." The Archive's restore list offers "Navigation record" while navigation is damaged. Work offers "Repair the drive" with its live refusal. The Drive section (`BurnPanel`, not on the approach) offers coast, cruise and push with each one's travel, fuel and ETA, marks a paid burn that reaches the star no sooner than coasting, and while the drive doesn't work says why the ship coasts. Two fall-backs keep the draft valid: switching the restore away from navigation drops a drafted drive repair (`planWithRestore`, "Unplanned the drive repair: it needs navigation."), and a target that leaves too little fuel for the drafted burn drops it to coast (`burnWithExpedition`). The outcome reports navigation coming back and the burn (`BurnReport`).
+- **The preview.** `src/generation/preview.html` takes `?archive`, `?navigation` and `?drive` to stage those as working on its first turn, each with what it needs in a run (`?navigation` brings the archive room online too, `?drive` both), and `?fuel=<n>` to lower the fuel.
 
 ## Fuel
 
-Every turn burns the years' fuel, and a turn with an expedition burns that first; nothing refuels (docs/adr/0004):
+Every turn burns the years' fuel, and a turn with an expedition burns that first, then the drive's burn; nothing refuels (docs/adr/0004):
 
 ```ts
 import { expeditionRefusal, fuelAfterTurn, passGeneration, yearsBurn } from "../generation";
@@ -172,20 +205,24 @@ import { expeditionRefusal, fuelAfterTurn, passGeneration, yearsBurn } from "../
 yearsBurn(ship.bays); // 560: 40 × (11 room draw + 3 hydroponics bay)
 
 // Only with no target, or one expeditionRefusal accepts (at least 500 fuel):
-// fuelAfterTurn doesn't check, and passGeneration throws the refusal.
+// fuelAfterTurn doesn't check, and passGeneration throws the refusal. The same goes for a
+// burn: pass one burnRefusal accepts with that target.
 if (expeditionRefusal(ship, seed, "comet") === null) {
   fuelAfterTurn(ship, "comet"); // fuel 6000: 4940; fuel 700: 0 (the years take the 200 left)
 }
 fuelAfterTurn(ship, null); // fuel 6000: 5440
 
 const outcome = passGeneration(ship, archive, choices, seed);
-outcome.ship.resources.fuel === fuelAfterTurn(ship, choices.expedition ?? null); // the same rule
+outcome.ship.resources.fuel ===
+  fuelAfterTurn(ship, choices.expedition ?? null, choices.burn ?? "coast"); // the same rule
 outcome.yearsBurned; // what the years actually burned: 560, or 200 in the 700 case
+fuelAfterTurn(ship, null, "push"); // fuel 6000 and a working drive: 4440, the push's 1000 before the years
 ```
 
 - **Expedition.** A chosen target burns `EXPEDITION_FUEL_COST` (500) first.
+- **The drive.** Then a cruise burns 300 and a push 1000, at full price; `burnRefusal` refuses one the fuel left can't pay for (# The drive).
 - **The years' burn.** Then the twenty years burn `YEARS_FUEL_PER_DRAW` (40) per unit of draw: the rooms' 11 (440, offline rooms included: the reactor's standing load, docs/adr/0004) and each built module that draws power (hydroponics bay 3 → 120, air scrubber 2 → 80), whatever its switch says and whether or not the fuel lasts. A module finished this turn counts from the next; a refit under way, a school and an archive vault burn nothing. With less fuel than the burn, the years burn what is left and the ship leaves the turn dry: a next watch starts with nothing powered, and after the last turn the deceleration check sees 0. Fuel only: the years add no food or air. `passGeneration` applies the same rule as `fuelAfterTurn` and reports the years' part as `yearsBurned`.
-- **The screen.** The Fuel section shows the fuel now against the braking reserve, the years' burn by part, what is left after the turn with the chosen target (a live region, which also warns when nothing will be powered in the next watch) and what the turns after need at least for standing power, ending with the landing thresholds; on the last turn, the deceleration check and the thresholds instead. Each target says what it leaves after the years, and that nothing will be powered in the next watch when that is 0; each drawing module's refit option says its years' burn, and a hydroponics bay's or air scrubber's the life support places it adds, both from the turn after it is built (`refitNote`). The outcome reports the fuel burned and the balance against the reserve.
+- **The screen.** The Fuel section shows the fuel now against the braking reserve, the years' burn by part, what is left after the turn with the chosen target and burn (a live region, which also warns when nothing will be powered in the next watch) and what the turns after need at least for standing power, projected from where this turn's burn leaves the ship as if it coasts after (unknown while navigation is down), ending with the landing thresholds; on the last turn, the deceleration check and the thresholds instead. Each target says what it leaves after the years, and that nothing will be powered in the next watch when that is 0; each drawing module's refit option says its years' burn, and a hydroponics bay's or air scrubber's the life support places it adds, both from the turn after it is built (`refitNote`). The outcome reports the fuel burned and the balance against the reserve.
 - **The last turn.** The turn that reaches the star (`reachesStar`: 0.4 ly or less to go) offers no target (`expeditionRefusal` refuses any), warns that a record not kept can't be found again, drops the refit options' fuel and life support note (no turn follows) and its button reads "Brake for the star": the app runs `decelerationCheck` on the outcome and shows the epilogue.
 
 ## Integration
@@ -204,20 +241,20 @@ const atTheStar = creditedSkills(ship.crew); // the skills the colony score cred
 
 - **Places.** Each integrated doctrine journeyman (level ≥ 0.5) as the turn starts takes in `INTEGRATION_PLACES` (2): the earthborn waiting longest first, then this turn's wakes in bank order. A doctrine journeyman taken in this turn takes others in from the next, if still alive. An earthborn taken in who dies in the turn is in both `integration.integrated` and `died`.
 - **Hours.** Each earthborn left over takes `INTEGRATION_HOURS` (3) of the curriculum's 10, up to all 10. That share of the children who survive childhood grows up untrained, by largest remainder over 10 (an exact half decided by one main-stream draw); the rest are apportioned by the curriculum as usual, and the untrained places are shuffled in among them. With nobody born, or no hour on a skill anyone can teach, the hours cost nothing (`untrained` 0).
-- **Schism.** With anyone left over, one roll a turn from its own stream (salted off the turn seed), at `schismOdds`: 1 in 4 each, up to 3 in 4. On a schism the left over teach no one and do no work that turn: teaching sources and build capacity are taken from the crew without them, so a paid refit or room repair only they could build waits. A turn with no one left over draws exactly what it did before integration existed.
+- **Schism.** With anyone left over, one roll a turn from its own stream (salted off the turn seed), at `schismOdds`: 1 in 4 each, up to 3 in 4. On a schism the left over teach no one and do no work that turn: teaching sources and build capacity are taken from the crew without them, so a paid refit, room repair or drive repair only they could build waits. A turn with no one left over draws exactly what it did before integration existed.
 - **At the star.** The colony score credits a skill only when a living integrated journeyman holds it (`creditedSkills`, which src/app/colony-score.ts reads); unintegrated earthborn count as crew, and the epilogue names a skill only they held.
 - **The screen.** The Integration section, a row under the four columns, states the rule and the places before any wake (free places counted on the incoming crew), lists every earthborn awake with their status (integrated, integrating this turn, stays unintegrated; staged ones marked waking), the hours, their apprentice share (all of them during a schism that would leave no teacher for any chosen skill) and the schism odds, and on the approach what each staged wake is worth at the star (`integrationLines`). The curriculum notes the hours and, while a schism is possible, how many journeymen of each skill would still teach and what a schism would do to the chosen skills (`schismTeachingLines`): one left untaught sends any training left after integration to the skills still taught, or with none left no one trains; one that could only be taught from its manual trains any apprentices below journeyman without a school, and often short of it with one. The outcome names who took whom in, the schism or quiet turn and the apprentices the hours left untrained, or that nobody could teach the chosen skills so the hours took nothing (`integrationReportLines`).
 
 ## The turn, in order
 
-1. A record the last watch's EVA crew brought home is put back in the archive, then the chosen restore joins it (# Corrupted records). The player keeps `keepCount(held, ship.bays)` records, counted from that held list (half of those held, rounded up: 6 → 3 → 2 → 1 → 1; with an archive vault, one more up to all of them), spreads `CURRICULUM_POINTS` (10) hours across the skills, may plan one job (a refit or a room repair) and may choose one offered target.
+1. A record the last watch's EVA crew brought home is put back in the archive, then a restored corrupted record joins it (# Corrupted records). A restored navigation record doesn't: navigation works from the turn's start, so the distance shows and the drive's repair can be planned, and the keep count is unchanged (# The drive). The player keeps `keepCount(held, ship.bays)` records, counted from that held list (half of those held, rounded up: 6 → 3 → 2 → 1 → 1; with an archive vault, one more up to all of them), spreads `CURRICULUM_POINTS` (10) hours across the skills, may plan one job (a refit, a room repair or the drive's repair) and may choose one offered target and a burn.
 2. The chosen sleepers wake and join the crew (# The cryo bank). Life support capacity is read from the rooms and bays as the turn starts.
 3. Integration, on the crew with the woken: who is taken in, who is left over, their hours, and the schism roll (# Integration).
-4. Judged at the turn's start, with the woken, and without the left over on a schism: who can teach (journeymen, level ≥ 0.5, alive now, and the kept manuals; a skill with neither is lost, or on a schism may only be out of reach this turn, when its only teachers are the left over), the build capacity, and whether a school or vault is built.
-5. Fuel: a chosen target's 500, then the years' burn, from the bays as the turn started (# Fuel). The planned job's feedstock is charged and its bay or room starts at 0; the capacity builds the jobs under way (# Refits).
+4. Judged at the turn's start, with the woken, and without the left over on a schism: who can teach (journeymen, level ≥ 0.5, alive now, and the kept manuals; a skill with neither is lost, or on a schism may only be out of reach this turn, when its only teachers are the left over), the build capacity (which builds the drive's repair too), and whether a school or vault is built.
+5. Fuel: a chosen target's 500, then the burn's price, then the years' burn, from the bays as the turn started (# Fuel); the burn moves the ship (# The drive). A navigation restore works from the turn's start (the distance shows and the drive's repair can be planned), and the drive it lets the crew repair can cruise or push only from the turn after the repair is done, and never on the approach. The planned job's feedstock is charged and its bay or room starts at 0; the capacity builds the jobs under way (# Refits).
 6. Deaths, by the age each person would reach at the turn's end (`deathOdds`: under 50 5%, 50s 15%, 60s 30%, 70s 60%, 80+ 90%).
 7. Births, if anyone survived and the turn doesn't reach the star, from the chosen source: embryo births thaw one embryo each; natural births need two survivors and thaw none. They refill the crew up to the refill target or life support capacity, and embryo births also stop at the bank's last embryo, whichever comes first. Newborns take ids from `nextCrewNumber` (after the woken) and are 16–20 at the turn's end. Below a gene pool of 40, as the turn started, each natural birth then rolls for childhood death; the gene pool moves by every birth (# The cryo bank).
 8. The newborns who survive childhood are the apprentices. Integration's hours come off the top (# Integration); the rest are split across teachable skills by the curriculum (whole people, largest remainder, seeded ties). Taught by journeymen they reach 0.5–0.9; from a manual alone, 0.3× that (0.7× with a school). With no hour on a teachable skill they stay untrained.
-9. Survivors are 20 years older, and those taken in leave integrated. A sealed but unpatched breach that `endWatch` carried is repaired during the turn (no drone involved), every door opens and every room's and module's power is switched on; resources carry over unchanged but for the feedstock a job spent and the fuel the expedition and the years burned, so with no fuel left nothing is actually powered.
+9. Survivors are 20 years older, and those taken in leave integrated. A sealed but unpatched breach that `endWatch` carried is repaired during the turn (no drone involved), every door opens and every room's and module's power is switched on; resources carry over unchanged but for the feedstock a job spent and the fuel the expedition, the drive's burn and the years burned, so with no fuel left nothing is actually powered.
 
 `preview.html` is a dev-only page (`pnpm dev`, then `/src/generation/preview.html?seed=1`) that plays real watches headlessly to a sealed end and runs a turn between them (the first turn can be staged with `pool`, `embryos`, `awake`, `sleepers`, `earthborn` (the last n awake as earthborn not yet integrated) and `approach`; see preview.tsx), until a turn reaches the star, then names the deceleration check's result (the landing grade, or an overshoot). An offered target can be chosen there and its fuel is charged, but the preview ends that expedition watch at tick zero with nobody launched, so the EVA itself needs the main app. The build ignores it.

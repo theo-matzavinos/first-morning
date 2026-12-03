@@ -101,8 +101,8 @@ function describeTheRay(ship: Ship): string {
     );
   }
 
-  const isDriveDamaged = ship.systems.drive === "damaged";
-  const isNavigationDamaged = ship.systems.navigation === "damaged";
+  const isDriveDamaged = ship.systems.drive.status === "damaged";
+  const isNavigationDamaged = ship.systems.navigation.status === "damaged";
 
   if (isDriveDamaged && isNavigationDamaged) {
     sentences.push("The drive and navigation are damaged.");

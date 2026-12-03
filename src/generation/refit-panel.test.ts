@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import { afterTheRay, createShip, type Ship } from "../sim";
-import { describeProgress, moduleJobRefusal, refitNote } from "./refit-panel";
+import { describeProgress, moduleJobRefusal, refitNote, repairNote } from "./refit-panel";
 
 describe("what a refit option changes for later turns", () => {
   test("a capacity module names the fuel and the life support places it adds to every later turn", () => {
@@ -58,6 +58,7 @@ describe("why a module can't be this turn's job", () => {
 describe("a stalled job's reason", () => {
   const room = { roomId: "medbay", progress: 0, work: 1, gained: 0 } as const;
   const bay = { bayId: "bay-1", module: "school", progress: 0, work: 1, gained: 0 } as const;
+  const drive = { system: "drive", progress: 0, work: 0.5, gained: 0 } as const;
 
   test("with no engineers aboard, says so", () => {
     expect(describeProgress(room, 0)).toBe(
@@ -65,12 +66,28 @@ describe("a stalled job's reason", () => {
     );
   });
 
-  test("a given reason replaces it for a room and a bay", () => {
+  test("a given reason replaces it for a room, a bay and the drive", () => {
     expect(describeProgress(room, 0, false, "they were kept apart")).toBe(
       "The repair of the medbay stalled: they were kept apart.",
     );
     expect(describeProgress(bay, 0, false, "they were kept apart")).toBe(
       "The school refit in bay 1 stalled: they were kept apart.",
+    );
+    expect(describeProgress(drive, 0, false, "they were kept apart")).toBe(
+      "The drive's repair stalled: they were kept apart.",
+    );
+  });
+});
+
+describe("the archive's repair and the navigation record", () => {
+  test("its option and its report name the navigation record beside the corrupted ones", () => {
+    expect(repairNote("archive", false)).toBe(
+      "lets the archive restore one corrupted record or the navigation record a turn, from the turn after it is repaired",
+    );
+    expect(
+      describeProgress({ roomId: "archive", progress: 0.5, work: 0.5, gained: 0.5 }, 0.5),
+    ).toBe(
+      "The crew repaired the archive: from the next turn it can restore one corrupted record or the navigation record a turn.",
     );
   });
 });

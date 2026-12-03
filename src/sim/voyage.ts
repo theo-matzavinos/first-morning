@@ -13,6 +13,22 @@ export const VOYAGE_DISTANCE = 40;
 // speed. Ten turns from a fresh ship.
 export const COAST_DISTANCE = 4;
 
+// The drive settings a generation turn chooses from once the drive works
+// (docs/adr/0010): the distance a turn's twenty years cover at each, and the
+// fuel the drive burns for it on top of the years' burn. Coasting is free and
+// is all a turn can do before the drive is repaired. Numbers are the P4
+// balance's (prototype-1): pushing from turn 3 reaches the star on turn 6,
+// cruising on turn 8, coasting on turn 10; to tune by play.
+export const BURNS = Object.freeze({
+  coast: Object.freeze({ distance: COAST_DISTANCE, fuel: 0 }),
+  cruise: Object.freeze({ distance: 6, fuel: 300 }),
+  push: Object.freeze({ distance: 10, fuel: 1_000 }),
+} as const);
+
+export type Burn = keyof typeof BURNS;
+
+export const BURN_KINDS: readonly Burn[] = Object.freeze(["coast", "cruise", "push"] as const);
+
 // The least fuel the ship must still hold after the last generation turn to
 // land at the star: below it the ship slows, but not enough, and overshoots.
 // Tuned for a ten-turn coast (P1 balance: prototype-1), to tune by play.
@@ -37,15 +53,37 @@ type Landed<Tier> = Tier extends LandingTier
 
 export type Arrival = { ending: "overshot" } | Landed<LandingTier>;
 
-// The generation turns still to pass before the star, the coming one included:
-// a short last leg is still one turn.
-export function turnsToStar(distance: number): number {
-  return Math.ceil(distance / COAST_DISTANCE);
+// The generation turns still to pass before the star at this burn, the coming
+// one and the coasting approach included: a short last leg is still one turn,
+// and none are left at the star. For coast this is distance / 0.4, rounded up.
+export function turnsToStar(distance: number, burn: Burn = "coast"): number {
+  if (distance === 0) {
+    return 0;
+  }
+
+  if (distance <= COAST_DISTANCE) {
+    return 1;
+  }
+
+  return Math.ceil((distance - COAST_DISTANCE) / BURNS[burn].distance) + 1;
 }
 
-// This turn covers what is left: no watch follows it.
+// This turn covers what is left: no watch follows it. The one arrival rule;
+// a burn never changes it, since the approach always coasts.
 export function reachesStar(ship: Ship): boolean {
   return ship.distance <= COAST_DISTANCE;
+}
+
+// The tenths this turn's years cover at this burn. The approach covers what is
+// left, whatever the burn; any other turn stops at least 0.1 ly short of the
+// star, so the turn that reaches it is always one reachesStar names as it
+// starts (docs/adr/0010).
+export function travel(ship: Ship, burn: Burn): number {
+  if (reachesStar(ship)) {
+    return ship.distance;
+  }
+
+  return Math.min(BURNS[burn].distance, ship.distance - 1);
 }
 
 // 32 is "3.2 ly".

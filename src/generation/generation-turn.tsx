@@ -1,10 +1,12 @@
 import { createMemo, createSignal, flush, For, onSettled, Show } from "solid-js";
 import {
   formatDistance,
+  isWorking,
   lifeSupportCapacity,
   reachesStar,
   SKILLS,
   turnsToStar,
+  type Burn,
   type Person,
   type Ship,
   type SkillKind,
@@ -13,11 +15,15 @@ import {
 } from "../sim";
 import {
   keepCount,
+  restoredRecord,
   restoreRefusal,
   skillReturn,
+  systemsForTurn,
   type Archive,
   type ArchiveRecordId,
+  type Restore,
 } from "./archive";
+import { BurnPanel, BurnReport, burnWithExpedition } from "./burn-panel";
 import { defaultBirthSource, defaultCrewTarget, wakeSleepers } from "./cryo";
 import {
   birthControl,
@@ -31,14 +37,15 @@ import {
 import { CURRICULUM_POINTS, evenCurriculum, teachablePoints, type Curriculum } from "./curriculum";
 import { archiveForTurn, expeditionOffers } from "./expedition";
 import { ExpeditionOffer, ExpeditionReport } from "./expedition-offer";
+import { burnRefusal } from "./fuel";
 import { FuelPanel, FuelReport } from "./fuel-panel";
 import { NATURAL_PARENTS, type BirthSource } from "./gene-pool";
 import { integrationFor } from "./integration";
 import { IntegrationPanel, IntegrationReport, schismStall } from "./integration-panel";
 import { GenePoolPanel, GenePoolReport } from "./gene-pool-panel";
 import "./generation-turn.css";
-import { hasModule, type RefitPlan } from "./refit";
-import { RefitPanel, RefitReport } from "./refit-panel";
+import { driveRepairRefusal, hasModule, type RefitPlan } from "./refit";
+import { planWithRestore, RefitPanel, RefitReport } from "./refit-panel";
 import { isTeachable, JOURNEYMAN, skillChanges, teachingSources, type Teaching } from "./teaching";
 import { passGeneration, type TurnOutcome } from "./turn";
 
@@ -57,7 +64,7 @@ export type GenerationTurnProps = {
 };
 
 type ArchiveDraft = {
-  restore: ArchiveRecordId | null;
+  restore: Restore | null;
   chosen: readonly ArchiveRecordId[];
   trimmed: ArchiveRecordId | null;
 };
@@ -97,6 +104,11 @@ export function GenerationTurn(props: GenerationTurnProps) {
   const [outcome, setOutcome] = createSignal<TurnOutcome | null>(null);
   const [refit, setRefit] = createSignal<RefitPlan | null>(null);
   const [expedition, setExpedition] = createSignal<TargetKind | null>(null);
+  // Coast until a working drive and the fuel allow more; the notes say why
+  // the screen dropped a drafted drive job or burn.
+  const [burn, setBurn] = createSignal<Burn>("coast");
+  const [refitNote, setRefitNote] = createSignal("");
+  const [burnNote, setBurnNote] = createSignal("");
   const [wake, setWake] = createSignal<readonly SleeperId[]>([]);
   const [crewTarget, setCrewTarget] = createSignal(defaultCrewTarget(props.ship));
   const [birthSource, setBirthSource] = createSignal<BirthSource>(defaultBirthSource(props.ship));
@@ -106,14 +118,16 @@ export function GenerationTurn(props: GenerationTurnProps) {
   const held = createMemo(() => heldWith(archiveDraft().restore));
 
   // The held list with this restore: archiveForTurn again, so it can't drift
-  // from passGeneration's. Only called with a restore the screen offers.
-  function heldWith(restore: ArchiveRecordId | null): Archive {
-    return archiveForTurn(props.ship, props.archive, props.seed, restore).archive;
+  // from passGeneration's. Only called with a restore the screen offers; the
+  // navigation record never joins the held archive.
+  function heldWith(restore: Restore | null): Archive {
+    return archiveForTurn(props.ship, props.archive, props.seed, restoredRecord(restore)).archive;
   }
 
-  // Restorable only while the archive room works; every corrupted record
-  // shares the reason.
+  // Restorable only while the archive room works; every corrupted record and
+  // the navigation record share the reason.
   const restoreReason = restoreRefusalFor(props.ship);
+  const isNavigationDamaged = !isWorking(props.ship.systems.navigation);
   const isLastTurn = reachesStar(props.ship);
   const capacity = lifeSupportCapacity(props.ship);
   let offers = expeditionOffers(props.seed);
@@ -128,10 +142,14 @@ export function GenerationTurn(props: GenerationTurnProps) {
   // still hand the next ship over once.
   let isHandedOver = false;
 
-  // The crew as the turn starts, the chosen sleepers woken: the same call
-  // passGeneration makes, so teaching and the refit pace show who the years
-  // will see.
-  const start = createMemo(() => wakeSleepers(props.ship, wake()));
+  // The ship as the turn starts, the chosen sleepers woken and the chosen
+  // restore applied: the same calls passGeneration makes, so teaching, the
+  // refit pace, the drive and the distance show what the years will see. The
+  // draft only ever holds a restore restoreRefusal accepts.
+  const start = createMemo(() => ({
+    ...wakeSleepers(props.ship, wake()),
+    systems: systemsForTurn(props.ship, archiveDraft().restore),
+  }));
   // No births can happen this turn, so the curriculum teaches no one: Pass
   // sends the even split and keeps the draft for when births come back.
   const noApprenticesReason = createMemo(() =>
@@ -318,12 +336,19 @@ export function GenerationTurn(props: GenerationTurnProps) {
   // A restore changes the held list and its keep count. Records kept by force
   // before stay checked when it becomes a choice; un-choosing drops the
   // restored record, and if fewer may be kept than are checked, the most
-  // recently checked original is unchecked and named.
-  function chooseRestore(restore: ArchiveRecordId | null): void {
-    if (restoreReason !== null) {
+  // recently checked original is unchecked and named. A drafted drive repair
+  // goes when the navigation record leaves the restore (planWithRestore).
+  function chooseRestore(restore: Restore | null): void {
+    flush();
+
+    if (restore !== null && restoreRefusal(props.ship, restore) !== null) {
       return;
     }
 
+    const job = planWithRestore(props.ship, refit(), restore);
+
+    setRefit(job.plan);
+    setRefitNote(job.note);
     setArchiveDraft((current) => {
       const before = heldWith(current.restore);
       const wasForced = before.length <= keepCount(before, props.ship.bays);
@@ -351,6 +376,42 @@ export function GenerationTurn(props: GenerationTurnProps) {
 
       return { restore, chosen, trimmed };
     });
+  }
+
+  // A drive repair only while the staged ship allows it: a restore changed in
+  // the same task may have taken navigation away.
+  function chooseJob(plan: RefitPlan | null): void {
+    flush();
+
+    if (plan !== null && "system" in plan && driveRepairRefusal(start()) !== null) {
+      return;
+    }
+
+    setRefit(plan);
+    setRefitNote("");
+  }
+
+  function chooseBurn(choice: Burn): void {
+    flush();
+
+    if (burnRefusal(start(), choice, expedition()) !== null) {
+      return;
+    }
+
+    setBurn(choice);
+    setBurnNote("");
+  }
+
+  // The target wins over the burn: one the drafted burn can't be paid with
+  // after it drops the burn to coast (docs/adr/0010).
+  function chooseExpedition(target: TargetKind | null): void {
+    flush();
+
+    const next = burnWithExpedition(start(), burn(), target);
+
+    setExpedition(target);
+    setBurn(next.burn);
+    setBurnNote(next.note);
   }
 
   // Only a sleeper still in the bank, and only while life support has a place.
@@ -393,6 +454,7 @@ export function GenerationTurn(props: GenerationTurnProps) {
           restore: archiveDraft().restore,
           refit: refit(),
           expedition: expedition(),
+          burn: burn(),
           wake: wake(),
           crewTarget: crewTarget(),
           birthSource: birthSource(),
@@ -428,9 +490,15 @@ export function GenerationTurn(props: GenerationTurnProps) {
             >
               Generation turn {props.number}
             </h1>
-            <p class="turn-lede">{distanceLine(props.ship.distance, isLastTurn)}</p>
+            <p class="turn-lede">{distanceLine(start(), burn())}</p>
             <p class="turn-lede">
-              {turnLede(props.ship, crewTarget(), birthSource(), start().crew.length)}
+              {turnLede(
+                props.ship,
+                crewTarget(),
+                birthSource(),
+                start().crew.length,
+                !isWorking(start().systems.navigation),
+              )}
             </p>
 
             <div class="turn-columns">
@@ -639,7 +707,7 @@ export function GenerationTurn(props: GenerationTurnProps) {
                   lost, a restored one included: no expedition is left to find a copy.
                 </p>
               </Show>
-              <Show when={props.ship.corrupted.length > 0}>
+              <Show when={props.ship.corrupted.length > 0 || isNavigationDamaged}>
                 <fieldset
                   class="turn-restore"
                   aria-describedby="turn-restore-note"
@@ -658,6 +726,19 @@ export function GenerationTurn(props: GenerationTurnProps) {
                         Restore none
                       </label>
                     </li>
+                    <Show when={isNavigationDamaged}>
+                      <li>
+                        <label>
+                          <input
+                            type="radio"
+                            name="turn-restore"
+                            checked={archiveDraft().restore === "navigation"}
+                            onChange={() => chooseRestore("navigation")}
+                          />{" "}
+                          Navigation record · shows the distance; the drive's repair needs it
+                        </label>
+                      </li>
+                    </Show>
                     <For each={props.ship.corrupted}>
                       {(record) => (
                         <li>
@@ -681,9 +762,25 @@ export function GenerationTurn(props: GenerationTurnProps) {
               </Show>
             </fieldset>
 
-            <FuelPanel ship={props.ship} expedition={expedition()} />
+            <FuelPanel ship={start()} expedition={expedition()} burn={burn()} />
 
-            <RefitPanel ship={start()} plan={refit()} onPlan={setRefit} isLastTurn={isLastTurn} />
+            <RefitPanel
+              ship={start()}
+              plan={refit()}
+              onPlan={chooseJob}
+              isLastTurn={isLastTurn}
+              note={refitNote()}
+            />
+
+            <Show when={!isLastTurn}>
+              <BurnPanel
+                ship={start()}
+                expedition={expedition()}
+                burn={burn()}
+                note={burnNote()}
+                onChoose={chooseBurn}
+              />
+            </Show>
 
             <Show
               when={!isLastTurn}
@@ -699,7 +796,8 @@ export function GenerationTurn(props: GenerationTurnProps) {
                 seed={props.seed}
                 offers={offers}
                 choice={expedition()}
-                onChoose={setExpedition}
+                burn={burn()}
+                onChoose={chooseExpedition}
               />
             </Show>
 
@@ -805,6 +903,9 @@ export function GenerationTurn(props: GenerationTurnProps) {
             </Show>
 
             <h2>Archive</h2>
+            <Show when={result().navigationRestored}>
+              <p>The archive restored the navigation record: navigation works again.</p>
+            </Show>
             <Show when={result().restored}>
               {(record) => <p>The archive restored the {RECORD_NAMES[record()]}.</p>}
             </Show>
@@ -830,12 +931,16 @@ export function GenerationTurn(props: GenerationTurnProps) {
             </Show>
             <p>{cultureLine(result().archive, result().ship.corrupted, isLastTurn)}</p>
 
+            <Show when={!isLastTurn}>
+              <BurnReport outcome={result()} />
+            </Show>
             <FuelReport yearsBurned={result().yearsBurned} fuel={result().ship.resources.fuel} />
             <RefitReport
               refits={result().refits}
               capacity={result().capacity}
               isLastTurn={isLastTurn}
               stalledBecause={schismStall(result())}
+              nextIsApproach={reachesStar(result().ship)}
             />
             <ExpeditionReport expedition={result().expedition} />
 
@@ -866,36 +971,66 @@ export function GenerationTurn(props: GenerationTurnProps) {
   );
 }
 
-// Why no corrupted record can be restored this turn, or null; the reason is
-// the archive room's, so it is the same for each.
+// Why nothing can be restored this turn, or null; the reason is the archive
+// room's, so it is the same for each corrupted record and for navigation.
 function restoreRefusalFor(ship: Ship): string | null {
   const [first] = ship.corrupted;
 
-  if (first === undefined) {
-    return null;
+  if (first !== undefined) {
+    return restoreRefusal(ship, first);
   }
 
-  return restoreRefusal(ship, first);
+  if (!isWorking(ship.systems.navigation)) {
+    return restoreRefusal(ship, "navigation");
+  }
+
+  return null;
 }
 
 // What would let the archive restore a record: a repair to plan, or one under
 // way to finish.
 // The note under the restore choices: what a restore does, or why none can be
 // chosen and when one can. The last turn has no later turn to restore in.
+// Navigation's record is restored like the others but never joins the
+// archive, so it gets its own sentence while navigation is damaged.
 export function restoreNote(ship: Ship, reason: string | null, isLastTurn: boolean): string {
-  let rest =
-    "The rest stay corrupted, outside the archive's decay: they can't teach, and nothing more is lost.";
-
-  if (isLastTurn) {
-    rest = "The rest reach the star corrupted.";
-  }
+  const hasRecords = ship.corrupted.length > 0;
+  const isBlind = !isWorking(ship.systems.navigation);
 
   if (reason === null) {
-    return `A restored record joins the archive now and counts toward this turn's keep; a restored manual teaches if kept. ${rest}`;
+    const parts: string[] = [];
+
+    if (isBlind && isLastTurn) {
+      parts.push("The navigation record brings navigation back now: the distance shows.");
+    } else if (isBlind) {
+      parts.push(
+        "The navigation record brings navigation back now: the distance shows, and from this turn the drive's repair no longer waits for navigation.",
+      );
+    }
+
+    if (hasRecords) {
+      parts.push(
+        "A restored record joins the archive now and counts toward this turn's keep; a restored manual teaches if kept.",
+      );
+    }
+
+    if (hasRecords && isLastTurn) {
+      parts.push("The rest reach the star corrupted.");
+    } else if (hasRecords) {
+      parts.push(
+        "The rest stay corrupted, outside the archive's decay: they can't teach, and nothing more is lost.",
+      );
+    }
+
+    return parts.join(" ");
+  }
+
+  if (isLastTurn && hasRecords) {
+    return `${capitalise(reason)}, and no turn is left to restore a record: the corrupted records reach the star unreadable.`;
   }
 
   if (isLastTurn) {
-    return `${capitalise(reason)}, and no turn is left to restore a record: the corrupted records reach the star unreadable.`;
+    return `${capitalise(reason)}, and no turn is left to restore the navigation record.`;
   }
 
   let hint = "repair it to restore a record";
@@ -904,7 +1039,19 @@ export function restoreNote(ship: Ship, reason: string | null, isLastTurn: boole
     hint = "a record can be restored once its repair is done";
   }
 
-  return `${capitalise(reason)}: ${hint}. Until then corrupted records wait outside the archive's decay: they can't teach, and nothing more is lost.`;
+  const waits: string[] = [];
+
+  if (isBlind) {
+    waits.push("navigation stays down and the drive can't be repaired");
+  }
+
+  if (hasRecords) {
+    waits.push(
+      "corrupted records wait outside the archive's decay: they can't teach, and nothing more is lost",
+    );
+  }
+
+  return `${capitalise(reason)}: ${hint}. Until then ${waits.join("; ")}.`;
 }
 
 function capitalise(text: string): string {
@@ -1117,26 +1264,52 @@ export function noDeathsLine(outcome: TurnOutcome): string {
   return "No one died.";
 }
 
-// Where the voyage stands as the turn starts, the coming turn included.
-// `isLastTurn` is the screen's one arrival rule (`reachesStar`); the count is
-// only the coasting ETA.
-function distanceLine(distance: number, isLastTurn: boolean): string {
-  if (isLastTurn) {
-    return `${formatDistance(distance)} to the star: this turn reaches it.`;
+// Where the voyage stands as the turn starts, the coming turn included, from
+// the staged ship (this turn's restore applied) and the chosen burn.
+// `reachesStar` is the screen's one arrival rule, and the approach announces
+// itself even blind (docs/adr/0010); otherwise the distance and the ETA show
+// only while navigation works. The ETA assumes the burn every turn but the
+// approach, which coasts.
+export function distanceLine(ship: Ship, burn: Burn): string {
+  const isLastTurn = reachesStar(ship);
+
+  if (!isWorking(ship.systems.navigation)) {
+    if (isLastTurn) {
+      return "The star fills the forward view: this turn brakes for it.";
+    }
+
+    return "Navigation is down: the distance to the star is unknown.";
   }
 
-  return `${formatDistance(distance)} to the star: ${turnsToStar(distance)} turns of coasting, this one included.`;
+  const distance = formatDistance(ship.distance);
+
+  if (isLastTurn) {
+    return `${distance} to the star: this turn reaches it.`;
+  }
+
+  const turns = turnsToStar(ship.distance, burn);
+
+  if (burn === "coast") {
+    return `${distance} to the star: ${turns} turns of coasting, this one included.`;
+  }
+
+  return `${distance} to the star: ${turns} turns if the ship ${BURN_VERBS[burn]} every turn until the last, this one included.`;
 }
+
+const BURN_VERBS: Record<Burn, string> = { coast: "coasts", cruise: "cruises", push: "pushes" };
 
 // What the turn asks of the player, from the incoming ship, the refill target,
 // the birth source and the crew awake (staged wakes counted): what the
 // generation learns only when someone will be born, wakes only while a sleeper
-// and a place are left (judged before any staged wake).
+// and a place are left (judged before any staged wake). Blind (navigation down
+// with this turn's restore applied), the approach says it brakes without
+// saying how long until the star (docs/adr/0010).
 export function turnLede(
   ship: Ship,
   crewTarget: number,
   source: BirthSource,
   awake: number,
+  isBlind = false,
 ): string {
   const control = birthControl(ship);
   let decide = "what the ship remembers";
@@ -1144,6 +1317,10 @@ export function turnLede(
   if (control === "approach") {
     if (canWake(ship)) {
       decide = "who wakes for the landing, and what the ship remembers";
+    }
+
+    if (isBlind) {
+      return `The ship turns and brakes for the star at this turn's end, if the fuel holds. Decide ${decide}.`;
     }
 
     return `Twenty years to the star. Then the ship turns and brakes, if the fuel holds. Decide ${decide}.`;

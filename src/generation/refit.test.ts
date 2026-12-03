@@ -2,9 +2,14 @@ import { describe, expect, test } from "vitest";
 
 import {
   afterTheRay,
+  breachStatus,
   createShip,
+  doorsOf,
+  endWatch,
+  issue,
   lifeSupportCapacity,
   startWatch,
+  step,
   type Person,
   type RoomId,
   type Ship,
@@ -23,11 +28,13 @@ import {
   buildCapacity,
   buildRefits,
   countEngineers,
+  DRIVE_REPAIR,
   moduleRefusal,
   refitRefusal,
   REPAIR,
 } from "./refit";
 import { describeProgress } from "./refit-panel";
+import { breachOf } from "../sim/testing";
 import { passGeneration, type TurnChoices } from "./turn";
 
 const KEEP_THREE: ArchiveRecordId[] = ["manual:engineering", "manual:medicine", "earth-culture"];
@@ -481,6 +488,210 @@ describe("room repairs", () => {
     ]);
     expect(resumed.ship.roomCondition.hydroponics).toEqual({ status: "online" });
     expect(resumed.ship.resources.feedstock).toBe(stalled.ship.resources.feedstock);
+  });
+});
+
+describe("the drive's repair", () => {
+  // Navigation restored, the drive still damaged, as on the turn after the
+  // nav record comes back.
+  function navigating(changes: Parameters<typeof ship>[0] = {}): Ship {
+    const base = ship(changes);
+
+    return {
+      ...base,
+      systems: { drive: { status: "damaged" }, navigation: { status: "working" } },
+    };
+  }
+
+  test("20 feedstock and half a module's work", () => {
+    expect(DRIVE_REPAIR).toEqual({ feedstockCost: 20, work: 0.5 });
+  });
+
+  test("only a damaged drive, once navigation works, with 20 feedstock", () => {
+    const blind: Ship = {
+      ...ship(),
+      systems: { drive: { status: "damaged" }, navigation: { status: "damaged" } },
+    };
+    const repairing: Ship = {
+      ...navigating(),
+      systems: {
+        drive: { status: "repairing", progress: 0.25 },
+        navigation: { status: "working" },
+      },
+    };
+
+    expect(refitRefusal(blind, { system: "drive" })).toBe("needs navigation");
+    expect(refitRefusal(repairing, { system: "drive" })).toBe("already under way");
+    expect(refitRefusal(ship(), { system: "drive" })).toBe("the drive works");
+    expect(refitRefusal(navigating({ feedstock: 19 }), { system: "drive" })).toBe(
+      "needs 20 feedstock",
+    );
+    expect(refitRefusal(navigating({ feedstock: 20 }), { system: "drive" })).toBeNull();
+    // @ts-expect-error navigation comes back through the archive, not as a job
+    expect(refitRefusal(navigating(), { system: "navigation" })).toBe(
+      "navigation isn't repaired as a job",
+    );
+    expect(() =>
+      // @ts-expect-error not a job
+      passGeneration(navigating(), FULL_ARCHIVE, choices({ system: "navigation" }), 1),
+    ).toThrow("navigation isn't repaired as a job");
+  });
+
+  test("one journeyman repairs it in the turn it is planned; it works from the next", () => {
+    const planned = navigating({ fuel: 10_000 });
+
+    expect(() =>
+      passGeneration(planned, FULL_ARCHIVE, { ...choices({ system: "drive" }), burn: "push" }, 1),
+    ).toThrow("can't push: the drive is damaged");
+
+    const outcome = passGeneration(planned, FULL_ARCHIVE, choices({ system: "drive" }), 1);
+    const held = outcome.archive;
+    const next = passGeneration(
+      outcome.ship,
+      held,
+      { ...choices(null, held.slice(0, keepCount(held, outcome.ship.bays))), burn: "push" },
+      2,
+    );
+
+    expect(next.burn).toBe("push");
+    expect(next.travelled).toBe(10);
+
+    expect(outcome.refits).toEqual([{ system: "drive", progress: 0.5, work: 0.5, gained: 0.5 }]);
+    expect(outcome.ship.systems.drive).toEqual({ status: "working" });
+    expect(outcome.ship.resources.feedstock).toBe(180);
+    expect(describeProgress(outcome.refits[0]!, outcome.capacity)).toBe(
+      "The crew repaired the drive: it can cruise or push from the next turn.",
+    );
+  });
+
+  test("restoring navigation and finishing the repair in one turn still can't push that turn", () => {
+    const blind: Ship = {
+      ...ship({ fuel: 10_000 }),
+      systems: { drive: { status: "damaged" }, navigation: { status: "damaged" } },
+    };
+    const sameTurn = { ...choices({ system: "drive" }), restore: "navigation" } as const;
+
+    expect(() => passGeneration(blind, FULL_ARCHIVE, { ...sameTurn, burn: "push" }, 1)).toThrow(
+      "can't push: the drive is damaged",
+    );
+
+    const outcome = passGeneration(blind, FULL_ARCHIVE, sameTurn, 1);
+
+    expect(outcome.navigationRestored).toBe(true);
+    expect(outcome.ship.systems).toEqual({
+      drive: { status: "working" },
+      navigation: { status: "working" },
+    });
+    expect(outcome.driveFuel).toBe(0);
+  });
+
+  test("an apprentice engineer takes two turns; the repair crosses a watch and is charged once", () => {
+    const slow = navigating({ crew: [engineer(1, 0.3), person(2), person(3)] });
+    const first = passGeneration(
+      slow,
+      FULL_ARCHIVE,
+      { ...choices({ system: "drive" }), crewTarget: 0 },
+      1,
+    );
+
+    expect(first.capacity).toBe(0.25);
+    expect(first.ship.systems.drive).toEqual({ status: "repairing", progress: 0.25 });
+    expect(describeProgress(first.refits[0]!, first.capacity)).toBe(
+      "The drive's repair is half done.",
+    );
+
+    let watch = startWatch(first.ship, 7);
+
+    while (breachStatus(watch) === "pending") {
+      watch = step(watch);
+    }
+
+    for (const door of doorsOf(breachOf(watch).roomId)) {
+      watch = issue(watch, { type: "toggleDoor", doorId: door.id });
+    }
+
+    const watched = endWatch(watch);
+
+    expect(watched.systems.drive).toEqual({ status: "repairing", progress: 0.25 });
+
+    const held = first.archive;
+    const second = passGeneration(
+      watched,
+      held,
+      { ...choices(null, held.slice(0, keepCount(held, watched.bays))), crewTarget: 0 },
+      2,
+    );
+
+    expect(second.ship.systems.drive).toEqual({ status: "working" });
+    expect(second.ship.resources.feedstock).toBe(first.ship.resources.feedstock);
+  });
+
+  test("with nobody who knows engineering it stalls and carries over", () => {
+    const outcome = passGeneration(
+      navigating({ crew: [person(1), person(2), person(3)] }),
+      FULL_ARCHIVE,
+      { ...choices({ system: "drive" }), crewTarget: 0 },
+      1,
+    );
+
+    expect(outcome.ship.systems.drive).toEqual({ status: "repairing", progress: 0 });
+    expect(describeProgress(outcome.refits[0]!, 0)).toBe(
+      "The drive's repair stalled: there were no engineers aboard when the turn began.",
+    );
+  });
+
+  test("ties go rooms first, then the drive, then bays; least work left first", () => {
+    const tied = (capacity: number, schoolProgress: number) =>
+      buildRefits(
+        {
+          ...navigating({
+            bays: { "bay-1": { status: "refitting", module: "school", progress: schoolProgress } },
+          }),
+          systems: {
+            drive: { status: "repairing", progress: 0 },
+            navigation: { status: "working" },
+          },
+          roomCondition: {
+            ...createShip(1).roomCondition,
+            medbay: { status: "repairing", progress: 0 },
+          },
+        },
+        null,
+        capacity,
+      ).refits;
+
+    // All three have half a module's work left: the room, then the drive.
+    expect(tied(0.75, 0.5)).toEqual([
+      { roomId: "medbay", progress: 0.5, work: 0.5, gained: 0.5 },
+      { system: "drive", progress: 0.25, work: 0.5, gained: 0.25 },
+      { bayId: "bay-1", module: "school", progress: 0.5, work: 1, gained: 0 },
+    ]);
+    // A school with a quarter left goes first, whatever the order.
+    expect(tied(0.75, 0.75)).toEqual([
+      { roomId: "medbay", progress: 0.5, work: 0.5, gained: 0.5 },
+      { system: "drive", progress: 0, work: 0.5, gained: 0 },
+      { bayId: "bay-1", module: "school", progress: 1, work: 1, gained: 0.25 },
+    ]);
+  });
+
+  test("the report lists rooms, the drive, then bays", () => {
+    const busy: Ship = {
+      ...navigating({
+        bays: { "bay-1": { status: "refitting", module: "school", progress: 0.5 } },
+      }),
+      systems: { drive: { status: "repairing", progress: 0 }, navigation: { status: "working" } },
+      roomCondition: {
+        ...createShip(1).roomCondition,
+        medbay: { status: "repairing", progress: 0 },
+      },
+    };
+    const built = buildRefits(busy, null, 0.5);
+
+    expect(built.refits).toEqual([
+      { roomId: "medbay", progress: 0.5, work: 0.5, gained: 0.5 },
+      { system: "drive", progress: 0, work: 0.5, gained: 0 },
+      { bayId: "bay-1", module: "school", progress: 0.5, work: 1, gained: 0 },
+    ]);
   });
 });
 

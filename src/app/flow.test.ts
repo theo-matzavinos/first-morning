@@ -278,7 +278,10 @@ describe("transitions", () => {
     const outcome = passGeneration(turn.ship, turn.archive, keepFirst(turn), turn.seed);
     const watch2 = startWatch(nextWatch(turn, outcome).ship, watchSeed(3, 2));
 
-    expect(watch2.systems).toEqual({ drive: "damaged", navigation: "damaged" });
+    expect(watch2.systems).toEqual({
+      drive: { status: "damaged" },
+      navigation: { status: "damaged" },
+    });
     expect(watch2.roomCondition).toEqual(opening.ship.roomCondition);
     expect(watch2.corrupted).toEqual(opening.ship.corrupted);
     expect(watch2.rooms.hydroponics.powered).toBe(false);

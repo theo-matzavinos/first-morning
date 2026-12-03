@@ -205,6 +205,20 @@
   margin-top: 24px;
 }
 
+.turn-phase .turn-drive {
+  margin-top: 24px;
+}
+
+.turn-drive .is-refused {
+  color: var(--text-dim);
+}
+
+/* The burn and drive-job notes are live regions that stay mounted; empty, they take no room. */
+.turn-drive .turn-note:empty,
+.turn-refit .turn-note[role="status"]:empty {
+  margin: 0;
+}
+
 .turn-fuel p {
   margin: 4px 0;
 }

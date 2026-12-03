@@ -1,8 +1,11 @@
 import {
   BRAKING_RESERVE,
+  isWorking,
   LANDING_GRADES,
   reachesStar,
+  travel,
   turnsToStar,
+  type Burn,
   type Ship,
   type TargetKind,
 } from "../sim";
@@ -10,22 +13,25 @@ import { turnFuel, yearsBurnParts, type YearsBurnParts } from "./fuel";
 import { MODULE_NAMES } from "./refit-panel";
 
 // The fuel part of the generation turn: the fuel now against the braking
-// reserve, what the twenty years burn, what is left after the turn with the
-// chosen expedition, and what the turns after it still need. The numbers come
-// from turnFuel, the rule passGeneration applies.
+// reserve, what the drive and the twenty years burn, what is left after the
+// turn with the chosen expedition and burn, and what the turns after it still
+// need, if navigation shows how many there are. The numbers come from
+// turnFuel, the rule passGeneration applies.
 
 type FuelPanelProps = {
-  // The ship as the turn starts.
+  // The ship as the turn starts, this turn's restore applied.
   ship: Ship;
   // The target chosen so far; one expeditionRefusal accepts, or null.
   expedition: TargetKind | null;
+  // The burn chosen so far; one burnRefusal accepts with the target.
+  burn: Burn;
 };
 
 // The after-turn line is a polite live region: choosing or clearing a target
 // changes it, and it carries the no-fuel warning, so a screen reader hears the
 // new balance wherever focus is.
 export function FuelPanel(props: FuelPanelProps) {
-  const lines = () => fuelLines(props.ship, props.expedition);
+  const lines = () => fuelLines(props.ship, props.expedition, props.burn);
 
   return (
     <section class="turn-fuel" aria-labelledby="turn-fuel-heading">
@@ -67,20 +73,40 @@ export type FuelLines = {
 };
 
 // The Fuel section's lines.
-export function fuelLines(ship: Ship, expedition: TargetKind | null): FuelLines {
+export function fuelLines(
+  ship: Ship,
+  expedition: TargetKind | null,
+  driveBurn: Burn = "coast",
+): FuelLines {
   const burn = yearsBurnParts(ship.bays);
-  const fuel = turnFuel(ship, expedition);
+  const fuel = turnFuel(ship, expedition, driveBurn);
   const now = `Fuel ${formatFuel(ship.resources.fuel)} · braking reserve ${BRAKING_RESERVE}`;
-  const years = yearsLine(
-    burn,
-    fuel.years,
-    ship.resources.fuel - fuel.expedition,
-    expedition !== null,
-  );
-  let after = `After this turn: ${formatFuel(fuel.after)}, ${reserveMargin(fuel.after)}.`;
+  const spends: string[] = [];
 
   if (expedition !== null) {
-    after = `After this turn, with the expedition: ${formatFuel(fuel.after)}, ${reserveMargin(fuel.after)}.`;
+    spends.push("the expedition");
+  }
+
+  if (fuel.drive > 0) {
+    spends.push(`the ${driveBurn}`);
+  }
+
+  const spent = spends.join(" and ");
+  let years = yearsLine(
+    burn,
+    fuel.years,
+    ship.resources.fuel - fuel.expedition - fuel.drive,
+    spent,
+  );
+
+  if (fuel.drive > 0) {
+    years = `The ${driveBurn} burns ${fuel.drive}. ${years}`;
+  }
+
+  let after = `After this turn: ${formatFuel(fuel.after)}, ${reserveMargin(fuel.after)}.`;
+
+  if (spent !== "") {
+    after = `After this turn, with ${spent}: ${formatFuel(fuel.after)}, ${reserveMargin(fuel.after)}.`;
   }
 
   const isLastTurn = reachesStar(ship);
@@ -96,12 +122,25 @@ export function fuelLines(ship: Ship, expedition: TargetKind | null): FuelLines 
     return { now, years, after, ahead };
   }
 
-  const turnsLeft = turnsToStar(ship.distance) - 1;
+  if (!isWorking(ship.systems.navigation)) {
+    const ahead = `How many turns are left is unknown until navigation is restored. ${landingThresholds()}`;
+
+    return { now, years, after, ahead };
+  }
+
+  // From where this turn's burn leaves the ship, coasting after it.
+  const turnsLeft = turnsToStar(ship.distance - travel(ship, driveBurn));
   const needed = turnsLeft * burn.total;
-  let ahead = `The ${turnsLeft} turns after this one need at least ${needed} for standing power, plus what watches and expeditions use. ${landingThresholds()}`;
+  let turnsAfter = `the ${turnsLeft} turns after this one need`;
 
   if (turnsLeft === 1) {
-    ahead = `The turn after this one needs at least ${needed} for standing power, plus what watches and expeditions use. ${landingThresholds()}`;
+    turnsAfter = "the turn after this one needs";
+  }
+
+  let ahead = `${capitalise(turnsAfter)} at least ${needed} for standing power, plus what watches and expeditions use. ${landingThresholds()}`;
+
+  if (driveBurn !== "coast") {
+    ahead = `If the ship coasts after this ${driveBurn}, ${turnsAfter} at least ${needed} for standing power, plus what watches and expeditions use. ${landingThresholds()}`;
   }
 
   return { now, years, after, ahead };
@@ -159,15 +198,11 @@ export function formatShortfall(amount: number): string {
   return String(Math.ceil(amount));
 }
 
-// `available` is the fuel the years can draw on: what is left after the
-// expedition. The breakdown stays when the years burn less than they need, so
-// the player still sees where the need comes from.
-function yearsLine(
-  burn: YearsBurnParts,
-  years: number,
-  available: number,
-  hasExpedition: boolean,
-): string {
+// `available` is the fuel the years can draw on: what is left after `spent`
+// (the expedition, the drive's burn, both, or empty for neither). The
+// breakdown stays when the years burn less than they need, so the player
+// still sees where the need comes from.
+function yearsLine(burn: YearsBurnParts, years: number, available: number, spent: string): string {
   const parts = [`rooms ${burn.rooms}`];
 
   for (const charge of burn.modules) {
@@ -177,8 +212,8 @@ function yearsLine(
   const breakdown = parts.join(", ");
   const isCapped = years < burn.total;
 
-  if (isCapped && hasExpedition) {
-    return `The twenty years need ${burn.total} (${breakdown}); ${formatFuel(available)} is left after the expedition, and the years burn it all.`;
+  if (isCapped && spent !== "") {
+    return `The twenty years need ${burn.total} (${breakdown}); ${formatFuel(available)} is left after ${spent}, and the years burn it all.`;
   }
 
   if (isCapped) {
@@ -186,4 +221,8 @@ function yearsLine(
   }
 
   return `The twenty years burn ${burn.total}: ${breakdown}.`;
+}
+
+function capitalise(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }

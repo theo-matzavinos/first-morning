@@ -1,5 +1,6 @@
 import {
   BAY_IDS,
+  DRIVE_WORK,
   MODULES,
   REPAIR_WORK,
   ROOM_IDS,
@@ -10,6 +11,7 @@ import {
   type RoomCondition,
   type RoomId,
   type Ship,
+  type SystemCondition,
 } from "../sim";
 import { JOURNEYMAN } from "./teaching";
 
@@ -24,16 +26,22 @@ const PROGRESS_PER_JOURNEYMAN = 0.5;
 // reaches 1 exactly.
 const PROGRESS_PER_OTHER_ENGINEER = 0.25;
 
-// The turn's one new job: a module into an empty bay, or a repair of an
-// offline room.
-export type RefitPlan = { bayId: BayId; module: ModuleKind } | { roomId: RoomId };
+// The turn's one new job: a module into an empty bay, a repair of an offline
+// room, or the drive's repair.
+export type RefitPlan =
+  | { bayId: BayId; module: ModuleKind }
+  | { roomId: RoomId }
+  | { system: "drive" };
 
 // A room repair: its feedstock and the work it takes (a module's is 1).
 export const REPAIR = Object.freeze({ feedstockCost: 20, work: REPAIR_WORK });
 
+// The drive's repair, priced like a room's (P4 balance: prototype-1).
+export const DRIVE_REPAIR = Object.freeze({ feedstockCost: 20, work: DRIVE_WORK });
+
 // A job the crew worked on this turn: the work done by the turn's end (done
 // at `work`) and how much of that this turn added (0: it waited or stalled).
-export type RefitProgress = ({ bayId: BayId; module: ModuleKind } | { roomId: RoomId }) & {
+export type RefitProgress = RefitPlan & {
   progress: number;
   work: number;
   gained: number;
@@ -110,6 +118,18 @@ export function moduleRefusal(ship: Ship, module: ModuleKind): string | null {
 // Why this plan can't go ahead, or null: the screen offers only plans with
 // none, and passGeneration refuses the rest.
 export function refitRefusal(ship: Ship, plan: RefitPlan): string | null {
+  if ("system" in plan) {
+    // Only the drive is repaired as a job; navigation comes back through the
+    // archive. Checked here, since buildRefits treats any system as the drive.
+    const isDrive = plan.system === "drive";
+
+    if (!isDrive) {
+      return `${String(plan.system)} isn't repaired as a job`;
+    }
+
+    return driveRepairRefusal(ship);
+  }
+
   if ("roomId" in plan) {
     return repairRefusal(ship, plan.roomId);
   }
@@ -135,11 +155,37 @@ export function repairRefusal(ship: Ship, roomId: RoomId): string | null {
   return null;
 }
 
+// Why the drive can't be this turn's job, or null: only a damaged drive, once
+// navigation works as the turn starts (pass a ship with systemsForTurn's
+// systems, so this turn's navigation restore counts), and the feedstock must
+// cover it.
+export function driveRepairRefusal(ship: Ship): string | null {
+  if (ship.systems.navigation.status !== "working") {
+    return "needs navigation";
+  }
+
+  const drive = ship.systems.drive;
+
+  if (drive.status === "repairing") {
+    return "already under way";
+  }
+
+  if (drive.status === "working") {
+    return "the drive works";
+  }
+
+  if (ship.resources.feedstock < DRIVE_REPAIR.feedstockCost) {
+    return `needs ${DRIVE_REPAIR.feedstockCost} feedstock`;
+  }
+
+  return null;
+}
+
 // The turn's work: charges a valid plan's feedstock and starts it at 0, then
 // spends the capacity on every job under way, least work left first (ties:
-// rooms in deck order, then bays in bay order), each up to its work. With
-// modules alone that is nearest done first. Returns new bays, rooms and
-// feedstock; the ship is unchanged.
+// rooms in deck order, then the drive, then bays in bay order), each up to its
+// work. With modules alone that is nearest done first. Returns new bays,
+// rooms, systems and feedstock; the ship is unchanged.
 export function buildRefits(
   ship: Ship,
   plan: RefitPlan | null,
@@ -147,14 +193,19 @@ export function buildRefits(
 ): {
   bays: Ship["bays"];
   roomCondition: Ship["roomCondition"];
+  systems: Ship["systems"];
   feedstock: number;
   refits: RefitProgress[];
 } {
   const bays = structuredClone(ship.bays);
   const roomCondition = structuredClone(ship.roomCondition);
+  const systems = structuredClone(ship.systems);
   let feedstock = ship.resources.feedstock;
 
-  if (plan !== null && "roomId" in plan) {
+  if (plan !== null && "system" in plan) {
+    feedstock -= DRIVE_REPAIR.feedstockCost;
+    systems.drive = { status: "repairing", progress: 0 };
+  } else if (plan !== null && "roomId" in plan) {
     feedstock -= REPAIR.feedstockCost;
     roomCondition[plan.roomId] = { status: "repairing", progress: 0 };
   } else if (plan !== null) {
@@ -172,6 +223,15 @@ export function buildRefits(
     }
   }
 
+  if (systems.drive.status === "repairing") {
+    refits.push({
+      system: "drive",
+      progress: systems.drive.progress,
+      work: DRIVE_REPAIR.work,
+      gained: 0,
+    });
+  }
+
   for (const bayId of BAY_IDS) {
     const bay = bays[bayId];
 
@@ -180,7 +240,8 @@ export function buildRefits(
     }
   }
 
-  // Array sort is stable, so equal work left keeps rooms, then bays, in order.
+  // Array sort is stable, so equal work left keeps rooms, then the drive, then
+  // bays, in order.
   const byWorkLeft = [...refits].sort((first, second) => workLeft(first) - workLeft(second));
   let left = capacity;
 
@@ -191,7 +252,15 @@ export function buildRefits(
 
     const isDone = refit.progress >= refit.work;
 
-    if ("roomId" in refit) {
+    if ("system" in refit) {
+      let condition: SystemCondition = { status: "repairing", progress: refit.progress };
+
+      if (isDone) {
+        condition = { status: "working" };
+      }
+
+      systems.drive = condition;
+    } else if ("roomId" in refit) {
       let condition: RoomCondition = { status: "repairing", progress: refit.progress };
 
       if (isDone) {
@@ -210,7 +279,7 @@ export function buildRefits(
     }
   }
 
-  return { bays, roomCondition, feedstock, refits };
+  return { bays, roomCondition, systems, feedstock, refits };
 }
 
 function workLeft(refit: RefitProgress): number {

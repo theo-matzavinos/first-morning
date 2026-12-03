@@ -1,8 +1,12 @@
 import {
   BAY_IDS,
+  BURNS,
   DECK,
   EXPEDITION_FUEL_COST,
+  isWorking,
   MODULES,
+  reachesStar,
+  type Burn,
   type ModuleKind,
   type Ship,
   type TargetKind,
@@ -10,7 +14,9 @@ import {
 
 // The fuel a generation turn burns. The expedition chosen is charged first,
 // against the incoming fuel (expeditionRefusal refuses less than its cost),
-// then the years' burn takes what it needs from what is left: the twenty years
+// then the drive's burn at its full price (burnRefusal refuses a burn the fuel
+// left can't pay for; docs/adr/0010), then the years' burn takes what it needs
+// from what is left: the twenty years
 // keep every room and every built module that draws power running, whatever
 // their switches said at the end of the watch (the turn switches them all back
 // on). Fuel only: the years add no food or air (docs/adr/0004).
@@ -70,6 +76,8 @@ export function moduleYearsBurn(module: ModuleKind): number {
 export type TurnFuel = {
   // Burned to meet the chosen target: EXPEDITION_FUEL_COST, or 0 for none.
   expedition: number;
+  // Burned by the drive for the chosen burn: its price, 0 for coast.
+  drive: number;
   // What the years actually burned: yearsBurn, or less when the tank ran dry
   // first.
   years: number;
@@ -78,16 +86,25 @@ export type TurnFuel = {
 };
 
 // The fuel the ship holds after the turn: max(0, fuel − the expedition's 500
-// − yearsBurn). Call it with no target or one expeditionRefusal accepts: it
-// doesn't check that the expedition is affordable.
-export function fuelAfterTurn(ship: Ship, expedition: TargetKind | null): number {
-  return turnFuel(ship, expedition).after;
+// − the burn's price − yearsBurn). Call it with no target or one
+// expeditionRefusal accepts, and a burn burnRefusal accepts with it: it
+// doesn't check that either is affordable.
+export function fuelAfterTurn(
+  ship: Ship,
+  expedition: TargetKind | null,
+  burn: Burn = "coast",
+): number {
+  return turnFuel(ship, expedition, burn).after;
 }
 
 // The turn's fuel ledger, the one rule passGeneration and the turn screen both
-// read (fuelAfterTurn is its `after`). Same precondition: a refused target
-// gives a ledger that spends more than the ship holds.
-export function turnFuel(ship: Ship, expedition: TargetKind | null): TurnFuel {
+// read (fuelAfterTurn is its `after`). Same precondition: a refused target or
+// burn gives a ledger that spends more than the ship holds.
+export function turnFuel(
+  ship: Ship,
+  expedition: TargetKind | null,
+  burn: Burn = "coast",
+): TurnFuel {
   let fuel = ship.resources.fuel;
   let expeditionFuel = 0;
 
@@ -96,9 +113,52 @@ export function turnFuel(ship: Ship, expedition: TargetKind | null): TurnFuel {
     fuel = Math.max(0, fuel - expeditionFuel);
   }
 
+  const drive = BURNS[burn].fuel;
+
+  fuel = Math.max(0, fuel - drive);
+
   const years = Math.min(fuel, yearsBurn(ship.bays));
 
-  return { expedition: expeditionFuel, years, after: fuel - years };
+  return { expedition: expeditionFuel, drive, years, after: fuel - years };
+}
+
+// Why this burn can't be this turn's, with this target, or null. Coasting
+// never costs anything, so it is always possible. Cruise and push need the
+// drive working as the turn starts (a drive repaired this turn works from the
+// next), a turn that isn't the approach (the approach always coasts) and
+// their full price in the fuel the expedition leaves (docs/adr/0010).
+export function burnRefusal(ship: Ship, burn: Burn, expedition: TargetKind | null): string | null {
+  if (burn === "coast") {
+    return null;
+  }
+
+  if (reachesStar(ship)) {
+    return "the ship is turning to brake";
+  }
+
+  const drive = ship.systems.drive;
+
+  if (drive.status === "repairing") {
+    return "the drive is still being repaired";
+  }
+
+  if (!isWorking(drive)) {
+    return "the drive is damaged";
+  }
+
+  let available = ship.resources.fuel;
+
+  if (expedition !== null) {
+    available -= EXPEDITION_FUEL_COST;
+  }
+
+  const price = BURNS[burn].fuel;
+
+  if (available < price) {
+    return `needs ${price} fuel`;
+  }
+
+  return null;
 }
 
 function roomDraw(): number {
