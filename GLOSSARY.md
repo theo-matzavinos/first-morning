@@ -33,7 +33,7 @@ _Avoid_: escort, shield
 **Recall**: The order that turns the whole EVA team back: crew outside head for the airlock from where they are, and crew still walking to it stay aboard. Once a watch.
 _Avoid_: retreat, abort
 
-**Generation turn**: The screen between watches where the player sets policy (curriculum, archive, who wakes from the cryo bank, the crew size births refill to and whether births thaw embryos or are natural), then about 20 years pass: earthborn are integrated, crew age, die, are born and learn skills.
+**Generation turn**: The screen between watches where the player sets policy (curriculum, archive, who wakes from the cryo bank, an answer for each failing pod, the crew size births refill to and whether births thaw embryos or are natural), then about 20 years pass: earthborn are integrated, crew age, die, are born and learn skills.
 _Avoid_: time skip (that's only the passing of time within it), interlude
 
 **Archive record**: One stored item in the ship AI's decaying memory: a technical manual for a skill, or a cultural or genealogical record. The player keeps a fixed number each generation turn. One that is lost can come back as a copy found on a derelict probe. A corrupted record isn't held (see corrupted record).
@@ -95,7 +95,7 @@ _Avoid_: building, structure
 **Refit**: Building a module into a bay. Planned in a generation turn, built by the crew over the following years. It shares the crew's work with room repairs and the drive's repair: one new job a turn, in the turn screen's Work section.
 _Avoid_: construction, upgrade
 
-**Cryo bank**: The ship's frozen cargo: sleepers and embryos. It travels with the ship unchanged through watches; a generation turn wakes sleepers from it and thaws an embryo for each embryo birth. What is still in it at the star counts toward the colony score, if someone awake lands the ship.
+**Cryo bank**: The ship's frozen cargo: sleepers and embryos. It travels with the ship unchanged through watches; a generation turn wakes sleepers from it, thaws an embryo for each embryo birth, and loses a sleeper whose failing pod is let go. What is still in it at the star counts toward the colony score, if someone awake lands the ship.
 _Avoid_: cryo storage, freezer
 
 **Sleeper**: An earthborn adult frozen in the cryo bank, a journeyman of one skill. Ages only once woken; woken in a generation turn, they join the crew as the turn starts, unintegrated, and age and can die that turn; they can teach their skill where the curriculum gives it hours, and build if they know engineering, unless a schism keeps them apart. A woken sleeper can't go back.
@@ -116,10 +116,16 @@ _Avoid_: genetic diversity, bloodline
 **Natural birth**: A birth among the crew that thaws no embryo: it needs two adults who survive the years and narrows the gene pool. Chosen per generation turn instead of embryo births; below a gene pool of 40 the child may die in childhood.
 _Avoid_: organic birth, pregnancy
 
-**Cryo vault**: Where the deck shows the cryo bank in a watch: a sealed fitting south of the bays with one pod per sleeper, dark once its sleeper is woken, and the embryo store. Like a module it is outside the room network; crew never enter it.
+**Cryo vault**: Where the deck shows the cryo bank in a watch: a sealed fitting south of the bays with one pod per sleeper, dark once its sleeper is woken or lost, amber glass with a crack while damaged, and the embryo store. Like a module it is outside the room network; crew never enter it, and it draws no power.
+
+**Damaged pod**: A cryo pod the ray damaged: three of the five. Its sleeper stays banked, but in every generation turn, the approach included, a damaged pod still holding its sleeper has a 1 in 2 chance to be failing. A pod repair makes it sound for good; a pod emptied by a wake or a sleeper let go is never failing again.
+
+**Failing pod**: A damaged pod that fails this generation turn. Before the years can pass it needs one answer: wake its sleeper now (under the same rules as any wake, so it needs a place in life support), a pod repair, or let the sleeper go, who leaves the cryo bank and never scores. Which pods fail is rolled per pod from the turn's seed, so the screen and the turn agree; it is never stored.
+
+**Pod repair**: Mending a failing pod for 300 fuel, paid as the turn starts, before the expedition, the drive's burn and the years. The pod is sound for the rest of the voyage. Not a refit: no feedstock and no crew work.
 _Avoid_: cryo room, cryo bay
 
-**The ray**: The cosmic-ray strike every run opens after, told on its own screen before the first watch. It leaves five of the crew awake (the rest aren't aboard; the cryo bank is untouched), three rooms offline, three archive records corrupted, the drive and navigation damaged, and 40 feedstock salvaged.
+**The ray**: The cosmic-ray strike every run opens after, told on its own screen before the first watch. It leaves five of the crew awake (the rest aren't aboard), three of the cryo bank's five pods damaged, three rooms offline, three archive records corrupted, the drive and navigation damaged, and 40 feedstock salvaged.
 _Avoid_: the accident, the disaster, the event
 
 **Offline room**: A room the ray put out of action. Unpowered all watch, it can't be switched on, and it's drawn dark and striped on the deck. It still holds air, and crew can cross it. Its life support places don't count until it is repaired.

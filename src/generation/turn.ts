@@ -38,6 +38,13 @@ import { childhoodDeathOdds, genePoolAfter, NATURAL_PARENTS, type BirthSource } 
 import { integrationFor } from "./integration";
 import { SHIPBORN_NAMES } from "./names";
 import {
+  podChoicesRefusal,
+  podOutcomes,
+  settlePods,
+  type PodChoices,
+  type PodOutcome,
+} from "./pods";
+import {
   buildCapacity,
   buildRefits,
   hasModule,
@@ -85,6 +92,9 @@ export type TurnChoices = {
   // How hard the drive burns over the twenty years (burnRefusal); omitted is
   // coast, the only burn before the drive works and on the approach.
   burn?: Burn;
+  // One answer for each pod failing this turn (pods.ts), keyed by its sleeper;
+  // passGeneration refuses a failing pod left unanswered.
+  pods?: PodChoices;
 };
 
 export type Death = {
@@ -177,6 +187,10 @@ export type TurnOutcome = {
   // The fuel the drive burned for it, after the expedition and before the
   // years: the burn's price, 0 for coast.
   driveFuel: number;
+  // The pods that failed this turn and what became of each, in bank order: a
+  // woken sleeper is also in `woken`, a repair paid its fuel before the
+  // expedition, the burn and the years.
+  pods: PodOutcome[];
 };
 
 // The chance to die during the turn, by the age the person would reach at its end.
@@ -228,20 +242,32 @@ export function passGeneration(
     crewTarget = defaultCrewTarget(ship),
     birthSource = defaultBirthSource(ship),
     burn = "coast",
+    pods: given = {},
   } = choices;
+  // The answers read once, as their readers read them (own enumerable string
+  // keys), so validation, settling and the report see the same values (a
+  // getter can't answer twice).
+  const pods: PodChoices = Object.fromEntries(Object.entries(given));
 
   validateCurriculum(choices.curriculum);
+  validatePods(staged, seed, pods, wake);
+
+  // The failing pods are answered first, on the staged ship: a repair's fuel
+  // is paid before the expedition, the drive's burn and the years, and a pod
+  // answered with a wake joins the wakes.
+  const settled = settlePods(staged, seed, pods, wake);
+
   validateRefit(staged, refit);
-  validateExpedition(ship, expedition, seed);
+  validateExpedition(settled.ship, expedition, seed);
   validateCrewTarget(ship, crewTarget);
   validateBirthSource(ship, birthSource);
-  validateBurn(ship, burn, expedition);
+  validateBurn(settled.ship, burn, expedition);
 
   // The woken join before anything else happens: they age and can die this
   // turn, and teach and build unless a schism keeps them apart. Life support
   // is judged once, here; a module finishing this turn adds its places from
   // the next, as does a room repaired this turn.
-  const start = wakeSleepers(ship, wake);
+  const start = wakeSleepers(settled.ship, settled.wake);
   const woken = start.crew.slice(ship.crew.length);
   const lifeSupport = lifeSupportCapacity(ship);
   const source: RngSource = { rng: toSeed(seed) };
@@ -271,8 +297,8 @@ export function passGeneration(
   // build, and modules finishing this turn work from the next one.
   const teaching = teachingSources(contributors, nextArchive);
   // The expedition first, then the drive's burn, then the years, from the bays
-  // as the turn starts.
-  const fuel = turnFuel(ship, expedition, burn);
+  // as the turn starts, after the pod repairs.
+  const fuel = turnFuel(settled.ship, expedition, burn);
   const travelled = travel(ship, burn);
   // The schism's capacity builds the jobs on the ship as the turn starts, its
   // navigation restore applied, so a drive repair planned on it is built.
@@ -409,6 +435,7 @@ export function passGeneration(
     burn,
     travelled,
     driveFuel: fuel.drive,
+    pods: podOutcomes(ship, seed, pods, settled.wake, woken),
   };
 }
 
@@ -712,6 +739,19 @@ function validateRefit(ship: Ship, refit: RefitPlan | null): void {
   }
 
   throw new Error(`can't refit ${refit.bayId} with the ${refit.module}: ${reason}`);
+}
+
+function validatePods(
+  ship: Ship,
+  seed: number,
+  pods: PodChoices,
+  wake: readonly SleeperId[],
+): void {
+  const reason = podChoicesRefusal(ship, seed, pods, wake);
+
+  if (reason !== null) {
+    throw new Error(`can't settle the failing pods: ${reason}`);
+  }
 }
 
 function validateExpedition(ship: Ship, expedition: TargetKind | null, seed: number): void {

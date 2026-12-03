@@ -1,6 +1,13 @@
 import { For, Show } from "solid-js";
 
-import { CREW_POINTS, reachesStar, SLEEPER_POINTS, type Person, type Ship } from "../sim";
+import {
+  CREW_POINTS,
+  reachesStar,
+  SLEEPER_POINTS,
+  type CrewId,
+  type Person,
+  type Ship,
+} from "../sim";
 import { chanceWords } from "./cryo-panel";
 import { CURRICULUM_POINTS } from "./curriculum";
 import { INTEGRATION_PLACES, integrationFor, type Integration } from "./integration";
@@ -27,6 +34,9 @@ type IntegrationPanelProps = {
   // The same if a schism kept the left over apart: with none, a schism leaves
   // the whole generation untrained.
   schismTeachableHours: number;
+  // The staged wakes a failing pod forced, by crew id, each with its pod
+  // number: on the approach their line weighs the pod, not frozen cargo.
+  failingWakes: ReadonlyMap<CrewId, number>;
 };
 
 export function IntegrationPanel(props: IntegrationPanelProps) {
@@ -37,6 +47,7 @@ export function IntegrationPanel(props: IntegrationPanelProps) {
       props.noApprenticesReason,
       props.teachableHours,
       props.schismTeachableHours,
+      props.failingWakes,
     );
 
   return (
@@ -90,6 +101,7 @@ export function integrationLines(
   noApprenticesReason: string | null,
   teachableHours: number,
   schismTeachableHours: number,
+  failingWakes: ReadonlyMap<CrewId, number> = new Map(),
 ): IntegrationLines {
   const integration = integrationFor(staged.crew);
   const waking = new Set(staged.crew.slice(ship.crew.length).map((person) => person.id));
@@ -113,7 +125,11 @@ export function integrationLines(
 
   if (reachesStar(ship)) {
     for (const person of staged.crew) {
-      if (waking.has(person.id)) {
+      const pod = failingWakes.get(person.id);
+
+      if (pod !== undefined) {
+        star.push(failingPodLine(person, pod, integrating.has(person.id)));
+      } else if (waking.has(person.id)) {
         star.push(approachLine(person, integrating.has(person.id)));
       }
     }
@@ -217,6 +233,28 @@ function approachLine(person: Person, isIntegrating: boolean): string {
   }
 
   return `${person.name} has no place left: ${skillLine}waking them trades ${SLEEPER_POINTS} of frozen cargo for ${CREW_POINTS} as crew if they land, nothing if they die.`;
+}
+
+// On the approach turn, a wake a failing pod forced: the choice isn't cargo
+// against crew, since a sleeper let go is lost.
+function failingPodLine(person: Person, pod: number, isIntegrating: boolean): string {
+  const skill = person.skill;
+  const isJourneyman = skill !== null && skill.level >= JOURNEYMAN;
+  const line = `Pod ${pod} is failing: let go, ${person.name} is lost; woken, they count ${CREW_POINTS} as crew if they land, nothing if they die.`;
+
+  if (isIntegrating) {
+    if (!isJourneyman) {
+      return `${line} They are taken in this turn.`;
+    }
+
+    return `${line} They are taken in this turn: ${skill.kind} counts at the star if they land, unless another integrated ${skill.kind} journeyman who lands already holds it.`;
+  }
+
+  if (!isJourneyman) {
+    return `${line} No integration place is left for them.`;
+  }
+
+  return `${line} No integration place is left for them: ${skill.kind} won't count at the star through them.`;
 }
 
 function skillWords(person: Person): string {

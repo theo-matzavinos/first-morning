@@ -7,14 +7,21 @@ import {
   type Ship,
   type SkillKind,
   type SleeperId,
+  type TargetKind,
 } from "../sim";
-import { FULL_ARCHIVE, type ArchiveRecordId } from "./archive";
+import { FULL_ARCHIVE, keepCount, openingArchive, type ArchiveRecordId } from "./archive";
 import {
   birthControl,
   birthsLine,
   birthSourceLines,
   cryoLines,
+  damagedPodNote,
+  damagedPodsNote,
+  podReportLines,
+  forcedWakes,
   noApprenticesReason,
+  podAnswerRefusals,
+  type PodDraft,
   stepperNote,
   wakeableCount,
   wakeBox,
@@ -23,7 +30,15 @@ import {
 import { evenCurriculum, type Curriculum } from "./curriculum";
 import { noDeathsLine, turnLede } from "./generation-turn";
 import { describePace, refitsStall } from "./refit-panel";
-import { wakeSleepers } from "./cryo";
+import { wakeRefusal, wakeSleepers } from "./cryo";
+import { expeditionOffers, expeditionRefusal } from "./expedition";
+import {
+  failingPods,
+  podChoicesRefusal,
+  settlePods,
+  type PodChoice,
+  type PodChoices,
+} from "./pods";
 import { skillChanges } from "./teaching";
 import { passGeneration, type TurnChoices, type TurnOutcome } from "./turn";
 
@@ -536,5 +551,213 @@ describe("the Woken report", () => {
     ]);
     expect(changes(outcome).stillLost).toEqual(["doctrine"]);
     expect(changes(outcome).restored).toEqual([]);
+  });
+});
+
+describe("a failing pod's answers", () => {
+  // Run 1's ray damages pods 1, 2 and 5; turn seed 19 fails all three and
+  // offers a target. Five awake, so life support has two places.
+  const RUN = 1;
+  const ALL_THREE = 19;
+  const ANSWERS: readonly PodChoice[] = ["wake", "repair", "let-go"];
+
+  function opening(fuel = 10_000): Ship {
+    const ship = afterTheRay(createShip(RUN), RUN);
+
+    return { ...ship, resources: { ...ship.resources, fuel } };
+  }
+
+  function target(): TargetKind {
+    const offer = expeditionOffers(ALL_THREE)[0];
+
+    if (offer === undefined) {
+      throw new Error("no target in range");
+    }
+
+    return offer;
+  }
+
+  function draft(extra: Partial<PodDraft> = {}): PodDraft {
+    return { wake: [], pods: {}, expedition: null, burn: "coast", ...extra };
+  }
+
+  test("a wake needs a place after the elective and the other forced wakes", () => {
+    const ship = opening();
+
+    expect(failingPods(ship, ALL_THREE)).toEqual(["sleeper-1", "sleeper-2", "sleeper-5"]);
+
+    const oneEach = draft({ wake: ["sleeper-3"], pods: { "sleeper-1": "wake" } });
+
+    expect(podAnswerRefusals(ship, ALL_THREE, "sleeper-2", oneEach).wake).toBe(
+      "Life support is full: no place to wake them.",
+    );
+    // The pod's own answer is set aside, so keeping or replacing it is free.
+    expect(podAnswerRefusals(ship, ALL_THREE, "sleeper-1", oneEach).wake).toBeNull();
+
+    const twoForced = draft({ pods: { "sleeper-1": "wake", "sleeper-2": "wake" } });
+
+    expect(podAnswerRefusals(ship, ALL_THREE, "sleeper-5", twoForced).wake).not.toBeNull();
+    expect(podAnswerRefusals(ship, ALL_THREE, "sleeper-2", twoForced).wake).toBeNull();
+    expect(forcedWakes(["sleeper-1", "sleeper-2", "sleeper-5"], twoForced.pods)).toBe(2);
+  });
+
+  test("a repair needs its fuel after the other repairs and the expedition, and says what took it", () => {
+    const cases: [number, Partial<PodDraft>, string | null][] = [
+      [299, {}, "Repair needs 300 fuel; the ship holds 299."],
+      [300, {}, null],
+      [799, { expedition: target() }, "Repair needs 300 fuel; the expedition takes 500 of 799."],
+      [800, { expedition: target() }, null],
+      [
+        599,
+        { pods: { "sleeper-1": "repair" } },
+        "Repair needs 300 fuel; the other repair takes 300 of 599.",
+      ],
+      [
+        899,
+        { pods: { "sleeper-1": "repair", "sleeper-2": "repair" } },
+        "Repair needs 300 fuel; the other repairs take 600 of 899.",
+      ],
+      [
+        1399,
+        { pods: { "sleeper-1": "repair", "sleeper-2": "repair" }, expedition: target() },
+        "Repair needs 300 fuel; the expedition and the other repairs take 1100 of 1399.",
+      ],
+      [
+        1400,
+        { pods: { "sleeper-1": "repair", "sleeper-2": "repair" }, expedition: target() },
+        null,
+      ],
+      [1299, { burn: "push" }, "Repair needs 300 fuel; the push takes 1000 of 1299."],
+      [
+        1399,
+        { burn: "cruise", expedition: target(), pods: { "sleeper-1": "repair" } },
+        "Repair needs 300 fuel; the expedition, the cruise and the other repair take 1100 of 1399.",
+      ],
+      [1400, { burn: "cruise", expedition: target(), pods: { "sleeper-1": "repair" } }, null],
+    ];
+
+    for (const [fuel, extra, reason] of cases) {
+      expect(podAnswerRefusals(opening(fuel), ALL_THREE, "sleeper-5", draft(extra)).repair).toBe(
+        reason,
+      );
+    }
+  });
+
+  test("letting go is never refused", () => {
+    const full = draft({ wake: ["sleeper-3", "sleeper-4"], expedition: target() });
+
+    expect(podAnswerRefusals(opening(0), ALL_THREE, "sleeper-1", full)["let-go"]).toBeNull();
+  });
+
+  // A helper invariant: staging an answer or a target only when these
+  // refusals accept it, in either order, leaves a draft the turn's own checks
+  // accept, whichever came first holding. The screen's wiring of the same
+  // rules (handlers, radios, Pass) is proven in the browser run.
+  test("answers and a target staged by the refusals in either order leave a draft the turn's checks accept", () => {
+    const failing = ["sleeper-1", "sleeper-2", "sleeper-5"] as const;
+    const wanted: PodChoices[] = [];
+
+    for (const first of ANSWERS) {
+      for (const second of ANSWERS) {
+        for (const third of ANSWERS) {
+          wanted.push({ "sleeper-1": first, "sleeper-2": second, "sleeper-5": third });
+        }
+      }
+    }
+
+    for (const fuel of [299, 600, 799, 1100, 1399]) {
+      for (const isTargetFirst of [true, false]) {
+        for (const answers of wanted) {
+          const ship = opening(fuel);
+          let staged: PodDraft = draft({ wake: ["sleeper-3"] });
+
+          function chooseTarget(): void {
+            const settledShip = settlePods(ship, ALL_THREE, staged.pods, staged.wake).ship;
+
+            if (expeditionRefusal(settledShip, ALL_THREE, target()) === null) {
+              staged = { ...staged, expedition: target() };
+            }
+          }
+
+          if (isTargetFirst) {
+            chooseTarget();
+          }
+
+          for (const id of failing) {
+            let choice = answers[id] ?? "let-go";
+
+            if (podAnswerRefusals(ship, ALL_THREE, id, staged)[choice] !== null) {
+              choice = "let-go";
+            }
+
+            staged = { ...staged, pods: { ...staged.pods, [id]: choice } };
+          }
+
+          if (!isTargetFirst) {
+            chooseTarget();
+          }
+
+          const settled = settlePods(ship, ALL_THREE, staged.pods, staged.wake);
+          let reason =
+            podChoicesRefusal(ship, ALL_THREE, staged.pods, staged.wake) ??
+            wakeRefusal(settled.ship, settled.wake);
+
+          if (reason === null && staged.expedition !== null) {
+            reason = expeditionRefusal(settled.ship, ALL_THREE, staged.expedition);
+          }
+
+          expect(reason, `${fuel} fuel, ${JSON.stringify(staged)}`).toBeNull();
+        }
+      }
+    }
+  });
+
+  // The note functions' text; the rows and the Cryo note render them
+  // (browser run).
+  test("the damaged-pod notes state the odds, the panel's note whatever is failing", () => {
+    expect(damagedPodNote()).toBe("pod damaged: 1 in 2 a turn to fail");
+    expect(damagedPodsNote()).toBe(
+      "The ray damaged some pods. Each damaged pod has a 1 in 2 chance to fail every turn, the approach included: then its sleeper wakes now, the pod is repaired for 300 fuel and is sound for good, or the sleeper is let go.",
+    );
+  });
+});
+
+describe("the Failing pods report", () => {
+  test("names each failed pod and what became of its sleeper, in bank order", () => {
+    // Run 1's turn seed 19 fails pods 1, 2 and 5.
+    const ship = afterTheRay(createShip(1), 1);
+    const archive = openingArchive(ship);
+    const [one, two, , , five] = ship.cryo.sleepers;
+    const base: TurnChoices = {
+      curriculum: evenCurriculum(),
+      kept: archive.slice(0, keepCount(archive, ship.bays)),
+      crewTarget: 0,
+    };
+    const outcome = passGeneration(
+      ship,
+      archive,
+      { ...base, pods: { "sleeper-5": "let-go", "sleeper-1": "wake", "sleeper-2": "repair" } },
+      19,
+    );
+
+    expect(podReportLines(outcome)).toEqual([
+      `Pod 1 failed. ${one?.name} was woken.`,
+      `Pod 2 failed. It was repaired for 300 fuel; ${two?.name} sleeps on.`,
+      `Pod 5 failed. ${five?.name} was let go and died in it.`,
+    ]);
+
+    // A sleeper let go died, so with no crew death the Died section doesn't
+    // say no one died; without a let-go it does.
+    const noCrewDeaths = { ...outcome, died: [], diedYoung: [] };
+
+    expect(noDeathsLine(noCrewDeaths)).toBe("No one in the crew died.");
+    expect(
+      noDeathsLine({
+        ...noCrewDeaths,
+        pods: noCrewDeaths.pods.filter((pod) => pod.choice !== "let-go"),
+      }),
+    ).toBe("No one died.");
+    // Turn seed 2 fails none: no section.
+    expect(podReportLines(passGeneration(ship, archive, base, 2))).toEqual([]);
   });
 });

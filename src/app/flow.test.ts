@@ -4,6 +4,7 @@ import { FULL_ARCHIVE, keepCount, openingArchive, type Archive } from "../genera
 import { evenCurriculum } from "../generation/curriculum";
 import { expeditionOffers } from "../generation/expedition";
 import { yearsBurn } from "../generation/fuel";
+import { failingPods, type PodChoices } from "../generation/pods";
 import { passGeneration, type TurnChoices } from "../generation/turn";
 import {
   afterTheRay,
@@ -85,11 +86,26 @@ function failureOf(watch: Watch): Failure {
   return watch.failure;
 }
 
-// Keeps the first records the keep rule allows.
+// Run 5's failing pods, [turn, sleeper], under keepFirst's play.
+const RUN_5_FAILED: [number, string][] = [
+  [1, "sleeper-1"],
+  [1, "sleeper-2"],
+  [2, "sleeper-5"],
+];
+
+// Keeps the first records the keep rule allows, and lets every failing pod's
+// sleeper go: always allowed, and it spends no fuel or place.
 function keepFirst(turn: TurnScreen): TurnChoices {
+  const pods: PodChoices = {};
+
+  for (const id of failingPods(turn.ship, turn.seed)) {
+    pods[id] = "let-go";
+  }
+
   return {
     curriculum: evenCurriculum(),
     kept: turn.archive.slice(0, keepCount(turn.archive, turn.ship.bays)),
+    pods,
   };
 }
 
@@ -434,6 +450,8 @@ describe("the voyage", () => {
     let screen: Screen = firstWatch(5);
     const watches: number[] = [];
     let last: Ship | null = null;
+    // Each failing pod as [turn, sleeper], let go by keepFirst.
+    const failed: [number, string][] = [];
 
     // Capped one past the expected ten, so a voyage that never arrives fails
     // instead of playing on.
@@ -443,9 +461,22 @@ describe("the voyage", () => {
       const turn = afterWatch(screen, sealAndEnd(screen));
       const outcome = passGeneration(turn.ship, turn.archive, keepFirst(turn), turn.seed);
 
+      for (const pod of outcome.pods) {
+        failed.push([turn.number, pod.sleeper.id]);
+      }
+
       last = outcome.ship;
       screen = afterTurn(turn, outcome);
     }
+
+    // The ray's damaged pods carried through the watches and failed in the
+    // turns; every sleeper let go left the bank for good.
+    expect(failed).toEqual(RUN_5_FAILED);
+    expect(last?.cryo.sleepers.map((sleeper) => sleeper.id)).toEqual(
+      ["sleeper-1", "sleeper-2", "sleeper-3", "sleeper-4", "sleeper-5"].filter(
+        (id) => !failed.some(([, lost]) => lost === id),
+      ),
+    );
 
     expect(watches).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     expect(screen.kind).toBe("epilogue");

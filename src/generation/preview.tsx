@@ -32,6 +32,8 @@ import { GenerationTurn, openingArchive, type Archive } from ".";
 // ?navigation brings navigation back and ?drive the drive, as repairs and
 // restores on earlier turns would, so each brings what it needs in a run:
 // navigation the archive room, the drive navigation and the archive room.
+// Seed 14's first turn has three failing pods, two places in life support and
+// a target in range.
 
 type Turn = { number: number; ship: Ship; archive: Archive; seed: number };
 

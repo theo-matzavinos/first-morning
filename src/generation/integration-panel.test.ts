@@ -262,6 +262,25 @@ describe("the Integration section", () => {
       expect(lines.star.at(-1)).toContain("has no place left");
     });
 
+    test("a failing pod's wake weighs the pod, not frozen cargo, beside the integration status", () => {
+      const ship = approach(true);
+      const first = nth(journeymen, 0);
+      const second = nth(journeymen, 1);
+      const staged = wakeSleepers(ship, [first.id, second.id]);
+      const taken = nth(staged.crew, 2);
+      const left = nth(staged.crew, 3);
+      const failingWakes = new Map([
+        [taken.id, 1],
+        [left.id, 4],
+      ]);
+      const lines = integrationLines(ship, staged, NO_BIRTHS, 10, 10, failingWakes);
+
+      expect(lines.star.slice(1)).toEqual([
+        `Pod 1 is failing: let go, ${taken.name} is lost; woken, they count 10 as crew if they land, nothing if they die. They are taken in this turn: ${first.skill.kind} counts at the star if they land, unless another integrated ${first.skill.kind} journeyman who lands already holds it.`,
+        `Pod 4 is failing: let go, ${left.name} is lost; woken, they count 10 as crew if they land, nothing if they die. No integration place is left for them: ${second.skill.kind} won't count at the star through them.`,
+      ]);
+    });
+
     test("away from the star, staged wakes get no star line", () => {
       const ship = shipWith([person(1, "Ama", skilled("doctrine"))]);
       const first = nth(journeymen, 0);

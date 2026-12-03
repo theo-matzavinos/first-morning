@@ -31,7 +31,8 @@ const HAZARD_NAMES: Record<HazardKind, string> = {
 };
 
 type ExpeditionOfferProps = {
-  // The ship as the turn starts: its fuel.
+  // The ship as the turn starts, the pod repairs paid: its fuel. It changes
+  // as repairs are chosen, so each offer's refusal is read from it live.
   ship: Ship;
   // The turn seed the offers and refusals are read from.
   seed: number;
@@ -52,6 +53,16 @@ export function ExpeditionOffer(props: ExpeditionOfferProps) {
     props.onChoose(target);
   }
 
+  // The refused targets' labels, so a player moving by focus, which skips a
+  // disabled radio, still hears why it is unavailable.
+  function refusedOffers(): string | undefined {
+    const ids = props.offers
+      .filter((target) => expeditionRefusal(props.ship, props.seed, target) !== null)
+      .map(refusedOfferId);
+
+    return ids.length > 0 ? ids.join(" ") : undefined;
+  }
+
   return (
     <section class="turn-expedition" aria-labelledby="turn-expedition-heading">
       <h2 id="turn-expedition-heading">
@@ -61,7 +72,7 @@ export function ExpeditionOffer(props: ExpeditionOfferProps) {
         when={props.offers.length > 0}
         fallback={<p class="turn-note">No targets in range this turn.</p>}
       >
-        <fieldset>
+        <fieldset aria-describedby={refusedOffers()}>
           <legend>Match course with</legend>
           <ul>
             <li>
@@ -77,22 +88,24 @@ export function ExpeditionOffer(props: ExpeditionOfferProps) {
             </li>
             <For each={props.offers}>
               {(target) => {
-                const reason = expeditionRefusal(props.ship, props.seed, target);
+                // Read from the ship as it changes: a pod repair can leave too
+                // little fuel for a target offered all turn.
+                const reason = () => expeditionRefusal(props.ship, props.seed, target);
 
                 return (
                   <li>
-                    <label class={{ "is-refused": reason !== null }}>
+                    <label id={refusedOfferId(target)} class={{ "is-refused": reason() !== null }}>
                       <input
                         type="radio"
                         name="expedition-target"
                         checked={props.choice === target}
-                        disabled={reason !== null}
+                        disabled={reason() !== null}
                         onChange={() => choose(target)}
                       />{" "}
                       {capitalise(TARGET_NAMES[target])} · {describeHaul(target)} ·{" "}
                       {describeHazard(target)} · {EXPEDITION_FUEL_COST} fuel
                       <Show
-                        when={reason}
+                        when={reason()}
                         fallback={<>, {describeLeft(props.ship, target, props.burn)}</>}
                       >
                         {(text) => <> · {text()}</>}
@@ -112,6 +125,10 @@ export function ExpeditionOffer(props: ExpeditionOfferProps) {
       </Show>
     </section>
   );
+}
+
+function refusedOfferId(target: TargetKind): string {
+  return `expedition-offer-${target}`;
 }
 
 type ExpeditionReportProps = {

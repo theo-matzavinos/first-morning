@@ -145,6 +145,10 @@ const VAULT_COLORS = {
   floor: 0x1b2b3a,
   podCase: 0x7294ad,
   podGlass: 0x73c6df,
+  // A pod the ray damaged: amber glass and a crack, so the mark isn't color
+  // alone.
+  damagedGlass: 0xd08770,
+  crack: 0x3a1e12,
   sleeper: 0xc9f0f3,
   emptyCase: 0x4e6378,
   emptyGlass: 0x253444,
@@ -982,17 +986,25 @@ function drawCryoVault(cryo: CryoBank): Container {
   );
 
   const banked = new Set(cryo.sleepers.map((sleeper) => sleeper.id));
+  const damaged = new Set(
+    cryo.sleepers.filter((sleeper) => sleeper.pod === "damaged").map((sleeper) => sleeper.id),
+  );
 
   for (let number = 1; number <= STARTING_SLEEPERS; number += 1) {
     const podX = 3.5 + (number - 1) * 1.04;
     const podY = 0.81;
     const isBanked = banked.has(`sleeper-${number}`);
+    const isDamaged = damaged.has(`sleeper-${number}`);
     let caseColor = VAULT_COLORS.emptyCase;
     let glassColor = VAULT_COLORS.emptyGlass;
 
     if (isBanked) {
       caseColor = VAULT_COLORS.podCase;
       glassColor = VAULT_COLORS.podGlass;
+    }
+
+    if (isDamaged) {
+      glassColor = VAULT_COLORS.damagedGlass;
     }
 
     part({ x: podX, y: podY, width: 0.76, depth: 1.24, height: 0.24, z: VAULT.height }, caseColor);
@@ -1007,6 +1019,21 @@ function drawCryoVault(cryo: CryoBank): Container {
 
       graphics.ellipse(head.x, head.y, 3.2, 2.5).fill(VAULT_COLORS.sleeper);
       graphics.ellipse(shoulders.x, shoulders.y, 4.2, 4.4).fill(VAULT_COLORS.sleeper);
+    }
+
+    // A crack across the damaged glass, over the sleeper.
+    if (isDamaged) {
+      const at = (x: number, y: number) =>
+        project(VAULT.x + podX + x, VAULT.y + podY + y, VAULT.height + 0.24);
+      const start = at(0.18, 0.18);
+
+      graphics.moveTo(start.x, start.y);
+
+      for (const point of [at(0.4, 0.46), at(0.3, 0.6), at(0.58, 0.86)]) {
+        graphics.lineTo(point.x, point.y);
+      }
+
+      graphics.stroke({ width: 1.4, color: VAULT_COLORS.crack });
     }
   }
 

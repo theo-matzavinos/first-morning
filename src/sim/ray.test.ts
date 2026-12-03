@@ -4,6 +4,12 @@ import { ROOM_IDS } from "./deck";
 import { afterTheRay, ARCHIVE_RECORDS, createShip, RAY } from "./index";
 
 const SEEDS = [1, 5, 42, 164, 2 ** 32 - 1];
+// The pods the P5 prototypes' damage stream picked for these runs (checked
+// against their damagedAtRay, prototype-1.patch).
+const PROTOTYPE_DAMAGED: Record<number, string[]> = {
+  1: ["sleeper-1", "sleeper-2", "sleeper-5"],
+  201: ["sleeper-1", "sleeper-2", "sleeper-3"],
+};
 
 describe("afterTheRay", () => {
   test.each(SEEDS)("seed %i: the first five awake, the bank intact, 40 feedstock", (seed) => {
@@ -18,7 +24,11 @@ describe("afterTheRay", () => {
       "crew-5",
     ]);
     expect(ship.crew).toEqual(fresh.crew.slice(0, 5));
-    expect(ship.cryo).toEqual(fresh.cryo);
+    // The sleepers and embryos are untouched; only some pods are damaged.
+    expect(ship.cryo.embryos).toBe(fresh.cryo.embryos);
+    expect(ship.cryo.sleepers.map(({ pod: _pod, ...sleeper }) => sleeper)).toEqual(
+      fresh.cryo.sleepers.map(({ pod: _pod, ...sleeper }) => sleeper),
+    );
     expect(ship.nextCrewNumber).toBe(fresh.nextCrewNumber);
     expect(ship.resources).toEqual({ ...fresh.resources, feedstock: RAY.salvage });
     expect(RAY.salvage).toBe(40);
@@ -63,6 +73,22 @@ describe("afterTheRay", () => {
     expect(corrupted).toEqual(inArchiveOrder);
   });
 
+  test.each(SEEDS)("seed %i: three pods damaged, the rest sound", (seed) => {
+    const fresh = createShip(seed);
+    const { cryo } = afterTheRay(fresh, seed);
+
+    expect(fresh.cryo.sleepers.every((sleeper) => sleeper.pod === "sound")).toBe(true);
+    expect(cryo.sleepers.filter((sleeper) => sleeper.pod === "damaged")).toHaveLength(
+      RAY.damagedPods,
+    );
+    expect(RAY.damagedPods).toBe(3);
+  });
+
+  test("runs 1 and 201 damage the pods the P5 prototypes measured", () => {
+    expect(damagedIds(1)).toEqual(PROTOTYPE_DAMAGED[1]);
+    expect(damagedIds(201)).toEqual(PROTOTYPE_DAMAGED[201]);
+  });
+
   test("run 4 corrupts the engineering, history and doctrine manuals (the balance replays' stream)", () => {
     expect(afterTheRay(createShip(4), 4).corrupted).toEqual([
       "manual:engineering",
@@ -71,17 +97,20 @@ describe("afterTheRay", () => {
     ]);
   });
 
-  test("seeded: the same seed corrupts the same records, and seeds differ", () => {
+  test("seeded: the same seed corrupts the same records and damages the same pods, and seeds differ", () => {
     const picks = new Set<string>();
+    const pods = new Set<string>();
 
     for (let seed = 0; seed < 40; seed += 1) {
       const ship = afterTheRay(createShip(seed), seed);
 
       expect(afterTheRay(createShip(seed), seed)).toEqual(ship);
       picks.add(ship.corrupted.join(","));
+      pods.add(damagedIds(seed).join(","));
     }
 
     expect(picks.size).toBeGreaterThan(1);
+    expect(pods.size).toBeGreaterThan(1);
   });
 
   test("leaves the undamaged ship as it was", () => {
@@ -99,3 +128,9 @@ describe("afterTheRay", () => {
     expect(fresh.corrupted).toEqual([]);
   });
 });
+
+function damagedIds(seed: number): string[] {
+  const { cryo } = afterTheRay(createShip(seed), seed);
+
+  return cryo.sleepers.filter((sleeper) => sleeper.pod === "damaged").map((sleeper) => sleeper.id);
+}

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { createShip, formatCryoBank, SKILLS, STARTING_SLEEPERS } from "./index";
+import { createShip, formatCryoBank, formatDamagedPods, SKILLS, STARTING_SLEEPERS } from "./index";
 
 test("a fresh ship banks one earthborn journeyman per skill and the embryos", () => {
   for (const seed of [1, 2, 3, 15, 2016]) {
@@ -62,4 +62,19 @@ test("the bank reads as its counts, singular for one", () => {
     "1 sleeper · 1 embryo",
   );
   expect(formatCryoBank({ sleepers: [], embryos: 0 })).toBe("0 sleepers · 0 embryos");
+});
+
+test("the damaged pods read as their numbers in pod order, or nothing", () => {
+  const { sleepers } = createShip(15).cryo;
+  const damage = (numbers: number[]) =>
+    sleepers.map((sleeper, index) =>
+      numbers.includes(index + 1) ? { ...sleeper, pod: "damaged" as const } : sleeper,
+    );
+
+  expect(formatDamagedPods({ sleepers: damage([2, 4, 5]), embryos: 40 })).toBe(
+    "pods 2, 4 and 5 damaged",
+  );
+  expect(formatDamagedPods({ sleepers: damage([1, 3]), embryos: 40 })).toBe("pods 1 and 3 damaged");
+  expect(formatDamagedPods({ sleepers: damage([3]), embryos: 40 })).toBe("pod 3 damaged");
+  expect(formatDamagedPods({ sleepers, embryos: 40 })).toBeNull();
 });

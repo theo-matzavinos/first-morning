@@ -77,6 +77,14 @@ function describeTheRay(ship: Ship): string {
     "A cosmic ray tore through First Morning while it slept.",
     `The ship woke ${countWord(ship.crew.length)} of its crew; ${countWord(ship.cryo.sleepers.length)} ${plural(ship.cryo.sleepers.length, "sleeper", "sleepers")} and ${ship.cryo.embryos} ${plural(ship.cryo.embryos, "embryo", "embryos")} wait in the cryo bank.`,
   ];
+  const damagedPods = ship.cryo.sleepers.filter((sleeper) => sleeper.pod === "damaged").length;
+
+  if (damagedPods > 0) {
+    sentences.push(
+      `The ray damaged ${countWord(damagedPods)} of their pods; a damaged pod can fail in any generation turn.`,
+    );
+  }
+
   const dark: string[] = [];
 
   for (const roomId of ROOM_IDS) {

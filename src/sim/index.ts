@@ -7,11 +7,13 @@ export { issue, type Command } from "./commands";
 export {
   EMBRYO_POINTS,
   formatCryoBank,
+  formatDamagedPods,
   CREW_POINTS,
   SLEEPER_POINTS,
   STARTING_EMBRYOS,
   STARTING_SLEEPERS,
   type CryoBank,
+  type PodCondition,
   type Sleeper,
   type SleeperId,
 } from "./cryo";
