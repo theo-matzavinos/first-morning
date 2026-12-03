@@ -60,6 +60,8 @@ const TERM_NAMES: Record<ScoreTerm["kind"], string> = {
   crew: "Crew",
   skills: "Skills",
   archive: "Archive",
+  sleepers: "Sleepers",
+  embryos: "Embryos",
 };
 
 const COUNT_WORDS = [
@@ -76,6 +78,10 @@ const COUNT_WORDS = [
   "ten",
   "eleven",
   "twelve",
+  "thirteen",
+  "fourteen",
+  "fifteen",
+  "sixteen",
 ];
 
 const MODULE_PHRASES: Record<ModuleKind, string> = {
@@ -194,6 +200,7 @@ function arrival(
         "No one was left aboard to land.",
         archiveSentence(archive),
         baysSentence(ship, false),
+        cargoSentence(ship, "unlanded"),
         "It circles the star still.",
       ],
     };
@@ -210,6 +217,7 @@ function arrival(
       skillsSentence(ship, archive),
       archiveSentence(archive),
       baysSentence(ship, true),
+      cargoSentence(ship, "landed"),
       "The lander came down on the first morning.",
     ],
   };
@@ -234,6 +242,7 @@ function overshoot(ship: Ship, archive: Archive, survivors: number, year: number
         "No one was left aboard to see it pass.",
         archiveSentence(archive),
         baysSentence(ship, false),
+        cargoSentence(ship, "lost"),
         "The ship went on into the dark.",
       ],
     };
@@ -250,17 +259,22 @@ function overshoot(ship: Ship, archive: Archive, survivors: number, year: number
       turned,
       `${watchers} aboard watched the star grow bright and fall behind.`,
       carriedSentence(ship, archive),
+      cargoSentence(ship, "lost"),
       "The ship went on, quiet, carrying them.",
     ],
   };
 }
 
 // Kept: a journeyman aboard or a kept manual can still teach it (the turn's
-// rule for a lost skill, turned around).
+// rule for a lost skill, turned around). A skill whose only journeyman is a
+// frozen sleeper isn't kept (the score counts the sleeper as cargo, not the skill), but it
+// isn't gone either, so it gets its own sentence.
 function skillsSentence(ship: Ship, archive: Archive): string {
   const sources = teachingSources(ship.crew, archive);
+  const frozenSkills = new Set(ship.cryo.sleepers.map((sleeper) => sleeper.skill.kind));
   const living: SkillKind[] = [];
   const archiveOnly: SkillKind[] = [];
+  const frozenOnly: SkillKind[] = [];
   const lost: SkillKind[] = [];
 
   for (const skill of SKILLS) {
@@ -270,6 +284,8 @@ function skillsSentence(ship: Ship, archive: Archive): string {
       living.push(skill);
     } else if (isTeachable(source)) {
       archiveOnly.push(skill);
+    } else if (frozenSkills.has(skill)) {
+      frozenOnly.push(skill);
     } else {
       lost.push(skill);
     }
@@ -285,13 +301,31 @@ function skillsSentence(ship: Ship, archive: Archive): string {
     kept = `They kept ${list(archiveOnly)} in the archive alone.`;
   }
 
-  // The skills as they stand at arrival: one lost on the way and brought back
-  // by a recovered manual counts as kept.
-  if (lost.length === 0) {
-    return `${kept} Every skill could still be taught.`;
+  const sentences = [kept];
+
+  if (frozenOnly.length > 0) {
+    sentences.push(frozenSentence(frozenOnly));
   }
 
-  return `${kept} ${capitalise(list(lost))} did not reach the new world.`;
+  // The skills as they stand at arrival: one lost on the way and brought back
+  // by a recovered manual counts as kept.
+  if (lost.length > 0) {
+    sentences.push(`${capitalise(list(lost))} did not reach the new world.`);
+  } else if (frozenOnly.length === 0) {
+    sentences.push("Every skill could still be taught.");
+  }
+
+  return sentences.join(" ");
+}
+
+// An awake apprentice may still know some of the skill, so this names the
+// journeymen, not everyone who holds it.
+function frozenSentence(skills: readonly SkillKind[]): string {
+  if (skills.length === 1) {
+    return `The only ${list(skills)} journeyman was still frozen in the vault.`;
+  }
+
+  return `The only ${list(skills)} journeymen were still frozen in the vault.`;
 }
 
 // The quiet ending's short version of the same split.
@@ -323,6 +357,48 @@ function carriedSentence(ship: Ship, archive: Archive): string {
   }
 
   return "They carried nothing they could still teach.";
+}
+
+// What was still frozen in the vault at the star. A crew that landed scores
+// it under the landing's grade, which doesn't say which cargo made the trips,
+// so that ending names only what was there; otherwise it stayed aboard with no
+// one to land it, or went on past the star.
+function cargoSentence(ship: Ship, fate: "landed" | "unlanded" | "lost"): string {
+  const sleepers = ship.cryo.sleepers.length;
+  const embryos = ship.cryo.embryos;
+  const parts: string[] = [];
+
+  if (sleepers > 0) {
+    parts.push(
+      `${COUNT_WORDS[sleepers] ?? String(sleepers)} ${plural(sleepers, "sleeper", "sleepers")}`,
+    );
+  }
+
+  if (embryos > 0) {
+    parts.push(`${embryos} ${plural(embryos, "embryo", "embryos")}`);
+  }
+
+  if (parts.length === 0) {
+    return "The vault was empty.";
+  }
+
+  let held = "were";
+
+  if (parts.length === 1 && sleepers + embryos === 1) {
+    held = "was";
+  }
+
+  if (fate === "landed") {
+    return `At the star, ${list(parts)} ${held} still frozen in the vault.`;
+  }
+
+  const frozen = `In the vault, ${list(parts)} ${held} still frozen`;
+
+  if (fate === "unlanded") {
+    return `${frozen}, with no one awake to take them down.`;
+  }
+
+  return `${frozen}, and never reached a world.`;
 }
 
 function archiveSentence(archive: Archive): string {

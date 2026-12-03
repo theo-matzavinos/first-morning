@@ -1,6 +1,7 @@
 import type { Bay, BayId } from "./bays";
 import { isBreachResolved } from "./breach";
 import { clone } from "./clone";
+import type { CryoBank } from "./cryo";
 import { randomSpot } from "./crew";
 import { eachDoor, eachRoom, roomArea, SIDE_ROOM_IDS, type DoorId, type RoomId } from "./deck";
 import { dockedDrones, type Drone } from "./drones";
@@ -67,6 +68,9 @@ export type Watch = {
   recoveredRecord: boolean;
   // Copied from the Ship and handed back unchanged: a watch covers no distance.
   distance: number;
+  // Copied from the Ship and handed back unchanged: the deck draws the vault
+  // from it, and only a generation turn wakes or thaws.
+  cryo: CryoBank;
   failure: Failure | null;
 };
 
@@ -156,6 +160,7 @@ export function startWatch(ship: Ship, seed: number): Watch {
     expedition: null,
     recoveredRecord: carried.recoveredRecord,
     distance: carried.distance,
+    cryo: carried.cryo,
     failure: null,
   };
 
@@ -216,5 +221,6 @@ export function endWatch(watch: Watch): Ship {
     expedition: null,
     recoveredRecord: watch.recoveredRecord,
     distance: watch.distance,
+    cryo: watch.cryo,
   });
 }

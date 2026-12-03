@@ -33,7 +33,7 @@ _Avoid_: escort, shield
 **Recall**: The order that turns the whole EVA team back: crew outside head for the airlock from where they are, and crew still walking to it stay aboard. Once a watch.
 _Avoid_: retreat, abort
 
-**Generation turn**: The screen between watches where the player sets policy (curriculum, archive), then about 20 years pass: crew age, die, are born and learn skills.
+**Generation turn**: The screen between watches where the player sets policy (curriculum, archive, who wakes from the cryo bank, the crew size births refill to), then about 20 years pass: crew age, die, are born and learn skills.
 _Avoid_: time skip (that's only the passing of time within it), interlude
 
 **Archive record**: One stored item in the ship AI's decaying memory: a technical manual for a skill, or a cultural or genealogical record. The player keeps a fixed number each generation turn. One that is lost can come back as a copy found on a derelict probe.
@@ -54,10 +54,10 @@ _Avoid_: file, memory
 **Journeyman**: A crew member whose skill level is at least 0.5. Only journeymen can teach their skill to apprentices.
 _Avoid_: teacher (that's the role, not the rank), expert
 
-**Apprentice**: A person born during a generation turn and trained in one skill by its end, if the curriculum gave time to a skill that could be taught; otherwise untrained.
+**Apprentice**: A person born during a generation turn, from an embryo, and trained in one skill by its end, if the curriculum gave time to a skill that could be taught; otherwise untrained.
 _Avoid_: kid, student
 
-**Lost skill**: A skill nobody can be taught: no journeyman holds it and its manual is gone from the archive. It comes back only if an expedition brings a copy of its manual home and the archive keeps it.
+**Lost skill**: A skill nobody can be taught: no journeyman holds it and its manual is gone from the archive. It comes back only if a sleeper who holds it is woken, or an expedition brings a copy of its manual home and the archive keeps it.
 _Avoid_: forgotten skill
 
 **Drone**: A craft that works from outside the hull: in a breach watch it patches the breach, one dispatched at a time; in an expedition watch it covers the EVA team, one at a time.
@@ -74,13 +74,13 @@ _Avoid_: range, remaining
 **Landing grade**: How well the ship lands, set by the fuel it holds at the star: clean (4100 or more, ×1), rough (2600, ×0.75) or hard (the braking reserve, 800, ×0.5). Below the reserve it overshoots. The multiplier scales the colony score.
 _Avoid_: rating, rank
 
-**Colony score**: What a landing with someone aboard delivers to the new world, multiplied by the landing grade: 10 for each person, 30 for each skill (once per skill) that at least one living journeyman holds and 60 for each archive record kept, the total rounded once after the multiplier. Shown in the epilogue; an overshoot or a ship with no one aboard founds no colony.
+**Colony score**: What a landing with someone awake delivers to the new world, multiplied by the landing grade: 10 for each awake crew member, 30 for each skill (once per skill) that at least one living journeyman holds, 60 for each archive record kept, 20 for each sleeper and 5 for each embryo still in the cryo bank at the star, the total rounded once after the multiplier. Shown in the epilogue; an overshoot or an arrival with nobody awake to land founds no colony, whatever is still in the cryo bank.
 _Avoid_: points, high score
 
 **Years' burn**: The fuel a generation turn burns to keep the rooms and the built modules that draw power running for its twenty years. Fuel only: the years add no food or air.
 _Avoid_: upkeep, maintenance
 
-**Epilogue**: The screen after the last generation turn that tells how the voyage ended: arrived (the landing grade, who landed, the skills, archive and modules they kept, and, when someone is aboard to land, the colony score; a ship that arrives with no one aboard founds no colony) or overshot (the star went by, no colony).
+**Epilogue**: The screen after the last generation turn that tells how the voyage ended: arrived (the landing grade, who landed, the skills, archive and modules they kept, and, when someone awake is aboard to land, the colony score; an arrival with nobody awake to land founds no colony) or overshot (the star went by, no colony). Every ending says what was still in the cryo bank.
 _Avoid_: game over, victory screen
 
 **Feedstock**: Raw mass the ship can build with. Arrives only through expeditions; spent only on refits.
@@ -94,3 +94,21 @@ _Avoid_: building, structure
 
 **Refit**: Building a module into a bay. Planned in a generation turn, built by the crew over the following years.
 _Avoid_: construction, upgrade
+
+**Cryo bank**: The ship's frozen cargo: sleepers and embryos. It travels with the ship unchanged through watches; a generation turn wakes sleepers from it and thaws an embryo for each birth. What is still in it at the star counts toward the colony score, if someone awake lands the ship.
+_Avoid_: cryo storage, freezer
+
+**Sleeper**: An earthborn adult frozen in the cryo bank, a journeyman of one skill. Ages only once woken; woken in a generation turn, they join the crew as the turn starts, and teach, build, age and can die that turn. A woken sleeper can't go back.
+_Avoid_: frozen crew, colonist
+
+**Embryo**: One unit of the cryo bank's embryo count. Every birth thaws one; with none left no one can be born.
+_Avoid_: egg, gamete
+
+**Life support capacity**: How many people can be awake after a generation turn's wakes and births: the rooms' places plus those of each built hydroponics bay and air scrubber. Judged from the bays as the turn starts; not a watch rule (a watch's air and power don't read it).
+_Avoid_: population cap, beds
+
+**Refill target**: The crew size a generation turn's births refill to, set by the player each turn (10 by default; 0 or 1 for no births, since anyone who survives meets 1), never above life support capacity. Births stop at it, at capacity or when the embryos run out.
+_Avoid_: population goal
+
+**Cryo vault**: Where the deck shows the cryo bank in a watch: a sealed fitting south of the bays with one pod per sleeper, dark once its sleeper is woken, and the embryo store. Like a module it is outside the room network; crew never enter it.
+_Avoid_: cryo room, cryo bay

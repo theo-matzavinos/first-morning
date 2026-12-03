@@ -31,10 +31,20 @@ const TEN = crewOf([
   [null, 0],
 ]);
 
+// The vault emptied, unless `changes` sets it: these cases are about the rest
+// of the ship; the frozen cargo has its own below.
+const EMPTY_VAULT: Ship["cryo"] = { sleepers: [], embryos: 0 };
+
 function shipWith(fuel: number, changes: Partial<Ship> = {}): Ship {
   const fresh = createShip(11);
 
-  return { ...fresh, crew: TEN, ...changes, resources: { ...fresh.resources, fuel } };
+  return {
+    ...fresh,
+    crew: TEN,
+    cryo: EMPTY_VAULT,
+    ...changes,
+    resources: { ...fresh.resources, fuel },
+  };
 }
 
 const BAYS_SAMPLE: Ship["bays"] = {
@@ -65,6 +75,8 @@ describe("writeEpilogue", () => {
           { kind: "crew", count: 10, each: 10, points: 100 },
           { kind: "skills", count: 2, each: 30, points: 60 },
           { kind: "archive", count: 1, each: 60, points: 60 },
+          { kind: "sleepers", count: 0, each: 20, points: 0 },
+          { kind: "embryos", count: 0, each: 5, points: 0 },
         ],
         delivered: 220,
         grade: "clean",
@@ -77,6 +89,7 @@ describe("writeEpilogue", () => {
         "They kept engineering and medicine in living hands, and agriculture in the archive alone. History and doctrine did not reach the new world.",
         "The archive kept the agriculture manual and lost the songs of Earth.",
         "In the bays they left a school and an air scrubber, and a hydroponics bay half built.",
+        "The vault was empty.",
         "The lander came down on the first morning.",
       ],
     });
@@ -93,6 +106,7 @@ describe("writeEpilogue", () => {
         "In year 120 the ship turned to brake, 640 fuel short. It slowed, but not enough.",
         "Ten aboard watched the star grow bright and fall behind.",
         "They carried engineering and medicine on into the dark.",
+        "The vault was empty.",
         "The ship went on, quiet, carrying them.",
       ],
     });
@@ -184,6 +198,7 @@ describe("writeEpilogue", () => {
         "No one was left aboard to land.",
         "The archive kept the songs of Earth and no manual.",
         "In the bays stood a school and an air scrubber, and a hydroponics bay half built.",
+        "The vault was empty.",
         "It circles the star still.",
       ],
     });
@@ -199,6 +214,7 @@ describe("writeEpilogue", () => {
         "No one was left aboard to see it pass.",
         "The archive kept the medicine manual and lost the songs of Earth.",
         "In the bays stood a school and an air scrubber, and a hydroponics bay half built.",
+        "The vault was empty.",
         "The ship went on into the dark.",
       ],
     });
@@ -303,3 +319,109 @@ describe("writeEpilogue", () => {
 function skillsLine(ship: Ship, archive: Archive): string | undefined {
   return writeEpilogue(ship, archive, 6).paragraphs[2];
 }
+
+describe("the frozen cargo", () => {
+  const fresh = createShip(11);
+  const cargo: Ship["cryo"] = { sleepers: fresh.cryo.sleepers.slice(0, 2), embryos: 7 };
+
+  test("is named as it was at the star when a crew lands, and scores", () => {
+    const text = writeEpilogue(shipWith(6000, { cryo: cargo }), AGRICULTURE_ONLY, 6);
+
+    expect(text.paragraphs).toContain(
+      "At the star, two sleepers and 7 embryos were still frozen in the vault.",
+    );
+    expect(text.score?.terms.slice(3)).toEqual([
+      { kind: "sleepers", count: 2, each: 20, points: 40 },
+      { kind: "embryos", count: 7, each: 5, points: 35 },
+    ]);
+  });
+
+  // The grade scales the whole score; nothing says which cargo the lander
+  // left aboard, so the line claims no transfer.
+  test("after a rough landing, says only what was frozen, and the grade scales it", () => {
+    const text = writeEpilogue(shipWith(2_600, { cryo: cargo }), AGRICULTURE_ONLY, 6);
+
+    expect(text.paragraphs[1]).toBe("They landed ten. The lander left some cargo aboard.");
+    expect(text.paragraphs).toContain(
+      "At the star, two sleepers and 7 embryos were still frozen in the vault.",
+    );
+    expect(text.paragraphs.join(" ")).not.toContain("went down");
+    expect(text.score?.grade).toBe("rough");
+    expect(text.score?.delivered).toBe(220 + 40 + 35);
+    expect(text.score?.total).toBe(Math.round((220 + 40 + 35) * 0.75));
+  });
+
+  // The score counts a sleeper as cargo, not their skill; the prose agrees
+  // and doesn't call the skill gone.
+  test("a skill whose only journeyman is frozen is named as frozen, not lost", () => {
+    // The medicine apprentice below journeyman can't teach it, and no manual is kept.
+    const historian = crewOf([
+      ["history", 0.9],
+      ["medicine", 0.3],
+    ]);
+    const sleeperOf = (kind: SkillKind) => {
+      const sleeper = fresh.cryo.sleepers.find((candidate) => candidate.skill.kind === kind);
+
+      if (sleeper === undefined) {
+        throw new Error(`no ${kind} sleeper`);
+      }
+
+      return sleeper;
+    };
+    const skills = (sleepers: Ship["cryo"]["sleepers"]) =>
+      writeEpilogue(shipWith(6000, { crew: historian, cryo: { sleepers, embryos: 0 } }), [], 6)
+        .paragraphs[2];
+
+    expect(skills([sleeperOf("medicine")])).toBe(
+      "They kept history in living hands. The only medicine journeyman was still frozen in the vault. Engineering, agriculture and doctrine did not reach the new world.",
+    );
+    expect(skills(fresh.cryo.sleepers)).toBe(
+      "They kept history in living hands. The only engineering, medicine, agriculture and doctrine journeymen were still frozen in the vault.",
+    );
+  });
+
+  test("stays aboard when no one is awake to land it, and founds no colony", () => {
+    const text = writeEpilogue(shipWith(6000, { cryo: cargo, crew: [] }), AGRICULTURE_ONLY, 6);
+
+    expect(text.paragraphs).toContain(
+      "In the vault, two sleepers and 7 embryos were still frozen, with no one awake to take them down.",
+    );
+    expect(text.score).toBeNull();
+  });
+
+  test.each([
+    ["with a crew", TEN],
+    ["with no one awake", []],
+  ])("never reaches a world when the ship overshoots, %s", (_, crew) => {
+    const text = writeEpilogue(shipWith(300, { cryo: cargo, crew }), AGRICULTURE_ONLY, 6);
+
+    expect(text.ending).toBe("overshot");
+    expect(text.paragraphs).toContain(
+      "In the vault, two sleepers and 7 embryos were still frozen, and never reached a world.",
+    );
+    expect(text.score).toBeNull();
+  });
+
+  test("one of a kind reads in the singular", () => {
+    const one = (cryo: Ship["cryo"]) =>
+      writeEpilogue(shipWith(6000, { cryo }), AGRICULTURE_ONLY, 6).paragraphs;
+
+    expect(one({ sleepers: [], embryos: 1 })).toContain(
+      "At the star, 1 embryo was still frozen in the vault.",
+    );
+    expect(one({ sleepers: cargo.sleepers.slice(0, 1), embryos: 0 })).toContain(
+      "At the star, one sleeper was still frozen in the vault.",
+    );
+    expect(one({ sleepers: cargo.sleepers.slice(0, 1), embryos: 1 })).toContain(
+      "At the star, one sleeper and 1 embryo were still frozen in the vault.",
+    );
+  });
+});
+
+test("a crew as large as life support allows is counted in words", () => {
+  const sixteen = crewOf(Array.from({ length: 16 }, (): [SkillKind | null, number] => [null, 0]));
+
+  expect(writeEpilogue(shipWith(6000, { crew: sixteen }), [], 6).paragraphs[1]).toBe(
+    "They landed sixteen. The lander made every trip it needed.",
+  );
+});

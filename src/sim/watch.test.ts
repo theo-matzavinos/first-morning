@@ -663,6 +663,24 @@ describe("between watches", () => {
     expect(endWatch(sealed).distance).toBe(13);
   });
 
+  test("a watch carries the cryo bank through unchanged", () => {
+    // Not the fresh ship's bank, so a handoff that rebuilds it can't pass.
+    const fresh = createShip(7);
+    const cryo = { sleepers: fresh.cryo.sleepers.slice(1), embryos: 17 };
+    const breachShip = { ...fresh, cryo };
+    const breachWatch = startWatch(breachShip, 7);
+
+    expect(breachWatch.cryo).toEqual(cryo);
+
+    const sealed = seal(runFor(atBreachOf(breachWatch), 5 * TICKS_PER_SECOND));
+
+    expect(endWatch(sealed).cryo).toEqual(cryo);
+
+    const expeditionWatch = startWatch({ ...breachShip, expedition: "comet" }, 7);
+
+    expect(endWatch(expeditionWatch).cryo).toEqual(cryo);
+  });
+
   test("End watch needs a started, resolved breach", () => {
     expect(canEndWatch(newWatch())).toBe(false);
     expect(() => endWatch(newWatch())).toThrow();

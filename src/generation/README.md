@@ -56,6 +56,7 @@ The screen focuses its own headings; whatever replaces it owns focus there. The 
 
 ```ts
 import {
+  defaultCrewTarget,
   evenCurriculum,
   expeditionOffers,
   expeditionRefusal,
@@ -64,6 +65,7 @@ import {
   recoverRecord,
   refitRefusal,
   type RefitPlan,
+  wakeRefusal,
 } from "../generation";
 import { reachesStar } from "../sim";
 
@@ -87,16 +89,34 @@ if (refitRefusal(ship, draft) === null) {
 const offers = reachesStar(ship) ? [] : expeditionOffers(seed); // [] | ["comet"] | ["debris-field", "derelict-probe"]
 const expedition = offers.find((target) => expeditionRefusal(ship, seed, target) === null) ?? null;
 
+// Optional. Sleepers to wake as the turn starts, by their bank ids. wakeRefusal gives
+// null, or why not ("life support has 1 place free"); passGeneration throws it.
+const wake = wakeRefusal(ship, ["sleeper-3"]) === null ? (["sleeper-3"] as const) : [];
+// Optional. The crew size births refill to, a whole number from 0 to life support
+// capacity; omitted is defaultCrewTarget(ship): 10, or the capacity if lower.
+// crewTargetRefusal gives null or the allowed range; passGeneration throws it.
+const crewTarget = defaultCrewTarget(ship);
+
 const outcome = passGeneration(
   ship,
   archive,
-  { curriculum: evenCurriculum(), kept, refit, expedition },
+  { curriculum: evenCurriculum(), kept, refit, expedition, wake, crewTarget },
   seed,
 );
 // { ship, archive, died: { person, ageAtDeath }[], born, teaching, forgotten,
 //   refits: { bayId, module, progress, gained }[], capacity, expedition, recovered,
-//   yearsBurned }
+//   yearsBurned, woken: Person[],
+//   birthStop: "approach" | "zero" | "nobody" | "capacity" | "target" | "embryos" }
 ```
+
+## The cryo bank
+
+The ship carries frozen cargo in `ship.cryo` (src/sim/cryo.ts): five sleepers, earthborn journeymen with one skill each, and 40 embryos. What is still banked at the star scores in the colony when someone awake lands it (20 a sleeper, 5 an embryo, under the landing grade; a ship that arrives with nobody awake founds no colony); every person woken or born comes out of it (docs/adr/0006).
+
+- **Life support capacity.** `lifeSupportCapacity(ship.bays)` in src/sim: the rooms' 11 places, plus 3 for a built hydroponics bay and 2 for a built air scrubber. It's judged once, from the bays as the turn starts, and caps who can be awake after wakes and births; a module finishing this turn adds its places from the next, and a module's power switch doesn't matter (it counts what is built, like the years' burn). Watch air and power don't read it.
+- **Wakes.** `wakeSleepers(ship, wake)` moves the chosen sleepers into the crew as the turn starts, in bank order whatever order they were chosen in, each with a fresh crew id from `nextCrewNumber`. They count for teaching and build capacity, age and roll their death like everyone else. A pod, once emptied, stays empty. The screen previews the same call, so its crew list, curriculum, teaching sources and refit pace show the woken.
+- **Births.** After the deaths each newborn thaws one embryo, and births stop at the first of: the refill target, life support capacity and an empty bank; with nobody left alive, none. `birthStop` says which; a bank empty from the turn's start is the reason ahead of the target or capacity, since the screen offered no target. The turn that reaches the star thaws none, so its embryos stay banked for the score.
+- **The screen.** The Cryo bank section lists the sleepers to wake, the places taken and where they come from, and a "Refill the crew to" stepper that starts at `defaultCrewTarget` each turn. While life support is full every unchecked Wake box is disabled and points to the reason; a checked one stays enabled so the wake can be undone (`wakeBox`). The stepper shows only when a target changes anything (`birthControl`): on the last turn it gives way to a note that no children are born on the approach, and with the embryo bank empty to a note that no one can be born. With no apprentices coming (the last turn, an empty bank, a target of 0 or 1, which anyone who survives already meets) the curriculum gives way to the reason (`noApprenticesReason`) and the turn passes an even one; the lede asks only for the decisions left (`turnLede`). The outcome's Woken section says what became of each woken sleeper, and a line says how many embryos the births thawed and why they stopped.
 
 ## Refits
 
@@ -140,17 +160,18 @@ outcome.yearsBurned; // what the years actually burned: 560, or 200 in the 700 c
 
 - **Expedition.** A chosen target burns `EXPEDITION_FUEL_COST` (500) first.
 - **The years' burn.** Then the twenty years burn `YEARS_FUEL_PER_DRAW` (40) per unit of draw: the rooms' 11 (440) and each built module that draws power (hydroponics bay 3 → 120, air scrubber 2 → 80), whatever its switch says and whether or not the fuel lasts. A module finished this turn counts from the next; a refit under way, a school and an archive vault burn nothing. With less fuel than the burn, the years burn what is left and the ship leaves the turn dry: a next watch starts with nothing powered, and after the last turn the deceleration check sees 0. Fuel only: the years add no food or air. `passGeneration` applies the same rule as `fuelAfterTurn` and reports the years' part as `yearsBurned`.
-- **The screen.** The Fuel section shows the fuel now against the braking reserve, the years' burn by part, what is left after the turn with the chosen target (a live region, which also warns when nothing will be powered in the next watch) and what the turns after need at least for standing power, ending with the landing thresholds; on the last turn, the deceleration check and the thresholds instead. Each target says what it leaves after the years, and that nothing will be powered in the next watch when that is 0; each drawing module's refit option says its years' burn. The outcome reports the fuel burned and the balance against the reserve.
-- **The last turn.** The turn that reaches the star (`reachesStar`: 0.4 ly or less to go) offers no target (`expeditionRefusal` refuses any), warns that a record not kept can't be found again, drops the refit options' fuel price (no turn follows) and its button reads "Brake for the star": the app runs `decelerationCheck` on the outcome and shows the epilogue.
+- **The screen.** The Fuel section shows the fuel now against the braking reserve, the years' burn by part, what is left after the turn with the chosen target (a live region, which also warns when nothing will be powered in the next watch) and what the turns after need at least for standing power, ending with the landing thresholds; on the last turn, the deceleration check and the thresholds instead. Each target says what it leaves after the years, and that nothing will be powered in the next watch when that is 0; each drawing module's refit option says its years' burn, and a hydroponics bay's or air scrubber's the life support places it adds, both from the turn after it is built (`refitNote`). The outcome reports the fuel burned and the balance against the reserve.
+- **The last turn.** The turn that reaches the star (`reachesStar`: 0.4 ly or less to go) offers no target (`expeditionRefusal` refuses any), warns that a record not kept can't be found again, drops the refit options' fuel and life support note (no turn follows) and its button reads "Brake for the star": the app runs `decelerationCheck` on the outcome and shows the epilogue.
 
 ## The turn, in order
 
 1. A record the last watch's EVA crew brought home is put back in the archive. The player keeps `keepCount(archive, ship.bays)` records (half of those held, rounded up: 6 → 3 → 2 → 1 → 1; with an archive vault, one more up to all of them), spreads `CURRICULUM_POINTS` (10) hours across the skills, may plan one refit and may choose one offered target.
-2. Judged at the turn's start: who can teach (journeymen, level ≥ 0.5, alive now, and the kept manuals; a skill with neither is lost), the build capacity, and whether a school or vault is built.
-3. Fuel: a chosen target's 500, then the years' burn, from the bays as the turn started (# Fuel). The planned refit's feedstock is charged and its bay starts at 0; the capacity builds the refits under way (# Refits).
-4. Deaths, by the age each person would reach at the turn's end (`deathOdds`: under 50 5%, 50s 15%, 60s 30%, 70s 60%, 80+ 90%).
-5. Births refill the crew to `TARGET_CREW` (10) if anyone survived. Newborns take ids from `nextCrewNumber` and are 16–20 at the turn's end.
-6. The newborns are the apprentices, split across teachable skills by the curriculum (whole people, largest remainder, seeded ties). Taught by journeymen they reach 0.5–0.9; from a manual alone, 0.3× that (0.7× with a school). With no hour on a teachable skill they stay untrained.
-7. Survivors are 20 years older. A sealed but unpatched breach that `endWatch` carried is repaired during the turn (no drone involved), every door opens and every room's and module's power is switched on; resources carry over unchanged but for the feedstock a refit spent and the fuel the expedition and the years burned, so with no fuel left nothing is actually powered.
+2. The chosen sleepers wake and join the crew (# The cryo bank). Life support capacity is read from the bays as the turn starts.
+3. Judged at the turn's start, with the woken: who can teach (journeymen, level ≥ 0.5, alive now, and the kept manuals; a skill with neither is lost), the build capacity, and whether a school or vault is built.
+4. Fuel: a chosen target's 500, then the years' burn, from the bays as the turn started (# Fuel). The planned refit's feedstock is charged and its bay starts at 0; the capacity builds the refits under way (# Refits).
+5. Deaths, by the age each person would reach at the turn's end (`deathOdds`: under 50 5%, 50s 15%, 60s 30%, 70s 60%, 80+ 90%).
+6. Births, if anyone survived and the turn doesn't reach the star: each thaws an embryo, refilling the crew up to the refill target, life support capacity or the bank's last embryo, whichever comes first. Newborns take ids from `nextCrewNumber` (after the woken) and are 16–20 at the turn's end.
+7. The newborns are the apprentices, split across teachable skills by the curriculum (whole people, largest remainder, seeded ties). Taught by journeymen they reach 0.5–0.9; from a manual alone, 0.3× that (0.7× with a school). With no hour on a teachable skill they stay untrained.
+8. Survivors are 20 years older. A sealed but unpatched breach that `endWatch` carried is repaired during the turn (no drone involved), every door opens and every room's and module's power is switched on; resources carry over unchanged but for the feedstock a refit spent and the fuel the expedition and the years burned, so with no fuel left nothing is actually powered.
 
 `preview.html` is a dev-only page (`pnpm dev`, then `/src/generation/preview.html?seed=1`) that plays real watches headlessly to a sealed end and runs a turn between them, until a turn reaches the star, then names the deceleration check's result (the landing grade, or an overshoot). An offered target can be chosen there and its fuel is charged, but the preview ends that expedition watch at tick zero with nobody launched, so the EVA itself needs the main app. The build ignores it.
