@@ -547,7 +547,7 @@ export function driveRepairNote(ship: Ship, isLastTurn: boolean): string | null 
   // ship is at the star before it is done.
   for (let turn = 0; turn < Math.ceil(DRIVE_REPAIR.work / capacity); turn += 1) {
     if (reachesStar(repaired)) {
-      return "too late to burn: at this crew's pace the ship reaches the star before it is repaired";
+      return "too late to burn: at this crew's pace the approach comes before it is repaired";
     }
 
     repaired = { ...repaired, distance: repaired.distance - travel(repaired, "coast") };

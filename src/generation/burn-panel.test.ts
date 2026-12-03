@@ -194,7 +194,7 @@ describe("what the drive's repair promises", () => {
   const APPROACH_NEXT =
     "too late to burn: once it is repaired at this crew's pace, the next turn is the approach, which always coasts";
   const NOT_IN_TIME =
-    "too late to burn: at this crew's pace the ship reaches the star before it is repaired";
+    "too late to burn: at this crew's pace the approach comes before it is repaired";
   const NO_GAIN =
     "too late to arrive sooner: once it is repaired at this crew's pace, no burn reaches the star sooner than coasting";
 
