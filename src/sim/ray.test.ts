@@ -44,8 +44,8 @@ describe("afterTheRay", () => {
 
   test.each(SEEDS)("seed %i: the drive and navigation damaged", (seed) => {
     expect(afterTheRay(createShip(seed), seed).systems).toEqual({
-      drive: "damaged",
-      navigation: "damaged",
+      drive: { status: "damaged" },
+      navigation: { status: "damaged" },
     });
   });
 
@@ -92,7 +92,10 @@ describe("afterTheRay", () => {
 
     expect(fresh).toEqual(before);
     expect(fresh.roomCondition.archive).toEqual({ status: "online" });
-    expect(fresh.systems).toEqual({ drive: "working", navigation: "working" });
+    expect(fresh.systems).toEqual({
+      drive: { status: "working" },
+      navigation: { status: "working" },
+    });
     expect(fresh.corrupted).toEqual([]);
   });
 });

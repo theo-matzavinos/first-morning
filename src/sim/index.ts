@@ -75,7 +75,9 @@ export { isRoomPowered, powerDraw } from "./power";
 export { afterTheRay, RAY } from "./ray";
 export {
   canSwitchRoom,
+  DRIVE_WORK,
   isOnline,
+  isWorking,
   onlineRooms,
   REPAIR_WORK,
   type RoomCondition,
@@ -96,14 +98,18 @@ export {
 export { step, TICKS_PER_SECOND } from "./step";
 export {
   BRAKING_RESERVE,
+  BURN_KINDS,
+  BURNS,
   COAST_DISTANCE,
   decelerationCheck,
   formatDistance,
   LANDING_GRADES,
   reachesStar,
+  travel,
   turnsToStar,
   VOYAGE_DISTANCE,
   type Arrival,
+  type Burn,
   type LandingGrade,
 } from "./voyage";
 export {

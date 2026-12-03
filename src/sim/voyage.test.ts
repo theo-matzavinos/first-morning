@@ -2,16 +2,21 @@ import { describe, expect, test } from "vitest";
 
 import {
   BRAKING_RESERVE,
+  BURN_KINDS,
+  BURNS,
   COAST_DISTANCE,
   createShip,
   decelerationCheck,
   formatDistance,
   reachesStar,
+  travel,
   turnsToStar,
   VOYAGE_DISTANCE,
   type Arrival,
+  type Burn,
   type Ship,
 } from ".";
+import { nextInt, toSeed, type RngSource } from "./rng";
 
 function withFuel(fuel: number): Ship {
   const ship = createShip(1);
@@ -79,5 +84,87 @@ describe("the voyage", () => {
       grade: "clean",
       multiplier: 1,
     });
+  });
+});
+
+describe("burns", () => {
+  test("coast, cruise and push cover 0.4, 0.6 and 1.0 ly for 0, 300 and 1000 fuel", () => {
+    expect(BURN_KINDS).toEqual(["coast", "cruise", "push"]);
+    expect(BURNS).toEqual({
+      coast: { distance: 4, fuel: 0 },
+      cruise: { distance: 6, fuel: 300 },
+      push: { distance: 10, fuel: 1_000 },
+    });
+  });
+
+  test("coasting's ETA is distance / 0.4 rounded up, as before the burns", () => {
+    for (let distance = 0; distance <= VOYAGE_DISTANCE; distance += 1) {
+      expect(turnsToStar(distance)).toBe(Math.ceil(distance / COAST_DISTANCE));
+      expect(turnsToStar(distance, "coast")).toBe(Math.ceil(distance / COAST_DISTANCE));
+    }
+  });
+
+  test("the ETA at a burn counts the burning turns and the coasting approach", () => {
+    expect(turnsToStar(32, "push")).toBe(4);
+    expect(turnsToStar(32, "cruise")).toBe(6);
+    expect(turnsToStar(12, "push")).toBe(2);
+    expect(turnsToStar(5, "push")).toBe(2);
+    expect(turnsToStar(4, "push")).toBe(1);
+    expect(turnsToStar(0, "push")).toBe(0);
+  });
+
+  test("the approach covers what is left at any burn; any other turn stops short", () => {
+    for (let distance = 1; distance <= VOYAGE_DISTANCE; distance += 1) {
+      for (const burn of BURN_KINDS) {
+        const covered = travel(at(distance), burn);
+
+        if (reachesStar(at(distance))) {
+          expect(covered).toBe(distance);
+        } else {
+          expect(covered).toBe(Math.min(BURNS[burn].distance, distance - 1));
+          expect(distance - covered).toBeGreaterThanOrEqual(1);
+        }
+      }
+    }
+  });
+
+  test("a short leg: at 0.5 ly every burn covers 0.4, no faster than coasting", () => {
+    expect(travel(at(5), "coast")).toBe(4);
+    expect(travel(at(5), "cruise")).toBe(4);
+    expect(travel(at(5), "push")).toBe(4);
+  });
+
+  test("pushing from turn 3 reaches the star on turn 6", () => {
+    const left = [VOYAGE_DISTANCE];
+    let ship = at(VOYAGE_DISTANCE);
+    const burns: Burn[] = ["coast", "coast", "push", "push", "push", "push"];
+
+    for (const burn of burns) {
+      ship = { ...ship, distance: ship.distance - travel(ship, burn) };
+      left.push(ship.distance);
+    }
+
+    expect(left).toEqual([40, 36, 32, 22, 12, 2, 0]);
+  });
+
+  test("whatever the burns, the distance reaches 0 only on a turn that starts on the approach", () => {
+    const source: RngSource = { rng: toSeed(7) };
+
+    for (let voyage = 0; voyage < 200; voyage += 1) {
+      let ship = at(VOYAGE_DISTANCE);
+
+      while (ship.distance > 0) {
+        const burn = BURN_KINDS[nextInt(source, 0, BURN_KINDS.length - 1)] ?? "coast";
+        const isApproach = reachesStar(ship);
+        const covered = travel(ship, burn);
+
+        // Every turn moves the ship on, so the loop ends.
+        expect(covered).toBeGreaterThan(0);
+
+        ship = { ...ship, distance: ship.distance - covered };
+
+        expect(ship.distance === 0).toBe(isApproach);
+      }
+    }
   });
 });

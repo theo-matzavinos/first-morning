@@ -11,6 +11,8 @@ import {
 import { FULL_ARCHIVE, type ArchiveRecordId } from "./archive";
 import type { Curriculum } from "./curriculum";
 import { creditedSkills, integrationFor, schismOdds } from "./integration";
+import { schismStall } from "./integration-panel";
+import { describeProgress } from "./refit-panel";
 import { JOURNEYMAN } from "./teaching";
 import { passGeneration, type TurnChoices, type TurnOutcome } from "./turn";
 
@@ -470,6 +472,48 @@ describe("a generation turn's integration", () => {
       expect(hit.ship.roomCondition.medbay).toEqual({ status: "repairing", progress: 0 });
       expect(hit.ship.resources.feedstock).toBe(20);
       expect(quiet.refits[0]?.gained).toBeGreaterThan(0);
+    });
+
+    // The drive's repair (P4), planned the turn the archive restores the
+    // navigation record: built on the turn's staged systems, at the schism's
+    // capacity, and reported with the schism's reason.
+    test("stalls a drive repair whose only engineer is left over, the turn navigation comes back", () => {
+      const repair = { system: "drive" } as const;
+      const blind = shipWith(
+        [person(1, skilled("engineering"), PENDING), person(2, skilled("medicine"))],
+        {
+          resources: { ...fresh.resources, feedstock: 20 },
+          systems: { drive: { status: "damaged" }, navigation: { status: "damaged" } },
+        },
+      );
+      const run = (seed: number) =>
+        passGeneration(
+          blind,
+          FULL_ARCHIVE,
+          choices({ refit: repair, restore: "navigation", crewTarget: 2 }),
+          seed,
+        );
+      const { hit, quiet } = hitAndQuiet(run);
+
+      expect(hit.capacity).toBe(0);
+      expect(hit.refits).toMatchObject([{ ...repair, progress: 0, gained: 0 }]);
+      // Paid, and navigation works all the same: the repair waits for the next turn.
+      expect(hit.ship.systems).toEqual({
+        drive: { status: "repairing", progress: 0 },
+        navigation: { status: "working" },
+      });
+      expect(hit.ship.resources.feedstock).toBe(0);
+      expect(
+        describeProgress(
+          { ...repair, progress: 0, work: 0.5, gained: 0 },
+          0,
+          false,
+          schismStall(hit),
+        ),
+      ).toBe(
+        "The drive's repair stalled: its only engineers kept apart in the schism and did no work.",
+      );
+      expect(quiet.ship.systems.drive).toEqual({ status: "working" });
     });
 
     test("the left over teach no one; a kept manual and those taken in this turn still teach", () => {

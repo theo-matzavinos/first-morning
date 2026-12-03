@@ -4,12 +4,13 @@ import {
   BRAKING_RESERVE,
   EXPEDITION_FUEL_COST,
   TARGETS,
+  type Burn,
   type HazardKind,
   type Ship,
   type TargetKind,
 } from "../sim";
 import { expeditionRefusal } from "./expedition";
-import { fuelAfterTurn } from "./fuel";
+import { burnRefusal, fuelAfterTurn } from "./fuel";
 import { formatFuel } from "./fuel-panel";
 
 // The expedition part of the generation turn: the targets in range this turn
@@ -37,6 +38,9 @@ type ExpeditionOfferProps = {
   // This turn's targets (expeditionOffers), in offer order.
   offers: readonly TargetKind[];
   choice: TargetKind | null;
+  // The burn chosen so far: each offer's fuel left is quoted with it, or with
+  // coasting when the target would leave too little for it.
+  burn: Burn;
   // Called with the target, or null for none, on every choice.
   onChoose: (target: TargetKind | null) => void;
 };
@@ -87,7 +91,10 @@ export function ExpeditionOffer(props: ExpeditionOfferProps) {
                       />{" "}
                       {capitalise(TARGET_NAMES[target])} · {describeHaul(target)} ·{" "}
                       {describeHazard(target)} · {EXPEDITION_FUEL_COST} fuel
-                      <Show when={reason} fallback={<>, {describeLeft(props.ship, target)}</>}>
+                      <Show
+                        when={reason}
+                        fallback={<>, {describeLeft(props.ship, target, props.burn)}</>}
+                      >
                         {(text) => <> · {text()}</>}
                       </Show>
                     </label>
@@ -156,22 +163,36 @@ function describeHazard(target: TargetKind): string {
 }
 
 // What an offer expeditionRefusal accepts leaves after the turn (the
-// expedition and the years' burn, as passGeneration charges them), and whether
-// that is below the braking reserve or empty. Offers come only before the last
-// turn, so an empty tank always means an unpowered next watch; the warning
-// sits on the option so it shows where the choice is made.
-export function describeLeft(ship: Ship, target: TargetKind): string {
-  const fuel = fuelAfterTurn(ship, target);
+// expedition, the drive's burn and the years' burn, as passGeneration charges
+// them), and whether that is below the braking reserve or empty. With this
+// target the drafted burn may cost more than the fuel left: then the turn
+// coasts (the turn screen switches it when the target is chosen), so the offer
+// quotes coasting and says so. Offers come only before the last turn, so an
+// empty tank always means an unpowered next watch; the warning sits on the
+// option so it shows where the choice is made.
+export function describeLeft(ship: Ship, target: TargetKind, burn: Burn = "coast"): string {
+  const isPayable = burnRefusal(ship, burn, target) === null;
+  let passing: Burn = "coast";
+
+  if (isPayable) {
+    passing = burn;
+  }
+
+  const fuel = fuelAfterTurn(ship, target, passing);
+  let left = `leaves ${formatFuel(fuel)} after the years`;
 
   if (fuel === 0) {
-    return "leaves 0 after the years, below the braking reserve: nothing aboard will be powered in the next watch";
+    left =
+      "leaves 0 after the years, below the braking reserve: nothing aboard will be powered in the next watch";
+  } else if (fuel < BRAKING_RESERVE) {
+    left = `leaves ${formatFuel(fuel)} after the years, below the braking reserve`;
   }
 
-  if (fuel < BRAKING_RESERVE) {
-    return `leaves ${formatFuel(fuel)} after the years, below the braking reserve`;
+  if (passing !== burn) {
+    return `${left}; the drive coasts: the expedition leaves too little for the ${burn}`;
   }
 
-  return `leaves ${formatFuel(fuel)} after the years`;
+  return left;
 }
 
 function capitalise(text: string): string {

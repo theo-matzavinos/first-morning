@@ -18,6 +18,11 @@ export type { ArchiveRecordId };
 // The records still held, in FULL_ARCHIVE order.
 export type Archive = readonly ArchiveRecordId[];
 
+// What a turn can restore through the archive: a corrupted record, or the
+// navigation record, which brings navigation back and never joins the held
+// archive (docs/adr/0010).
+export type Restore = ArchiveRecordId | "navigation";
+
 export const FULL_ARCHIVE: Archive = ARCHIVE_RECORDS;
 
 // What the ship holds as a run opens: every record the ray didn't corrupt.
@@ -38,9 +43,10 @@ export function keepCount(archive: Archive, bays: Ship["bays"]): number {
   return half;
 }
 
-// Why this record can't be restored this turn, or null: only a corrupted
-// record, and only while the archive room works as the turn starts.
-export function restoreRefusal(ship: Ship, record: ArchiveRecordId): string | null {
+// Why this can't be restored this turn, or null: only a corrupted record, or
+// the navigation record while navigation is damaged, and only while the
+// archive room works as the turn starts.
+export function restoreRefusal(ship: Ship, record: Restore): string | null {
   const room = ship.roomCondition.archive;
 
   if (room.status === "offline") {
@@ -51,11 +57,40 @@ export function restoreRefusal(ship: Ship, record: ArchiveRecordId): string | nu
     return "the archive room is still being repaired";
   }
 
+  if (record === "navigation") {
+    if (ship.systems.navigation.status !== "damaged") {
+      return "navigation isn't damaged";
+    }
+
+    return null;
+  }
+
   if (!ship.corrupted.includes(record)) {
     return `${record} isn't corrupted`;
   }
 
   return null;
+}
+
+// The systems as the turn starts, with this turn's restore applied: restoring
+// the navigation record brings navigation back at once, so the distance shows
+// and the drive can be repaired in the same turn. Call it with a restore
+// restoreRefusal accepts.
+export function systemsForTurn(ship: Ship, restore: Restore | null): Ship["systems"] {
+  if (restore !== "navigation") {
+    return ship.systems;
+  }
+
+  return { ...ship.systems, navigation: { status: "working" } };
+}
+
+// The record a restore brings into the held archive: none for navigation.
+export function restoredRecord(restore: Restore | null): ArchiveRecordId | null {
+  if (restore === "navigation") {
+    return null;
+  }
+
+  return restore;
 }
 
 // Who brought a lost skill back by the turn's end: a woken sleeper still alive

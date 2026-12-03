@@ -7,6 +7,7 @@ import {
   openingArchive,
   restoreRefusal,
   skillReturn,
+  systemsForTurn,
   type Archive,
 } from "./archive";
 import { evenCurriculum } from "./curriculum";
@@ -48,6 +49,70 @@ describe("openingArchive", () => {
 
   test("an undamaged ship holds the full archive", () => {
     expect(openingArchive(createShip(5))).toEqual(FULL_ARCHIVE);
+  });
+});
+
+describe("restoring the navigation record", () => {
+  const KEEP_TWO: TurnChoices["kept"] = ["manual:medicine", "manual:agriculture"];
+
+  test("refused while the archive room is offline or repairing, or once navigation works", () => {
+    const opening = afterTheRay(createShip(4), 4);
+    const repairing = repaired({
+      roomCondition: { ...opening.roomCondition, archive: { status: "repairing", progress: 0.25 } },
+    });
+    const navigating = repaired({
+      systems: { drive: { status: "damaged" }, navigation: { status: "working" } },
+    });
+
+    expect(restoreRefusal(opening, "navigation")).toBe("the archive room is offline");
+    expect(restoreRefusal(repairing, "navigation")).toBe(
+      "the archive room is still being repaired",
+    );
+    expect(restoreRefusal(navigating, "navigation")).toBe("navigation isn't damaged");
+    expect(restoreRefusal(repaired(), "navigation")).toBeNull();
+
+    for (const ship of [opening, repairing, navigating]) {
+      expect(() => passGeneration(ship, HELD, choices(KEEP_TWO, "navigation"), 1)).toThrow(
+        "can't restore navigation",
+      );
+    }
+  });
+
+  test("offered after the last corrupted record is restored", () => {
+    expect(restoreRefusal(repaired({ corrupted: [] }), "navigation")).toBeNull();
+  });
+
+  test("brings navigation back as the turn starts and never joins the held archive", () => {
+    const ship = repaired();
+    const outcome = passGeneration(ship, HELD, choices(KEEP_TWO, "navigation"), 1);
+
+    expect(systemsForTurn(ship, "navigation").navigation).toEqual({ status: "working" });
+    expect(systemsForTurn(ship, "manual:history")).toBe(ship.systems);
+    expect(outcome.navigationRestored).toBe(true);
+    expect(outcome.restored).toBeNull();
+    expect(outcome.ship.systems.navigation).toEqual({ status: "working" });
+    expect(outcome.ship.corrupted).toEqual(ship.corrupted);
+    expect(outcome.forgotten).toEqual(["earth-culture"]);
+  });
+
+  test("the drive can be planned in the turn navigation comes back, and not without it", () => {
+    const ship = repaired();
+    const withNavigation = passGeneration(
+      ship,
+      HELD,
+      { ...choices(KEEP_TWO, "navigation"), refit: { system: "drive" } },
+      1,
+    );
+
+    expect(withNavigation.ship.systems.drive.status).not.toBe("damaged");
+    expect(() =>
+      passGeneration(
+        ship,
+        HELD,
+        { ...choices(KEEP_TWO, "manual:history"), refit: { system: "drive" } },
+        1,
+      ),
+    ).toThrow("can't repair the drive: needs navigation");
   });
 });
 
@@ -272,7 +337,7 @@ describe("the last turn offers no later restore", () => {
     const reason = restoreRefusal(opening, "earth-culture");
 
     expect(restoreNote(opening, reason, false)).toBe(
-      "The archive room is offline: repair it to restore a record. Until then corrupted records wait outside the archive's decay: they can't teach, and nothing more is lost.",
+      "The archive room is offline: repair it to restore a record. Until then navigation stays down and the drive can't be repaired; corrupted records wait outside the archive's decay: they can't teach, and nothing more is lost.",
     );
     expect(restoreNote(opening, reason, true)).toBe(
       "The archive room is offline, and no turn is left to restore a record: the corrupted records reach the star unreadable.",
@@ -281,7 +346,50 @@ describe("the last turn offers no later restore", () => {
 
   test("with the archive room online on the last turn, the rest reach the star corrupted", () => {
     expect(restoreNote(repaired(), null, true)).toBe(
-      "A restored record joins the archive now and counts toward this turn's keep; a restored manual teaches if kept. The rest reach the star corrupted.",
+      "The navigation record brings navigation back now: the distance shows. A restored record joins the archive now and counts toward this turn's keep; a restored manual teaches if kept. The rest reach the star corrupted.",
+    );
+  });
+});
+
+describe("the restore note with navigation", () => {
+  const working = { status: "working" } as const;
+
+  test("navigation damaged and records corrupted: both sentences", () => {
+    expect(restoreNote(repaired(), null, false)).toBe(
+      "The navigation record brings navigation back now: the distance shows, and from this turn the drive's repair no longer waits for navigation. A restored record joins the archive now and counts toward this turn's keep; a restored manual teaches if kept. The rest stay corrupted, outside the archive's decay: they can't teach, and nothing more is lost.",
+    );
+  });
+
+  test("navigation damaged after every record is restored: only navigation's sentence", () => {
+    const ship = repaired({ corrupted: [] });
+
+    expect(restoreNote(ship, null, false)).toBe(
+      "The navigation record brings navigation back now: the distance shows, and from this turn the drive's repair no longer waits for navigation.",
+    );
+  });
+
+  test("navigation working: the records' sentences alone", () => {
+    const ship = repaired();
+    const seeing = { ...ship, systems: { ...ship.systems, navigation: working } };
+
+    expect(restoreNote(seeing, null, false)).toBe(
+      "A restored record joins the archive now and counts toward this turn's keep; a restored manual teaches if kept. The rest stay corrupted, outside the archive's decay: they can't teach, and nothing more is lost.",
+    );
+  });
+
+  test("the archive room under repair, only navigation left: when it can be restored", () => {
+    const ship = repaired({ corrupted: [] });
+    const repairing = {
+      ...ship,
+      roomCondition: { ...ship.roomCondition, archive: { status: "repairing", progress: 0.25 } },
+    } satisfies Ship;
+    const reason = restoreRefusal(repairing, "navigation");
+
+    expect(restoreNote(repairing, reason, false)).toBe(
+      "The archive room is still being repaired: a record can be restored once its repair is done. Until then navigation stays down and the drive can't be repaired.",
+    );
+    expect(restoreNote(repairing, reason, true)).toBe(
+      "The archive room is still being repaired, and no turn is left to restore the navigation record.",
     );
   });
 });

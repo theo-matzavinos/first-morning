@@ -4,10 +4,13 @@ export {
   FULL_ARCHIVE,
   keepCount,
   openingArchive,
+  restoredRecord,
   restoreRefusal,
   skillReturn,
+  systemsForTurn,
   type Archive,
   type ArchiveRecordId,
+  type Restore,
   type SkillReturn,
 } from "./archive";
 export {
@@ -28,7 +31,7 @@ export {
   type Recovery,
   type TurnArchive,
 } from "./expedition";
-export { fuelAfterTurn, YEARS_FUEL_PER_DRAW, yearsBurn } from "./fuel";
+export { burnRefusal, fuelAfterTurn, YEARS_FUEL_PER_DRAW, yearsBurn } from "./fuel";
 export {
   childhoodDeathOdds,
   GENE_POOL_FAILING,
@@ -55,6 +58,8 @@ export {
 export {
   buildCapacity,
   countEngineers,
+  DRIVE_REPAIR,
+  driveRepairRefusal,
   hasModule,
   moduleRefusal,
   refitRefusal,

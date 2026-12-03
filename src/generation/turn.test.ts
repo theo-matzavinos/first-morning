@@ -97,6 +97,75 @@ describe("passGeneration", () => {
     expect(passGeneration(ship, FULL_ARCHIVE, choices(), 42).ship.distance).toBe(to);
   });
 
+  test.each([
+    ["push", 32, 22, 10],
+    ["cruise", 32, 26, 6],
+    ["coast", 32, 28, 4],
+    ["push", 10, 1, 9],
+    ["push", 5, 1, 4],
+  ] as const)("a %s from %i tenths leaves %i, having travelled %i", (burn, from, to, travelled) => {
+    const ship = { ...createShip(5), distance: from };
+    const outcome = passGeneration(ship, FULL_ARCHIVE, { ...choices(), burn }, 42);
+
+    expect(outcome.ship.distance).toBe(to);
+    expect(outcome.travelled).toBe(travelled);
+    expect(outcome.burn).toBe(burn);
+  });
+
+  test("a push that stops 0.1 ly short makes the next turn the approach: it coasts in, with no births or target", () => {
+    const ship = { ...createShip(5), distance: 10 };
+    const outcome = passGeneration(ship, FULL_ARCHIVE, { ...choices(), burn: "push" }, 42);
+    const next = outcome.ship;
+    const kept = outcome.archive.slice(0, Math.ceil(outcome.archive.length / 2));
+
+    expect(next.distance).toBe(1);
+    expect(() =>
+      passGeneration(next, outcome.archive, { ...choices(kept), burn: "push" }, 43),
+    ).toThrow("can't push: the ship is turning to brake");
+    expect(() =>
+      passGeneration(next, outcome.archive, { ...choices(kept), expedition: "comet" }, 43),
+    ).toThrow("can't meet the comet: the ship is turning to brake");
+
+    const approach = passGeneration(next, outcome.archive, choices(kept), 43);
+
+    expect(approach.ship.distance).toBe(0);
+    expect(approach.travelled).toBe(1);
+    expect(approach.born).toEqual([]);
+    expect(approach.birthStop).toBe("approach");
+    expect(approach.ship.genePool).toBe(next.genePool);
+  });
+
+  test("a paid burn needs a working drive, as the turn starts; an unknown burn is refused", () => {
+    const damaged = {
+      ...createShip(5),
+      distance: 32,
+      systems: { drive: { status: "damaged" }, navigation: { status: "working" } },
+    } satisfies Ship;
+
+    expect(() =>
+      passGeneration(damaged, FULL_ARCHIVE, { ...choices(), burn: "cruise" }, 42),
+    ).toThrow("can't cruise: the drive is damaged");
+    expect(passGeneration(damaged, FULL_ARCHIVE, choices(), 42).ship.distance).toBe(28);
+    expect(() =>
+      passGeneration(
+        { ...createShip(5), distance: 32 },
+        FULL_ARCHIVE,
+        // @ts-expect-error not a burn
+        { ...choices(), burn: "warp" },
+        42,
+      ),
+    ).toThrow("warp is not a burn");
+    expect(() =>
+      passGeneration(
+        { ...createShip(5), distance: 32 },
+        FULL_ARCHIVE,
+        // @ts-expect-error an array that converts to a burn's name
+        { ...choices(), burn: ["push"] },
+        42,
+      ),
+    ).toThrow("push is not a burn");
+  });
+
   test("survivors are twenty years older with the same skill; the dead die within the turn", () => {
     const ship = createShip(9);
 

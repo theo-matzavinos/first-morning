@@ -27,7 +27,11 @@ import { GenerationTurn, openingArchive, type Archive } from ".";
 // bank, up to the 40 it starts with, ?awake=<n> keeps the first n crew (at least
 // one, as every turn starts), ?sleepers=<n> the first n sleepers, ?earthborn=<n>
 // makes the last n of them earthborn not yet integrated, as if woken a turn
-// before, and ?approach makes it the turn that reaches the star.
+// before, ?fuel=<n> the fuel, up to what the watch left, and ?approach makes it
+// the turn that reaches the star. ?archive brings the archive room online,
+// ?navigation brings navigation back and ?drive the drive, as repairs and
+// restores on earlier turns would, so each brings what it needs in a run:
+// navigation the archive room, the drive navigation and the archive room.
 
 type Turn = { number: number; ship: Ship; archive: Archive; seed: number };
 
@@ -42,12 +46,33 @@ function staged(ship: Ship): Ship {
     distance = COAST_DISTANCE;
   }
 
+  let { roomCondition, systems } = ship;
+
+  const hasDrive = params.has("drive");
+  const hasNavigation = hasDrive || params.has("navigation");
+
+  if (hasNavigation || params.has("archive")) {
+    roomCondition = { ...roomCondition, archive: { status: "online" } };
+  }
+
+  if (hasNavigation) {
+    systems = { ...systems, navigation: { status: "working" } };
+  }
+
+  if (hasDrive) {
+    systems = { ...systems, drive: { status: "working" } };
+  }
+
+  const fuel = countParam("fuel", ship.resources.fuel, 0, Math.floor(ship.resources.fuel));
   const crew = ship.crew.slice(0, countParam("awake", ship.crew.length, 1, ship.crew.length));
   const earthborn = countParam("earthborn", 0, 0, crew.length);
   const firstEarthborn = crew.length - earthborn;
 
   return {
     ...ship,
+    roomCondition,
+    systems,
+    resources: { ...ship.resources, fuel },
     crew: crew.map((person, index) => {
       if (index < firstEarthborn) {
         return person;

@@ -36,7 +36,7 @@ export function afterTheRay(ship: Ship, seed: number): Ship {
 
     return { status: "online" };
   });
-  damaged.systems = { drive: "damaged", navigation: "damaged" };
+  damaged.systems = { drive: { status: "damaged" }, navigation: { status: "damaged" } };
   damaged.corrupted = corruptRecords(seed);
 
   return damaged;

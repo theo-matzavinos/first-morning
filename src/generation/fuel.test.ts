@@ -13,7 +13,15 @@ import {
 import { FULL_ARCHIVE, type ArchiveRecordId } from "./archive";
 import { evenCurriculum } from "./curriculum";
 import { expeditionOffers } from "./expedition";
-import { fuelAfterTurn, moduleYearsBurn, turnFuel, yearsBurn, yearsBurnParts } from "./fuel";
+import { describeLeft } from "./expedition-offer";
+import {
+  burnRefusal,
+  fuelAfterTurn,
+  moduleYearsBurn,
+  turnFuel,
+  yearsBurn,
+  yearsBurnParts,
+} from "./fuel";
 import { passGeneration, type TurnChoices } from "./turn";
 
 const KEEP_THREE: ArchiveRecordId[] = ["manual:engineering", "manual:medicine", "earth-culture"];
@@ -123,11 +131,13 @@ describe("a turn's fuel", () => {
   test("charges the expedition first, then the years", () => {
     expect(turnFuel(shipWith({ fuel: 6_100 }), "comet")).toEqual({
       expedition: EXPEDITION_FUEL_COST,
+      drive: 0,
       years: 440,
       after: 5_160,
     });
     expect(turnFuel(shipWith({ fuel: 6_100 }), null)).toEqual({
       expedition: 0,
+      drive: 0,
       years: 440,
       after: 5_660,
     });
@@ -136,15 +146,22 @@ describe("a turn's fuel", () => {
   test("the years burn only what is left: a remainder after the expedition dries out", () => {
     expect(turnFuel(shipWith({ fuel: 700 }), "comet")).toEqual({
       expedition: 500,
+      drive: 0,
       years: 200,
       after: 0,
     });
     expect(turnFuel(shipWith({ fuel: 300 }), null)).toEqual({
       expedition: 0,
+      drive: 0,
       years: 300,
       after: 0,
     });
-    expect(turnFuel(shipWith({ fuel: 0 }), null)).toEqual({ expedition: 0, years: 0, after: 0 });
+    expect(turnFuel(shipWith({ fuel: 0 }), null)).toEqual({
+      expedition: 0,
+      drive: 0,
+      years: 0,
+      after: 0,
+    });
   });
 
   test("passGeneration applies the same rule and reports the years' share", () => {
@@ -202,5 +219,98 @@ describe("a turn's fuel", () => {
       multiplier: 0.5,
     });
     expect(decelerationCheck(justBelow.ship)).toEqual({ ending: "overshot" });
+  });
+});
+
+// A fresh ship 3.2 ly out, drive and navigation working, 440 standing draw.
+function underWay(fuel: number, extra: Partial<Ship> = {}): Ship {
+  return { ...shipWith({ fuel }), distance: 32, ...extra };
+}
+
+describe("the drive's burn", () => {
+  test("charges the expedition, then the burn's full price, then the years", () => {
+    expect(turnFuel(underWay(6_100), "comet", "push")).toEqual({
+      expedition: 500,
+      drive: 1_000,
+      years: 440,
+      after: 4_160,
+    });
+    expect(turnFuel(underWay(6_100), null, "cruise")).toEqual({
+      expedition: 0,
+      drive: 300,
+      years: 440,
+      after: 5_360,
+    });
+    expect(turnFuel(underWay(6_100), null)).toEqual(turnFuel(underWay(6_100), null, "coast"));
+  });
+
+  test("coasting is never refused; a paid burn needs a working drive, a turn before the approach and its full price", () => {
+    const damaged: Ship["systems"] = {
+      drive: { status: "damaged" },
+      navigation: { status: "working" },
+    };
+    const repairing: Ship["systems"] = {
+      drive: { status: "repairing", progress: 0.25 },
+      navigation: { status: "working" },
+    };
+
+    expect(burnRefusal(underWay(0, { systems: damaged, distance: 4 }), "coast", null)).toBeNull();
+    expect(burnRefusal(underWay(6_100, { systems: damaged }), "push", null)).toBe(
+      "the drive is damaged",
+    );
+    expect(burnRefusal(underWay(6_100, { systems: repairing }), "cruise", null)).toBe(
+      "the drive is still being repaired",
+    );
+    expect(burnRefusal(underWay(6_100, { distance: 4 }), "push", null)).toBe(
+      "the ship is turning to brake",
+    );
+    expect(burnRefusal(underWay(999), "push", null)).toBe("needs 1000 fuel");
+    expect(burnRefusal(underWay(1_000), "push", null)).toBeNull();
+    expect(burnRefusal(underWay(299), "cruise", null)).toBe("needs 300 fuel");
+  });
+
+  test("with a target, the burn is priced against what the expedition leaves: 1499 coasts, 1500 pushes", () => {
+    const seed = seedOffering("comet");
+    const short = underWay(1_499);
+    const exact = underWay(1_500);
+
+    expect(burnRefusal(short, "push", "comet")).toBe("needs 1000 fuel");
+    expect(describeLeft(short, "comet", "push")).toBe(
+      "leaves 559 after the years, below the braking reserve; the drive coasts: the expedition leaves too little for the push",
+    );
+    expect(() =>
+      passGeneration(short, FULL_ARCHIVE, choices({ expedition: "comet", burn: "push" }), seed),
+    ).toThrow("can't push: needs 1000 fuel");
+
+    const coasted = passGeneration(
+      short,
+      FULL_ARCHIVE,
+      choices({ expedition: "comet", burn: "coast" }),
+      seed,
+    );
+
+    expect(coasted.ship.resources.fuel).toBe(559);
+    expect(coasted.ship.distance).toBe(28);
+    expect(coasted.driveFuel).toBe(0);
+
+    expect(burnRefusal(exact, "push", "comet")).toBeNull();
+    expect(describeLeft(exact, "comet", "push")).toBe(
+      "leaves 0 after the years, below the braking reserve: nothing aboard will be powered in the next watch",
+    );
+
+    const pushed = passGeneration(
+      exact,
+      FULL_ARCHIVE,
+      choices({ expedition: "comet", burn: "push" }),
+      seed,
+    );
+
+    expect(pushed.driveFuel).toBe(1_000);
+    expect(pushed.yearsBurned).toBe(0);
+    expect(pushed.ship.resources.fuel).toBe(0);
+    expect(pushed.ship.distance).toBe(22);
+    expect(pushed.travelled).toBe(10);
+    expect(pushed.burn).toBe("push");
+    expect(pushed.ship.expedition).toBe("comet");
   });
 });

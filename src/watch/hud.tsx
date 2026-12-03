@@ -14,6 +14,7 @@ import {
   formatDistance,
   isModulePowered,
   isOutside,
+  isWorking,
   REPAIR_WORK,
   TICKS_PER_SECOND,
   turnsToStar,
@@ -167,7 +168,7 @@ export function WatchHud(props: HudProps) {
         First Morning
       </h1>
       <p class="hud-line">
-        Watch {props.number} · {voyageLine(props.watch.distance)} · {clock(props.watch.tick)} · Seed{" "}
+        Watch {props.number} · {voyageLine(props.watch)} · {clock(props.watch.tick)} · Seed{" "}
         {props.watch.seed}
       </p>
 
@@ -398,15 +399,21 @@ function pressed(isPressed: boolean): "true" | "false" {
   return "false";
 }
 
-// How far the star is and how many generation turns of coasting that is.
-function voyageLine(distance: number): string {
-  const turns = turnsToStar(distance);
-
-  if (turns === 1) {
-    return `${formatDistance(distance)} to the star, 1 turn`;
+// How far the star is and how many generation turns of coasting that is, or
+// that the distance is unknown while navigation is damaged (docs/adr/0010).
+export function voyageLine(watch: Pick<Watch, "distance" | "systems">): string {
+  if (!isWorking(watch.systems.navigation)) {
+    return "distance unknown";
   }
 
-  return `${formatDistance(distance)} to the star, ${turns} turns`;
+  const turns = turnsToStar(watch.distance);
+  const distance = formatDistance(watch.distance);
+
+  if (turns === 1) {
+    return `${distance} to the star, 1 turn coasting`;
+  }
+
+  return `${distance} to the star, ${turns} turns coasting`;
 }
 
 function clock(tick: number): string {

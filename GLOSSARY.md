@@ -62,13 +62,13 @@ _Avoid_: forgotten skill
 
 **Drone**: A craft that works from outside the hull: in a breach watch it patches the breach, one dispatched at a time; in an expedition watch it covers the EVA team, one at a time.
 
-**Run**: One voyage, opening after the ray: watches and generation turns in turn until a turn covers the last of the distance to the star (ten of each, coasting all the way) and it ends at the epilogue, fewer when a watch fails first and the ship goes quiet. Restart or New run begins a new run.
+**Run**: One voyage, opening after the ray: watches and generation turns in turn until a turn covers the last of the distance to the star (ten of each when the ship coasts all the way, as few as six when it pushes) and it ends at the epilogue, fewer when a watch fails first and the ship goes quiet. Restart or New run begins a new run.
 _Avoid_: game, playthrough
 
 **Braking reserve**: The least fuel the ship must still hold after the last generation turn to land at the star (800). The deceleration check compares fuel against it and the landing grades above it: below the reserve the ship overshoots: it slows, but not enough, or with a dry tank not at all.
 _Avoid_: safety margin, minimum fuel
 
-**Distance**: How far the ship still has to go to the star, in light-years (4.0 from a fresh ship). Each generation turn's twenty years coast 0.4 of it; the turn that covers the rest is the last. A watch covers none.
+**Distance**: How far the ship still has to go to the star, in light-years (4.0 from a fresh ship). Each generation turn covers part of it with its burn (0.4 coasting); the approach covers the rest. A watch covers none. Shown, with the turns left, only while navigation works.
 _Avoid_: range, remaining
 
 **Landing grade**: How well the ship lands, set by the fuel it holds at the star: clean (4100 or more, ×1), rough (2600, ×0.75) or hard (the braking reserve, 800, ×0.5). Below the reserve it overshoots. The multiplier scales the colony score.
@@ -92,7 +92,7 @@ _Avoid_: slot, empty room
 **Module**: A buildable room fitted into a bay: hydroponics bay, air scrubber, school or archive vault.
 _Avoid_: building, structure
 
-**Refit**: Building a module into a bay. Planned in a generation turn, built by the crew over the following years. It shares the crew's work with room repairs: one new job a turn, either a refit or a repair, in the turn screen's Work section.
+**Refit**: Building a module into a bay. Planned in a generation turn, built by the crew over the following years. It shares the crew's work with room repairs and the drive's repair: one new job a turn, in the turn screen's Work section.
 _Avoid_: construction, upgrade
 
 **Cryo bank**: The ship's frozen cargo: sleepers and embryos. It travels with the ship unchanged through watches; a generation turn wakes sleepers from it and thaws an embryo for each embryo birth. What is still in it at the star counts toward the colony score, if someone awake lands the ship.
@@ -131,10 +131,26 @@ _Avoid_: fix, refit (that builds a module)
 **Corrupted record**: An archive record the ray made unreadable. It isn't held, so it isn't kept, doesn't decay, doesn't teach and doesn't score, and a derelict probe never finds one. It waits until restored.
 _Avoid_: damaged record, lost record (a lost one is gone from the archive)
 
-**Restore**: Bring one corrupted record back into the archive, at most one a generation turn, while the archive room works as the turn starts. It joins the held records as the turn starts, so it counts toward that turn's keep; a restored manual, if kept, teaches. A restored record not kept is lost.
+**Restore**: Bring one corrupted record back into the archive, or bring navigation back from its nav record, at most one a generation turn, while the archive room works as the turn starts. A restored record joins the held records as the turn starts, so it counts toward that turn's keep; a restored manual, if kept, teaches. A restored record not kept is lost. The nav record never joins the held records.
 _Avoid_: recover (that's a probe's copy), repair (that's a room)
 
-**Damaged system**: The drive or navigation, which the ray damaged. P3 only marks them damaged; their repair and what they gate come later.
+**Damaged system**: The drive or navigation, which the ray damaged. Navigation comes back through a restore of its nav record; the drive through its repair, once navigation works. While under way the drive is repairing, and still can't burn.
+
+**Navigation**: The system that knows where the ship is. While it is damaged, the distance to the star and the turns left are unknown on every screen; only the approach still announces itself. Restoring the nav record brings it back as the turn starts.
+_Avoid_: nav (in prose)
+
+**Nav record**: Navigation's stored state, which the ray left unreadable. Restored through the archive like a corrupted record, but it is not an archive record: it isn't held, kept, lost or scored.
+
+**Drive**: The ship's engine. Damaged, or under repair, the ship can only coast. Working, each turn before the approach can cruise or push. A drive repaired the turn before the approach has no turn left to burn in.
+
+**Drive repair**: Bringing the drive back: 20 feedstock and half a module's work, planned in a generation turn as its one new job once navigation works (a nav record restored that turn counts), in the same queue as refits and room repairs. A drive repaired in a turn can burn from the next.
+
+**Burn**: What the drive does over a generation turn's twenty years: coast (0.4 ly, no extra fuel), cruise (0.6 ly for 300 fuel) or push (1.0 ly for 1000 fuel). A paid burn is charged after the expedition and before the years' burn, and needs its full price in the fuel the expedition leaves; coast is always possible.
+
+**Coast / Cruise / Push**: The three burns, slowest and cheapest first.
+
+**Approach**: The generation turn that reaches the star: the one that starts 0.4 ly or less from it. It always coasts, offers no expedition and no births, and hands over to the deceleration check.
+_Avoid_: last leg
 
 **Shipborn**: Someone born aboard, or one of the crew the ship set out with. They hold the ship's doctrine and are always integrated.
 
@@ -142,4 +158,4 @@ _Avoid_: recover (that's a probe's copy), repair (that's a room)
 
 **Integration**: Taking earthborn into the ship's doctrine. Each integrated doctrine journeyman takes two in a generation turn, judged as the turn starts with that turn's wakes included: earlier wakes first, then the woken in bank order. A doctrine journeyman integrated this turn integrates others from the next, if still alive. Earthborn left over cost that turn's apprentices 3 curriculum hours each (about that share grows up untrained, rounded, and none when nobody is born or no hour is on a skill anyone can teach), risk a schism, and at the star their skills don't count toward the colony score.
 
-**Schism**: A turn in which the unintegrated earthborn keep apart from the ship's doctrine: they teach no one and do no work that turn, so a refit or room repair only they could build waits. One roll a turn, 1 in 4 for each earthborn left over, up to 3 in 4. A skill only they could teach is out of reach that turn, not lost: it can be taught again on a quiet turn.
+**Schism**: A turn in which the unintegrated earthborn keep apart from the ship's doctrine: they teach no one and do no work that turn, so a refit, room repair or drive repair only they could build waits. One roll a turn, 1 in 4 for each earthborn left over, up to 3 in 4. A skill only they could teach is out of reach that turn, not lost: it can be taught again on a quiet turn.

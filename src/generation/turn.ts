@@ -1,9 +1,11 @@
 import {
-  COAST_DISTANCE,
+  BURN_KINDS,
   eachBay,
   lifeSupportCapacity,
   reachesStar,
   SKILLS,
+  travel,
+  type Burn,
   type Person,
   type Ship,
   type SkillKind,
@@ -12,7 +14,16 @@ import {
 } from "../sim";
 import { eachDoor, eachRoom } from "../sim/deck";
 import { nextFloat, nextInt, pick, toSeed, type RngSource } from "../sim/rng";
-import { FULL_ARCHIVE, keepCount, type Archive, type ArchiveRecordId } from "./archive";
+import {
+  FULL_ARCHIVE,
+  keepCount,
+  restoredRecord,
+  restoreRefusal,
+  systemsForTurn,
+  type Archive,
+  type ArchiveRecordId,
+  type Restore,
+} from "./archive";
 import {
   birthSourceRefusal,
   crewTargetRefusal,
@@ -22,7 +33,7 @@ import {
 } from "./cryo";
 import { apportion, CURRICULUM_POINTS, teachablePoints, type Curriculum } from "./curriculum";
 import { archiveForTurn, expeditionRefusal } from "./expedition";
-import { turnFuel } from "./fuel";
+import { burnRefusal, turnFuel } from "./fuel";
 import { childhoodDeathOdds, genePoolAfter, NATURAL_PARENTS, type BirthSource } from "./gene-pool";
 import { integrationFor } from "./integration";
 import { SHIPBORN_NAMES } from "./names";
@@ -62,15 +73,18 @@ export type TurnChoices = {
   // Where this turn's births come from (gene-pool.ts); omitted is
   // defaultBirthSource. Embryo births need an embryo in the bank.
   birthSource?: BirthSource;
-  // At most one new job a turn, a module or a room repair; omitted or null
-  // starts none.
+  // At most one new job a turn, a module, a room repair or the drive's repair;
+  // omitted or null starts none.
   refit?: RefitPlan | null;
   // One of this turn's offered targets, met in the next watch; omitted or null
   // meets none.
   expedition?: TargetKind | null;
-  // One corrupted record to restore as the turn starts (restoreRefusal);
-  // omitted or null restores none.
-  restore?: ArchiveRecordId | null;
+  // One corrupted record, or the navigation record, to restore as the turn
+  // starts (restoreRefusal); omitted or null restores none.
+  restore?: Restore | null;
+  // How hard the drive burns over the twenty years (burnRefusal); omitted is
+  // coast, the only burn before the drive works and on the approach.
+  burn?: Burn;
 };
 
 export type Death = {
@@ -137,9 +151,9 @@ export type TurnOutcome = {
   forgotten: ArchiveRecordId[];
   integration: TurnIntegration;
   // Every job under way this turn, the one just planned included: room repairs
-  // ({ roomId }) in deck order, then bay refits ({ bayId, module }) in bay
-  // order. The crew's work went to them in a different order: least work left
-  // first, ties in this list's order.
+  // ({ roomId }) in deck order, the drive's ({ system }), then bay refits
+  // ({ bayId, module }) in bay order. The crew's work went to them in a
+  // different order: least work left first, ties in this list's order.
   refits: RefitProgress[];
   // How much of a refit the crew could build this turn, judged at its start.
   capacity: number;
@@ -148,11 +162,21 @@ export type TurnOutcome = {
   // The record a derelict probe's EVA brought home, back in the archive this turn.
   recovered: ArchiveRecordId | null;
   // The corrupted record restored as this turn started; kept or dropped like
-  // any other held record.
+  // any other held record. A navigation restore is navigationRestored instead.
   restored: ArchiveRecordId | null;
+  // The navigation record was restored as this turn started: navigation works
+  // from this turn on.
+  navigationRestored: boolean;
   // The fuel the twenty years burned after the expedition's (yearsBurn's total,
   // or less when the tank ran dry).
   yearsBurned: number;
+  // The burn the twenty years flew at, and the tenths it covered (travel):
+  // the approach covers what was left.
+  burn: Burn;
+  travelled: number;
+  // The fuel the drive burned for it, after the expedition and before the
+  // years: the burn's price, 0 for coast.
+  driveFuel: number;
 };
 
 // The chance to die during the turn, by the age the person would reach at its end.
@@ -182,13 +206,20 @@ export function passGeneration(
   choices: TurnChoices,
   seed: number,
 ): TurnOutcome {
+  const { restore = null } = choices;
+
+  validateRestore(ship, restore);
+
   // A recovered or restored record is held this turn, so it counts toward the
-  // keep rule.
+  // keep rule; the navigation record isn't one.
   const {
     archive: held,
     recovered,
     restored,
-  } = archiveForTurn(ship, archive, seed, choices.restore);
+  } = archiveForTurn(ship, archive, seed, restoredRecord(restore));
+  // The ship as the turn starts, its navigation restored if that was the
+  // choice: the drive's repair can be planned on it this turn.
+  const staged: Ship = { ...ship, systems: systemsForTurn(ship, restore) };
   const nextArchive = validateKept(held, choices.kept, keepCount(held, ship.bays));
   const {
     refit = null,
@@ -196,13 +227,15 @@ export function passGeneration(
     wake = [],
     crewTarget = defaultCrewTarget(ship),
     birthSource = defaultBirthSource(ship),
+    burn = "coast",
   } = choices;
 
   validateCurriculum(choices.curriculum);
-  validateRefit(ship, refit);
+  validateRefit(staged, refit);
   validateExpedition(ship, expedition, seed);
   validateCrewTarget(ship, crewTarget);
   validateBirthSource(ship, birthSource);
+  validateBurn(ship, burn, expedition);
 
   // The woken join before anything else happens: they age and can die this
   // turn, and teach and build unless a schism keeps them apart. Life support
@@ -237,10 +270,14 @@ export function passGeneration(
   // Judged at the turn's start, like teaching: crew who die in the skip still
   // build, and modules finishing this turn work from the next one.
   const teaching = teachingSources(contributors, nextArchive);
-  // The expedition first, then the years, from the bays as the turn starts.
-  const fuel = turnFuel(ship, expedition);
+  // The expedition first, then the drive's burn, then the years, from the bays
+  // as the turn starts.
+  const fuel = turnFuel(ship, expedition, burn);
+  const travelled = travel(ship, burn);
+  // The schism's capacity builds the jobs on the ship as the turn starts, its
+  // navigation restore applied, so a drive repair planned on it is built.
   const capacity = buildCapacity(contributors);
-  const built = buildRefits(ship, refit, capacity);
+  const built = buildRefits(staged, refit, capacity);
   let manualOnlyRate = MANUAL_ONLY_RATE;
 
   if (hasModule(ship.bays, "school")) {
@@ -338,11 +375,11 @@ export function passGeneration(
       expedition,
       // Consumed: recoverRecord put it back in the archive above.
       recoveredRecord: false,
-      // The twenty years coast on toward the star; 0 is arrival.
-      distance: Math.max(0, ship.distance - COAST_DISTANCE),
+      // The twenty years carry the ship on toward the star at the burn; 0 is
+      // arrival, and only the approach reaches it.
+      distance: ship.distance - travelled,
       roomCondition: built.roomCondition,
-      // Unchanged: their repair is P4's.
-      systems: { ...ship.systems },
+      systems: built.systems,
       corrupted: ship.corrupted.filter((record) => record !== restored),
     },
     archive: nextArchive,
@@ -367,7 +404,11 @@ export function passGeneration(
     expedition,
     recovered,
     restored,
+    navigationRestored: restore === "navigation",
     yearsBurned: fuel.years,
+    burn,
+    travelled,
+    driveFuel: fuel.drive,
   };
 }
 
@@ -622,6 +663,35 @@ function validateBirthSource(ship: Ship, birthSource: BirthSource): void {
   }
 }
 
+// A record restore is checked where archiveForTurn takes it; the navigation
+// record is checked here, against the ship as the turn starts.
+function validateRestore(ship: Ship, restore: Restore | null): void {
+  if (restore !== "navigation") {
+    return;
+  }
+
+  const reason = restoreRefusal(ship, restore);
+
+  if (reason !== null) {
+    throw new Error(`can't restore navigation: ${reason}`);
+  }
+}
+
+function validateBurn(ship: Ship, burn: Burn, expedition: TargetKind | null): void {
+  // An index check would accept ["push"], which converts to the key.
+  const isKnown = BURN_KINDS.includes(burn);
+
+  if (!isKnown) {
+    throw new Error(`${String(burn)} is not a burn`);
+  }
+
+  const reason = burnRefusal(ship, burn, expedition);
+
+  if (reason !== null) {
+    throw new Error(`can't ${burn}: ${reason}`);
+  }
+}
+
 function validateRefit(ship: Ship, refit: RefitPlan | null): void {
   if (refit === null) {
     return;
@@ -631,6 +701,10 @@ function validateRefit(ship: Ship, refit: RefitPlan | null): void {
 
   if (reason === null) {
     return;
+  }
+
+  if ("system" in refit) {
+    throw new Error(`can't repair the drive: ${reason}`);
   }
 
   if ("roomId" in refit) {

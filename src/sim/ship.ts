@@ -63,7 +63,8 @@ export type Ship = {
   // What the ray broke (rooms.ts, ray.ts). Rooms are repaired in a generation
   // turn; a watch only reads them.
   roomCondition: Record<RoomId, RoomCondition>;
-  // Only the ray writes these so far.
+  // What the ray left of the drive and navigation (rooms.ts): only the ray and
+  // a generation turn write them; a watch carries them.
   systems: Record<SystemId, SystemCondition>;
   // Archive records the ray corrupted, in archive order: never held, so they
   // don't decay, teach or score until a generation turn restores one.
@@ -148,7 +149,7 @@ export function createShip(seed: number): Ship {
     cryo,
     genePool: GENE_POOL_START,
     roomCondition: onlineRooms(),
-    systems: { drive: "working", navigation: "working" },
+    systems: { drive: { status: "working" }, navigation: { status: "working" } },
     corrupted: [],
     nextCrewNumber: STARTING_CREW + 1,
     resources: {
