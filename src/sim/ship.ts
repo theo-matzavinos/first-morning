@@ -3,6 +3,7 @@ import { eachBay, type Bay, type BayId } from "./bays";
 import { eachDoor, eachRoom, type DoorId, type RoomId } from "./deck";
 import type { TargetKind } from "./expedition";
 import { nextFloat, nextInt, pick, toSeed, type RngSource } from "./rng";
+import { VOYAGE_DISTANCE } from "./voyage";
 
 // The design doc's curriculum subjects; slice 4 teaches the same list.
 // Frozen like every value the sim both exports and reads.
@@ -59,6 +60,9 @@ export type Ship = {
   // A lost archive record EVA crew brought home from a derelict probe; the next
   // generation turn puts it back in the archive.
   recoveredRecord: boolean;
+  // How far the star still is, in tenths of a light-year (voyage.ts). Only a
+  // generation turn covers distance; a watch carries it unchanged.
+  distance: number;
 };
 
 const STARTING_CREW = 10;
@@ -125,5 +129,6 @@ export function createShip(seed: number): Ship {
     modulePower: eachBay(() => true),
     expedition: null,
     recoveredRecord: false,
+    distance: VOYAGE_DISTANCE,
   };
 }

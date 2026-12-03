@@ -14,7 +14,7 @@ import {
 import { Epilogue } from "./epilogue";
 import { ShipWentQuiet } from "./ship-went-quiet";
 
-// The run: watch, generation turn, next watch, for the voyage's six turns,
+// The run: watch, generation turn, next watch, until a turn reaches the star,
 // then the epilogue; or until the ship goes quiet. `?seed=<integer>` replays a
 // run's start; otherwise, and on every Restart or New run, the run seed is
 // random. Under `pnpm dev`, `?feedstock=<n>` starts every run,
@@ -71,6 +71,7 @@ export function App() {
           <Epilogue
             ship={current.ship}
             archive={current.archive}
+            turns={current.turns}
             runSeed={current.runSeed}
             onNewRun={() => setScreen(startRun(randomSeed(), start))}
           />

@@ -37,13 +37,32 @@ if (canEndWatch(watch)) {
 ## The voyage
 
 ```ts
-import { BRAKING_RESERVE, decelerationCheck, VOYAGE_TURNS } from "../sim";
+import {
+  BRAKING_RESERVE,
+  COAST_DISTANCE,
+  decelerationCheck,
+  formatDistance,
+  LANDING_GRADES,
+  reachesStar,
+  turnsToStar,
+  VOYAGE_DISTANCE,
+} from "../sim";
 
-VOYAGE_TURNS; // 6: watches and generation turns 1..6, about 120 years
-decelerationCheck(ship); // "arrived" when ship.resources.fuel >= BRAKING_RESERVE (5000), else "overshot"
+ship.distance; // tenths of a light-year still to go: VOYAGE_DISTANCE (40) on a fresh ship
+COAST_DISTANCE; // 4: what each generation turn covers; passGeneration lowers distance, never below 0
+turnsToStar(ship.distance); // turns still to pass, the coming one included: 10 from a fresh ship, 1 for a short last leg
+reachesStar(ship); // this turn covers what is left (distance <= 4): no watch follows it
+formatDistance(32); // "3.2 ly"
+decelerationCheck(ship);
+// { ending: "overshot" }, or one of the paired arrivals (each grade with its own multiplier):
+// { ending: "arrived", grade: "clean", multiplier: 1 }
+// { ending: "arrived", grade: "rough", multiplier: 0.75 }
+// { ending: "arrived", grade: "hard", multiplier: 0.5 }
+// LANDING_GRADES: clean from 4100, rough from 2600, hard from BRAKING_RESERVE (800)
 ```
 
-- The check runs once, on the ship the sixth generation turn returns, at full precision: 4 999.6 overshoots. `afterTurn` (`src/app/flow.ts`) hands that ship to the epilogue screen, and `writeEpilogue` (`src/app/epilogue.tsx`) runs the check. A watch that fails first ends the run before it. Nothing refuels, so fuel only falls from the fresh ship's 10 000: rooms and modules burn it in a watch, and the generation turn burns the years' burn and any expedition (src/generation/README.md # Fuel).
+- A watch carries `distance` unchanged (`startWatch` copies it, `endWatch` hands it back); only the generation turn covers distance. The flow ends the voyage after the turn whose outcome ship is at 0, whatever its number.
+- The check runs once, on the ship the turn that reached the star returns, at full precision: 799.6 overshoots, exactly 800 lands hard. `afterTurn` (`src/app/flow.ts`) hands that ship to the epilogue screen, and `writeEpilogue` (`src/app/epilogue.tsx`) runs the check. A watch that fails first ends the run before it. Nothing refuels, so fuel only falls from the fresh ship's 10 000: rooms and modules burn it in a watch, and the generation turn burns the years' burn and any expedition (src/generation/README.md # Fuel).
 
 ## Expeditions
 
@@ -104,7 +123,15 @@ watch.expedition?.landed; // what came aboard: { feedstock, water }; a probe's r
 ## Bays and modules
 
 ```ts
-import { BAY_IDS, BAYS, canSwitchModule, isModulePowered, MODULE_KINDS, MODULES, type Ship } from "../sim";
+import {
+  BAY_IDS,
+  BAYS,
+  canSwitchModule,
+  isModulePowered,
+  MODULE_KINDS,
+  MODULES,
+  type Ship,
+} from "../sim";
 
 ship.bays["bay-1"]; // { status: "empty" } | { status: "refitting", module, progress } | { status: "built", module }
 BAYS["bay-1"]; // { id, x, y, width, height }: frozen geometry in deck tiles, a row along the deck's south wall

@@ -65,6 +65,8 @@ export type Watch = {
   expedition: Expedition | null;
   // Copied from the Ship; set when EVA crew bring a probe's record aboard.
   recoveredRecord: boolean;
+  // Copied from the Ship and handed back unchanged: a watch covers no distance.
+  distance: number;
   failure: Failure | null;
 };
 
@@ -153,6 +155,7 @@ export function startWatch(ship: Ship, seed: number): Watch {
     breach,
     expedition: null,
     recoveredRecord: carried.recoveredRecord,
+    distance: carried.distance,
     failure: null,
   };
 
@@ -212,5 +215,6 @@ export function endWatch(watch: Watch): Ship {
     // An expedition lasts one watch.
     expedition: null,
     recoveredRecord: watch.recoveredRecord,
+    distance: watch.distance,
   });
 }

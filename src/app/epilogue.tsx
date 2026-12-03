@@ -1,4 +1,4 @@
-import { For, onSettled } from "solid-js";
+import { For, onSettled, Show } from "solid-js";
 
 import { isTeachable, teachingSources, type Archive } from "../generation";
 import { formatFuel, formatShortfall } from "../generation/fuel-panel";
@@ -8,12 +8,13 @@ import {
   BRAKING_RESERVE,
   decelerationCheck,
   SKILLS,
-  VOYAGE_TURNS,
-  type Ending,
+  type Arrival,
+  type LandingGrade,
   type ModuleKind,
   type Ship,
   type SkillKind,
 } from "../sim";
+import { colonyScore, type ColonyScore, type ScoreTerm } from "./colony-score";
 import "./epilogue.css";
 
 // The end of a voyage: the deceleration check's result, written in the design
@@ -21,22 +22,45 @@ import "./epilogue.css";
 // text is a pure function so it can be read without the screen.
 
 export type EpilogueText = {
-  ending: Ending;
+  ending: Arrival["ending"];
   heading: string;
   paragraphs: string[];
   // The fuel the ship held at the check.
   fuel: number;
+  // A landing with someone aboard founds a colony; null when no one landed or
+  // the ship overshot.
+  score: ColonyScore | null;
 };
 
 type EpilogueProps = {
   // The ship and archive the last generation turn returned.
   ship: Ship;
   archive: Archive;
+  // The number of the turn that reached the star.
+  turns: number;
   runSeed: number;
   onNewRun: () => void;
 };
 
-const ARRIVAL_YEAR = YEARS_PER_TURN * VOYAGE_TURNS;
+// How the ship braked into orbit, by grade; nothing here says anyone landed.
+const ORBITS: Record<LandingGrade, string> = {
+  clean: "a low orbit",
+  rough: "a wide, slow orbit",
+  hard: "a long, ragged orbit",
+};
+
+// What the lander managed, by grade, when someone was aboard to land.
+const LANDINGS: Record<LandingGrade, string> = {
+  clean: "The lander made every trip it needed.",
+  rough: "The lander left some cargo aboard.",
+  hard: "The lander came down hard, and not every trip was made.",
+};
+
+const TERM_NAMES: Record<ScoreTerm["kind"], string> = {
+  crew: "Crew",
+  skills: "Skills",
+  archive: "Archive",
+};
 
 const COUNT_WORDS = [
   "no one",
@@ -65,7 +89,7 @@ const MODULE_PHRASES: Record<ModuleKind, string> = {
 // paragraph as its description, like the quiet screen.
 export function Epilogue(props: EpilogueProps) {
   // Mount-bound: the voyage is over and its ship no longer changes.
-  const epilogue = writeEpilogue(props.ship, props.archive);
+  const epilogue = writeEpilogue(props.ship, props.archive, props.turns);
   let heading: HTMLHeadingElement | undefined;
 
   onSettled(() => {
@@ -91,6 +115,31 @@ export function Epilogue(props: EpilogueProps) {
             </p>
           )}
         </For>
+        <Show when={epilogue.score} fallback={<h2 class="epilogue-score-heading">No colony</h2>}>
+          {(score) => (
+            <section class="epilogue-score" aria-labelledby="epilogue-score-heading">
+              <h2 id="epilogue-score-heading" class="epilogue-score-heading">
+                Colony score {score().total}
+              </h2>
+              <dl class="epilogue-score-terms">
+                <For each={score().terms}>
+                  {(term) => (
+                    <>
+                      <dt>{TERM_NAMES[term.kind]}</dt>
+                      <dd>
+                        {term.count} × {term.each} = {term.points}
+                      </dd>
+                    </>
+                  )}
+                </For>
+                <dt>Delivered</dt>
+                <dd>
+                  {score().delivered} × {score().multiplier}, {score().grade} landing
+                </dd>
+              </dl>
+            </section>
+          )}
+        </Show>
         <p class="epilogue-facts">
           Fuel {formatFuel(epilogue.fuel)} · braking reserve {BRAKING_RESERVE} · run seed{" "}
           {props.runSeed}
@@ -103,32 +152,43 @@ export function Epilogue(props: EpilogueProps) {
   );
 }
 
-export function writeEpilogue(ship: Ship, archive: Archive): EpilogueText {
-  const ending = decelerationCheck(ship);
+// `turns`: the number of the turn that reached the star; the year is 20 × turns.
+export function writeEpilogue(ship: Ship, archive: Archive, turns: number): EpilogueText {
+  const result = decelerationCheck(ship);
   const survivors = ship.crew.length;
+  const year = YEARS_PER_TURN * turns;
 
-  if (ending === "arrived") {
-    return arrival(ship, archive, survivors);
+  if (result.ending === "arrived") {
+    return arrival(ship, archive, survivors, year, result);
   }
 
-  return overshoot(ship, archive, survivors);
+  return overshoot(ship, archive, survivors, year);
 }
 
-function arrival(ship: Ship, archive: Archive, survivors: number): EpilogueText {
+function arrival(
+  ship: Ship,
+  archive: Archive,
+  survivors: number,
+  year: number,
+  landed: Extract<Arrival, { ending: "arrived" }>,
+): EpilogueText {
+  const grade = landed.grade;
   const spare = ship.resources.fuel - BRAKING_RESERVE;
-  let braked = `It braked into orbit with ${formatFuel(spare)} to spare.`;
+  let braked = `It braked into ${ORBITS[grade]} with ${formatFuel(spare)} to spare.`;
 
   if (spare === 0) {
-    braked = "It braked into orbit with nothing to spare.";
+    braked = `It braked into ${ORBITS[grade]} with nothing to spare.`;
   }
 
-  const turned = `In year ${ARRIVAL_YEAR} the ship turned and burned for the star, and the fuel held. ${braked}`;
+  const turned = `In year ${year} the ship turned and burned for the star, and the fuel held. ${braked}`;
 
   if (survivors === 0) {
     return {
       ending: "arrived",
       fuel: ship.resources.fuel,
       heading: "The ship arrived.",
+      // The archive and the bays alone found no colony.
+      score: null,
       paragraphs: [
         turned,
         "No one was left aboard to land.",
@@ -143,9 +203,10 @@ function arrival(ship: Ship, archive: Archive, survivors: number): EpilogueText 
     ending: "arrived",
     fuel: ship.resources.fuel,
     heading: "They arrived.",
+    score: colonyScore(ship, archive, landed),
     paragraphs: [
       turned,
-      `They landed ${COUNT_WORDS[survivors] ?? String(survivors)}.`,
+      `They landed ${COUNT_WORDS[survivors] ?? String(survivors)}. ${LANDINGS[grade]}`,
       skillsSentence(ship, archive),
       archiveSentence(archive),
       baysSentence(ship, true),
@@ -154,12 +215,12 @@ function arrival(ship: Ship, archive: Archive, survivors: number): EpilogueText 
   };
 }
 
-function overshoot(ship: Ship, archive: Archive, survivors: number): EpilogueText {
+function overshoot(ship: Ship, archive: Archive, survivors: number, year: number): EpilogueText {
   const fuel = ship.resources.fuel;
-  let turned = `In year ${ARRIVAL_YEAR} the ship turned to brake, ${formatShortfall(BRAKING_RESERVE - fuel)} fuel short. It slowed, but not enough.`;
+  let turned = `In year ${year} the ship turned to brake, ${formatShortfall(BRAKING_RESERVE - fuel)} fuel short. It slowed, but not enough.`;
 
   if (fuel === 0) {
-    turned = `In year ${ARRIVAL_YEAR} the ship turned to brake, and the tank was dry. It could not slow at all.`;
+    turned = `In year ${year} the ship turned to brake, and the tank was dry. It could not slow at all.`;
   }
 
   if (survivors === 0) {
@@ -167,6 +228,7 @@ function overshoot(ship: Ship, archive: Archive, survivors: number): EpilogueTex
       ending: "overshot",
       fuel,
       heading: "The star went by.",
+      score: null,
       paragraphs: [
         turned,
         "No one was left aboard to see it pass.",
@@ -183,6 +245,7 @@ function overshoot(ship: Ship, archive: Archive, survivors: number): EpilogueTex
     ending: "overshot",
     fuel,
     heading: "The star went by.",
+    score: null,
     paragraphs: [
       turned,
       `${watchers} aboard watched the star grow bright and fall behind.`,

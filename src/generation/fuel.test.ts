@@ -179,22 +179,28 @@ describe("a turn's fuel", () => {
     expect(exact.yearsBurned).toBe(0);
   });
 
-  test("whether the ship can still brake after the turn", () => {
+  test("the turn that reaches the star is graded on what it leaves, not what it started with", () => {
+    // The last leg: fuel for the reserve plus the years' 440, and just under.
     const atReserve = passGeneration(
-      shipWith({ fuel: BRAKING_RESERVE + 440 }),
+      { ...shipWith({ fuel: BRAKING_RESERVE + 440 }), distance: 4 },
       FULL_ARCHIVE,
       choices(),
       1,
     );
     const justBelow = passGeneration(
-      shipWith({ fuel: BRAKING_RESERVE + 439.5 }),
+      { ...shipWith({ fuel: BRAKING_RESERVE + 439.5 }), distance: 4 },
       FULL_ARCHIVE,
       choices(),
       1,
     );
 
+    expect(atReserve.ship.distance).toBe(0);
     expect(atReserve.ship.resources.fuel).toBe(BRAKING_RESERVE);
-    expect(decelerationCheck(atReserve.ship)).toBe("arrived");
-    expect(decelerationCheck(justBelow.ship)).toBe("overshot");
+    expect(decelerationCheck(atReserve.ship)).toEqual({
+      ending: "arrived",
+      grade: "hard",
+      multiplier: 0.5,
+    });
+    expect(decelerationCheck(justBelow.ship)).toEqual({ ending: "overshot" });
   });
 });

@@ -651,6 +651,18 @@ describe("between watches", () => {
     expect(ship.nextCrewNumber).toBe(11);
   });
 
+  test("a watch carries the distance to the star through unchanged", () => {
+    // Not the fresh ship's 40, so a handoff that resets it can't pass.
+    const ship = { ...createShip(7), distance: 13 };
+    const watch = startWatch(ship, 7);
+
+    expect(watch.distance).toBe(13);
+
+    const sealed = seal(runFor(atBreachOf(watch), 5 * TICKS_PER_SECOND));
+
+    expect(endWatch(sealed).distance).toBe(13);
+  });
+
   test("End watch needs a started, resolved breach", () => {
     expect(canEndWatch(newWatch())).toBe(false);
     expect(() => endWatch(newWatch())).toThrow();

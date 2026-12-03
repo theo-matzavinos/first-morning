@@ -1,4 +1,10 @@
-import { EXPEDITION_FUEL_COST, TARGET_KINDS, type Ship, type TargetKind } from "../sim";
+import {
+  EXPEDITION_FUEL_COST,
+  reachesStar,
+  TARGET_KINDS,
+  type Ship,
+  type TargetKind,
+} from "../sim";
 import { nextFloat, pick, toSeed, type RngSource } from "../sim/rng";
 import { FULL_ARCHIVE, type Archive, type ArchiveRecordId } from "./archive";
 
@@ -40,6 +46,11 @@ export function expeditionOffers(seed: number): readonly TargetKind[] {
 // Why this target can't be chosen this turn, or null when it can. Exactly
 // EXPEDITION_FUEL_COST is enough, and leaves none.
 export function expeditionRefusal(ship: Ship, seed: number, target: TargetKind): string | null {
+  // No watch follows the turn that reaches the star, so no target can be met.
+  if (reachesStar(ship)) {
+    return "the ship is turning to brake";
+  }
+
   if (!expeditionOffers(seed).includes(target)) {
     return "not in range this turn";
   }

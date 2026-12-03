@@ -1,4 +1,11 @@
-import { BRAKING_RESERVE, VOYAGE_TURNS, type Ship, type TargetKind } from "../sim";
+import {
+  BRAKING_RESERVE,
+  LANDING_GRADES,
+  reachesStar,
+  turnsToStar,
+  type Ship,
+  type TargetKind,
+} from "../sim";
 import { turnFuel, yearsBurnParts, type YearsBurnParts } from "./fuel";
 import { MODULE_NAMES } from "./refit-panel";
 
@@ -12,15 +19,13 @@ type FuelPanelProps = {
   ship: Ship;
   // The target chosen so far; one expeditionRefusal accepts, or null.
   expedition: TargetKind | null;
-  // The turn's place in the voyage, 1..VOYAGE_TURNS.
-  number: number;
 };
 
 // The after-turn line is a polite live region: choosing or clearing a target
 // changes it, and it carries the no-fuel warning, so a screen reader hears the
 // new balance wherever focus is.
 export function FuelPanel(props: FuelPanelProps) {
-  const lines = () => fuelLines(props.ship, props.expedition, props.number);
+  const lines = () => fuelLines(props.ship, props.expedition);
 
   return (
     <section class="turn-fuel" aria-labelledby="turn-fuel-heading">
@@ -62,7 +67,7 @@ export type FuelLines = {
 };
 
 // The Fuel section's lines.
-export function fuelLines(ship: Ship, expedition: TargetKind | null, number: number): FuelLines {
+export function fuelLines(ship: Ship, expedition: TargetKind | null): FuelLines {
   const burn = yearsBurnParts(ship.bays);
   const fuel = turnFuel(ship, expedition);
   const now = `Fuel ${formatFuel(ship.resources.fuel)} · braking reserve ${BRAKING_RESERVE}`;
@@ -78,7 +83,7 @@ export function fuelLines(ship: Ship, expedition: TargetKind | null, number: num
     after = `After this turn, with the expedition: ${formatFuel(fuel.after)}, ${reserveMargin(fuel.after)}.`;
   }
 
-  const isLastTurn = number >= VOYAGE_TURNS;
+  const isLastTurn = reachesStar(ship);
   const isDry = fuel.after === 0;
 
   if (isDry && !isLastTurn) {
@@ -86,20 +91,36 @@ export function fuelLines(ship: Ship, expedition: TargetKind | null, number: num
   }
 
   if (isLastTurn) {
-    const ahead = `Then the deceleration check: the ship can brake at the star only if it still holds ${BRAKING_RESERVE}.`;
+    const ahead = `Then the deceleration check: below ${BRAKING_RESERVE} the ship overshoots the star. ${landingThresholds()}`;
 
     return { now, years, after, ahead };
   }
 
-  const turnsLeft = VOYAGE_TURNS - number;
+  const turnsLeft = turnsToStar(ship.distance) - 1;
   const needed = turnsLeft * burn.total;
-  let ahead = `The ${turnsLeft} turns after this one need at least ${needed} for standing power, plus what watches and expeditions use.`;
+  let ahead = `The ${turnsLeft} turns after this one need at least ${needed} for standing power, plus what watches and expeditions use. ${landingThresholds()}`;
 
   if (turnsLeft === 1) {
-    ahead = `The turn after this one needs at least ${needed} for standing power, plus what watches and expeditions use.`;
+    ahead = `The turn after this one needs at least ${needed} for standing power, plus what watches and expeditions use. ${landingThresholds()}`;
   }
 
   return { now, years, after, ahead };
+}
+
+// "At the star: 800 for a hard landing, 2600 for a rough one, 4100 for a clean
+// one.", worst first.
+function landingThresholds(): string {
+  const parts: string[] = [];
+
+  for (const tier of [...LANDING_GRADES].reverse()) {
+    if (parts.length === 0) {
+      parts.push(`${tier.fuel} for a ${tier.grade} landing`);
+    } else {
+      parts.push(`${tier.fuel} for a ${tier.grade} one`);
+    }
+  }
+
+  return `At the star: ${parts.join(", ")}.`;
 }
 
 // How the fuel stands against the braking reserve, from the raw comparison.
@@ -128,7 +149,7 @@ export function formatFuel(fuel: number): string {
 }
 
 // A deficit against the floored fuel: rounded up, so the shown fuel and the
-// shown shortfall add up to the reserve (4170.4 is "4170" and "830 below");
+// shown shortfall add up to the reserve (770.4 is "770" and "30 below");
 // a sliver is "under 1", so the raw check's verdict still shows.
 export function formatShortfall(amount: number): string {
   if (amount > 0 && amount < 1) {

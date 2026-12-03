@@ -1,4 +1,12 @@
-import { eachBay, SKILLS, type Person, type Ship, type SkillKind, type TargetKind } from "../sim";
+import {
+  COAST_DISTANCE,
+  eachBay,
+  SKILLS,
+  type Person,
+  type Ship,
+  type SkillKind,
+  type TargetKind,
+} from "../sim";
 import { eachDoor, eachRoom } from "../sim/deck";
 import { nextFloat, nextInt, pick, toSeed, type RngSource } from "../sim/rng";
 import { FULL_ARCHIVE, keepCount, type Archive, type ArchiveRecordId } from "./archive";
@@ -157,6 +165,8 @@ export function passGeneration(
       expedition,
       // Consumed: recoverRecord put it back in the archive above.
       recoveredRecord: false,
+      // The twenty years coast on toward the star; 0 is arrival.
+      distance: Math.max(0, ship.distance - COAST_DISTANCE),
     },
     archive: nextArchive,
     died,

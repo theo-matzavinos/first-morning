@@ -6,6 +6,7 @@ import { expeditionOffers } from "../generation/expedition";
 import { yearsBurn } from "../generation/fuel";
 import { passGeneration, type TurnChoices } from "../generation/turn";
 import {
+  BRAKING_RESERVE,
   canCoverTeam,
   canEndWatch,
   canLaunchEva,
@@ -19,7 +20,6 @@ import {
   type Failure,
   type Ship,
   type Watch,
-  VOYAGE_TURNS,
 } from "../sim";
 import {
   afterFail,
@@ -35,6 +35,7 @@ import {
   type WatchScreen,
 } from "./flow";
 import { breachOf } from "../sim/testing";
+import { writeEpilogue } from "./epilogue";
 
 // Plays a watch to its breach, seals it and ends it, like a player closing the
 // breached room's doors.
@@ -276,28 +277,51 @@ describe("transitions", () => {
 });
 
 describe("the voyage", () => {
-  test.each([1, 2, 3, 4, 5])("turn %i starts the next watch", (number) => {
-    const turn: TurnScreen = { ...TURN_1, number, seed: turnSeed(5, number) };
-    const next = { ship: createShip(99), archive: FULL_ARCHIVE };
+  // 10 and past: no fixed cap, a slower voyage plays on.
+  test.each([1, 2, 3, 4, 5, 9, 10, 11, 14])(
+    "turn %i with distance left starts the next watch",
+    (number) => {
+      const turn: TurnScreen = { ...TURN_1, number, seed: turnSeed(5, number) };
+      const next = { ship: createShip(99), archive: FULL_ARCHIVE };
 
-    expect(afterTurn(turn, next)).toEqual({
-      kind: "watch",
-      runSeed: 5,
-      number: number + 1,
-      ship: next.ship,
-      archive: next.archive,
-      seed: watchSeed(5, number + 1),
+      expect(afterTurn(turn, next)).toEqual({
+        kind: "watch",
+        runSeed: 5,
+        number: number + 1,
+        ship: next.ship,
+        archive: next.archive,
+        seed: watchSeed(5, number + 1),
+      });
+    },
+  );
+
+  test("the distance left decides, not the turn's number", () => {
+    const turn7: TurnScreen = { ...TURN_1, number: 7, seed: turnSeed(5, 7) };
+    const short = afterTurn(turn7, {
+      ship: { ...createShip(99), distance: 1 },
+      archive: FULL_ARCHIVE,
     });
+    const arrived = afterTurn(turn7, {
+      ship: { ...createShip(99), distance: 0 },
+      archive: FULL_ARCHIVE,
+    });
+
+    expect(short.kind === "watch" && short.number).toBe(8);
+    expect(arrived.kind === "epilogue" && arrived.turns).toBe(7);
   });
 
-  test("the last turn leads to the epilogue with the outcome's ship and archive", () => {
-    const turn: TurnScreen = { ...TURN_1, number: VOYAGE_TURNS, seed: turnSeed(5, VOYAGE_TURNS) };
-    const next = { ship: createShip(99), archive: ["earth-culture"] as Archive };
+  test("the turn that reaches the star leads to the epilogue with the outcome's ship and archive", () => {
+    const turn: TurnScreen = { ...TURN_1, number: 10, seed: turnSeed(5, 10) };
+    const next = {
+      ship: { ...createShip(99), distance: 0 },
+      archive: ["earth-culture"] as Archive,
+    };
     const epilogue = afterTurn(turn, next);
 
     expect(epilogue).toEqual({
       kind: "epilogue",
       runSeed: 5,
+      turns: 10,
       ship: next.ship,
       archive: next.archive,
     });
@@ -310,12 +334,76 @@ describe("the voyage", () => {
     expect(epilogue.archive).toBe(next.archive);
   });
 
-  test("a played run reaches the epilogue after six watches and six turns, no seventh watch", () => {
+  test("a short last leg: 0.5 ly from watch 6 is two played turns, and the year follows the turn", () => {
+    const fresh = startRun(5);
+    let screen: Screen = {
+      ...fresh,
+      number: 6,
+      ship: { ...fresh.ship, distance: 5 },
+      seed: watchSeed(5, 6),
+    };
+    const distances: number[] = [];
+
+    // Two turns at most: a third watch would mean arrival didn't happen.
+    while (screen.kind === "watch" && distances.length < 2) {
+      const turn = afterWatch(screen, sealAndEnd(screen));
+
+      expect(turn.ship.distance).toBe(screen.ship.distance);
+
+      const outcome = passGeneration(turn.ship, turn.archive, keepFirst(turn), turn.seed);
+
+      distances.push(outcome.ship.distance);
+      screen = afterTurn(turn, outcome);
+    }
+
+    expect(distances).toEqual([1, 0]);
+    expect(screen.kind).toBe("epilogue");
+    expect(screen.kind === "epilogue" && screen.turns).toBe(7);
+
+    if (screen.kind !== "epilogue") {
+      throw new Error("expected the epilogue");
+    }
+
+    expect(writeEpilogue(screen.ship, screen.archive, screen.turns).paragraphs[0]).toContain(
+      "In year 140 ",
+    );
+  });
+
+  test.each([
+    [440, "arrived", 0.5],
+    [439.5, "overshot", null],
+  ])(
+    "the last turn's outcome is what the epilogue grades: the reserve + %d",
+    (aboveReserve, ending, multiplier) => {
+      const fresh = createShip(5);
+      const ship: Ship = {
+        ...fresh,
+        distance: 4,
+        resources: { ...fresh.resources, fuel: BRAKING_RESERVE + aboveReserve },
+      };
+      const turn: TurnScreen = { ...TURN_1, number: 10, ship, seed: turnSeed(5, 10) };
+      const outcome = passGeneration(turn.ship, turn.archive, keepFirst(turn), turn.seed);
+      const screen = afterTurn(turn, outcome);
+
+      if (screen.kind !== "epilogue") {
+        throw new Error("expected the epilogue");
+      }
+
+      const text = writeEpilogue(screen.ship, screen.archive, screen.turns);
+
+      expect(text.ending).toBe(ending);
+      expect(text.score?.multiplier ?? null).toBe(multiplier);
+    },
+  );
+
+  test("a played run from a fresh ship reaches the epilogue after ten watches and ten turns", () => {
     let screen: Screen = startRun(5);
     const watches: number[] = [];
     let last: Ship | null = null;
 
-    while (screen.kind === "watch") {
+    // Capped one past the expected ten, so a voyage that never arrives fails
+    // instead of playing on.
+    while (screen.kind === "watch" && watches.length < 11) {
       watches.push(screen.number);
 
       const turn = afterWatch(screen, sealAndEnd(screen));
@@ -325,23 +413,23 @@ describe("the voyage", () => {
       screen = afterTurn(turn, outcome);
     }
 
-    expect(watches).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(watches).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     expect(screen.kind).toBe("epilogue");
+    expect(screen.kind === "epilogue" && screen.turns).toBe(10);
     expect(screen.kind === "epilogue" && screen.ship).toBe(last);
   });
 
-  test("a failed sixth watch goes quiet; the deceleration check never runs", () => {
-    const turn5: TurnScreen = { ...TURN_1, number: 5, seed: turnSeed(5, 5) };
-    const watch6 = nextWatch(turn5, {
-      ship: { ...createShip(1), crew: [] },
+  test("a failed watch on the last leg goes quiet; the deceleration check never runs", () => {
+    const turn9: TurnScreen = { ...TURN_1, number: 9, seed: turnSeed(5, 9) };
+    const watch10 = nextWatch(turn9, {
+      ship: { ...createShip(1), crew: [], distance: 4 },
       archive: FULL_ARCHIVE,
     });
 
-    expect(watch6.number).toBe(VOYAGE_TURNS);
-    expect(afterFail(watch6, failureOf(startWatch(watch6.ship, watch6.seed)))).toEqual({
+    expect(afterFail(watch10, failureOf(startWatch(watch10.ship, watch10.seed)))).toEqual({
       kind: "quiet",
       runSeed: 5,
-      number: 6,
+      number: 10,
       failure: "crew-dead",
     });
   });

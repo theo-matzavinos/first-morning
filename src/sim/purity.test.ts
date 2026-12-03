@@ -18,7 +18,7 @@ const sources = import.meta.glob<string>(
 const importSpecifier = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["']([^"']+)["']/g;
 
 const nondeterminism =
-  /\bMath\b(?!\.(?:min|max|floor|abs|hypot|imul)\b)|\bDate\b|\bperformance\b|\bcrypto\b/;
+  /\bMath\b(?!\.(?:min|max|floor|ceil|abs|hypot|imul)\b)|\bDate\b|\bperformance\b|\bcrypto\b/;
 
 function withoutComments(source: string): string {
   return source.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/[^\n]*/g, "");
@@ -102,5 +102,7 @@ test.each([
 });
 
 test("the guard allows the pure Math functions the sim uses", () => {
-  expect("Math.min(a, b) + Math.floor(c) + Math.imul(d, e)").not.toMatch(nondeterminism);
+  expect("Math.min(a, b) + Math.floor(c) + Math.ceil(c) + Math.imul(d, e)").not.toMatch(
+    nondeterminism,
+  );
 });

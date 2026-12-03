@@ -9,8 +9,7 @@ import {
   issue,
   startWatch,
   step,
-  VOYAGE_TURNS,
-  type Ending,
+  type Arrival,
   type Failure,
   type Ship,
 } from "../sim";
@@ -18,8 +17,8 @@ import { toSeed } from "../sim/rng";
 import { FULL_ARCHIVE, GenerationTurn, type Archive } from ".";
 
 // Dev-only page: plays real watches headlessly to a sealed end and mounts a
-// generation turn between them, turn after turn, until the voyage's last turn
-// hands over to the deceleration check. ?seed=<n> picks the run.
+// generation turn between them, turn after turn, until the turn that reaches
+// the star hands over to the deceleration check. ?seed=<n> picks the run.
 
 type Turn = { number: number; ship: Ship; archive: Archive; seed: number };
 
@@ -61,14 +60,16 @@ function playWatch(ship: Ship, seed: number): Ship | Failure {
 function Preview() {
   const [turn, setTurn] = createSignal<Turn | null>(null);
   const [failure, setFailure] = createSignal<Failure | null>(null);
-  const [ending, setEnding] = createSignal<Ending | null>(null);
+  const [ending, setEnding] = createSignal<Arrival | null>(null);
   let failureMessage: HTMLParagraphElement | undefined;
   let endingMessage: HTMLParagraphElement | undefined;
 
-  // After the last turn no watch follows: the app shows the epilogue; the
-  // preview only names the check's result.
+  // After the turn that reaches the star no watch follows: the app shows the
+  // epilogue; the preview only names the check's result.
   function continueFrom(current: Turn, ship: Ship, archive: Archive): void {
-    if (current.number >= VOYAGE_TURNS) {
+    const hasArrived = ship.distance === 0;
+
+    if (hasArrived) {
       setTurn(null);
       setEnding(decelerationCheck(ship));
       onSettled(() => {
@@ -117,7 +118,7 @@ function Preview() {
       <Show when={ending()}>
         {(result) => (
           <p class="preview-failure" tabindex="-1" ref={(element) => (endingMessage = element)}>
-            The voyage is over: the deceleration check says {result()}.
+            The voyage is over: {arrivalPhrase(result())}.
           </p>
         )}
       </Show>
@@ -143,3 +144,11 @@ if (root === null) {
 }
 
 render(() => <Preview />, root);
+
+function arrivalPhrase(arrival: Arrival): string {
+  if (arrival.ending === "overshot") {
+    return "the ship overshot the star";
+  }
+
+  return `a ${arrival.grade} landing, ×${arrival.multiplier}`;
+}

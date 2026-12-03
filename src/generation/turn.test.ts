@@ -85,6 +85,17 @@ describe("passGeneration", () => {
     expect(archive).toEqual(archiveBefore);
   });
 
+  test.each([
+    [40, 36],
+    [5, 1],
+    [4, 0],
+    [1, 0],
+  ])("the twenty years coast the ship on: %i tenths of a light-year left, then %i", (from, to) => {
+    const ship = { ...createShip(5), distance: from };
+
+    expect(passGeneration(ship, FULL_ARCHIVE, choices(), 42).ship.distance).toBe(to);
+  });
+
   test("survivors are twenty years older with the same skill; the dead die within the turn", () => {
     const ship = createShip(9);
 

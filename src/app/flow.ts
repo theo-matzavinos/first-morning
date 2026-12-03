@@ -1,9 +1,10 @@
 import { FULL_ARCHIVE, type Archive } from "../generation/archive";
-import { createShip, VOYAGE_TURNS, type Failure, type Ship } from "../sim";
+import { createShip, type Failure, type Ship } from "../sim";
 import { toSeed } from "../sim/rng";
 
-// The run's flow: a watch, then a generation turn, then the next watch, for
-// VOYAGE_TURNS turns, then the epilogue; a failed watch ends it early, quiet. Pure, so the app holds one Screen and
+// The run's flow: a watch, then a generation turn, then the next watch, until
+// a turn covers the last of the distance to the star, then the epilogue; a
+// failed watch ends it early, quiet. Pure, so the app holds one Screen and
 // every transition builds the next one from the screen it leaves.
 
 export type WatchScreen = {
@@ -34,10 +35,13 @@ export type QuietScreen = {
   failure: Failure;
 };
 
-// After the last turn: the deceleration check and the epilogue it leads to.
+// After the turn that reaches the star: the deceleration check and the
+// epilogue it leads to.
 export type EpilogueScreen = {
   kind: "epilogue";
   runSeed: number;
+  // The number of the turn that reached the star: the voyage took 20 × turns years.
+  turns: number;
   // What the last turn's passGeneration returned.
   ship: Ship;
   archive: Archive;
@@ -120,13 +124,22 @@ export function afterWatch(watch: WatchScreen, ship: Ship): TurnScreen {
   };
 }
 
-// The next watch, or after the voyage's last turn the epilogue.
+// The next watch, or once the turn has covered the last of the distance the
+// epilogue, whatever the turn's number.
 export function afterTurn(
   turn: TurnScreen,
   next: { ship: Ship; archive: Archive },
 ): WatchScreen | EpilogueScreen {
-  if (turn.number >= VOYAGE_TURNS) {
-    return { kind: "epilogue", runSeed: turn.runSeed, ship: next.ship, archive: next.archive };
+  const hasArrived = next.ship.distance === 0;
+
+  if (hasArrived) {
+    return {
+      kind: "epilogue",
+      runSeed: turn.runSeed,
+      turns: turn.number,
+      ship: next.ship,
+      archive: next.archive,
+    };
   }
 
   const number = turn.number + 1;
