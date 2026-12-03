@@ -209,14 +209,17 @@
   margin: 4px 0;
 }
 
-/* The choose phase is wider: the cryo bank is a third column beside the crew
-   and the curriculum. */
+/* The choose phase is wider: the cryo bank and the gene pool are third and
+   fourth columns beside the crew and the curriculum, so the births decision
+   and its cost read side by side. */
 .turn-choose {
   max-width: 1200px;
 }
 
 .turn-choose .turn-columns {
-  grid-template-columns: minmax(200px, 0.8fr) minmax(340px, 1.4fr) minmax(260px, 1fr);
+  grid-template-columns:
+    minmax(155px, 0.7fr) minmax(340px, 1.4fr) minmax(230px, 1fr)
+    minmax(200px, 0.8fr);
   gap: 24px;
 }
 
@@ -241,6 +244,85 @@
   margin-top: 12px;
 }
 
+.turn-birth-source {
+  margin-top: 12px;
+}
+
+.turn-birth-source label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px;
+  align-items: start;
+  margin-bottom: 6px;
+}
+
+.turn-birth-source input {
+  margin: 3px 0 0;
+}
+
+.turn-birth-source .turn-note {
+  margin-left: 19px;
+}
+
+.turn-gene-pool p {
+  margin: 4px 0 8px;
+}
+
+.turn-gene-value {
+  font-weight: 600;
+}
+
+/* The meter's bar and fill come from the theme in each engine; the mark under
+   it sits at the narrow line, 40 of 100 (GENE_POOL_NARROW). */
+.turn-gene-meter {
+  position: relative;
+  padding-bottom: 20px;
+}
+
+.turn-gene-meter meter {
+  display: block;
+  width: 100%;
+  height: 12px;
+  appearance: none;
+  background: var(--line);
+}
+
+.turn-gene-meter meter::-webkit-meter-bar {
+  border: 0;
+  border-radius: 0;
+  background: var(--line);
+}
+
+.turn-gene-meter meter::-webkit-meter-optimum-value,
+.turn-gene-meter meter::-webkit-meter-suboptimum-value,
+.turn-gene-meter meter::-webkit-meter-even-less-good-value {
+  background: var(--accent);
+}
+
+.turn-gene-meter meter::-moz-meter-bar {
+  background: var(--accent);
+}
+
+/* Its left edge is set inline, from GENE_POOL_NARROW of GENE_POOL_MAX. */
+.turn-gene-threshold {
+  position: absolute;
+  top: 0;
+  padding-top: 12px;
+  color: var(--text-dim);
+  transform: translateX(-50%);
+}
+
+.turn-gene-threshold::before {
+  position: absolute;
+  top: 0;
+  left: calc(50% - 1px);
+  width: 2px;
+  height: 12px;
+  background: var(--text);
+  outline: 1px solid var(--bg);
+  content: "";
+}
+
 /* The curriculum table is the turn's widest content: on a narrow screen it
    scrolls in place, so the rest of the turn (the wake checkboxes among it)
    stays in view. */
@@ -248,7 +330,7 @@
   overflow-x: auto;
 }
 
-@media (max-width: 1000px) {
+@media (max-width: 1100px) {
   .turn-choose .turn-columns {
     grid-template-columns: minmax(0, 1fr);
     gap: 0;

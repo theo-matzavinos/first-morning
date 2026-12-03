@@ -3,6 +3,7 @@ import { eachBay, type Bay, type BayId } from "./bays";
 import { createCryoBank, type CryoBank } from "./cryo";
 import { eachDoor, eachRoom, type DoorId, type RoomId } from "./deck";
 import type { TargetKind } from "./expedition";
+import { GENE_POOL_START } from "./gene-pool";
 import { nextFloat, nextInt, pick, toSeed, type RngSource } from "./rng";
 import { VOYAGE_DISTANCE } from "./voyage";
 
@@ -45,6 +46,9 @@ export type Ship = {
   crew: Person[];
   // The frozen cargo (cryo.ts): only createShip and a generation turn write it.
   cryo: CryoBank;
+  // How varied the crew's lineage is, 0 to 100 (gene-pool.ts): only createShip
+  // and a generation turn's births write it.
+  genePool: number;
   // The next person gets `crew-${nextCrewNumber}`; ids are never reused.
   nextCrewNumber: number;
   resources: Resources;
@@ -121,6 +125,7 @@ export function createShip(seed: number): Ship {
   return {
     crew,
     cryo,
+    genePool: GENE_POOL_START,
     nextCrewNumber: STARTING_CREW + 1,
     resources: {
       fuel: 10_000,

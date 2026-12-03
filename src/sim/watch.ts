@@ -71,6 +71,8 @@ export type Watch = {
   // Copied from the Ship and handed back unchanged: the deck draws the vault
   // from it, and only a generation turn wakes or thaws.
   cryo: CryoBank;
+  // Copied from the Ship and handed back unchanged: only births move it.
+  genePool: number;
   failure: Failure | null;
 };
 
@@ -161,6 +163,7 @@ export function startWatch(ship: Ship, seed: number): Watch {
     recoveredRecord: carried.recoveredRecord,
     distance: carried.distance,
     cryo: carried.cryo,
+    genePool: carried.genePool,
     failure: null,
   };
 
@@ -222,5 +225,6 @@ export function endWatch(watch: Watch): Ship {
     recoveredRecord: watch.recoveredRecord,
     distance: watch.distance,
     cryo: watch.cryo,
+    genePool: watch.genePool,
   });
 }

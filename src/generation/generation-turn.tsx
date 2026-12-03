@@ -12,7 +12,7 @@ import {
   type TargetKind,
 } from "../sim";
 import { keepCount, type Archive, type ArchiveRecordId } from "./archive";
-import { defaultCrewTarget, wakeSleepers } from "./cryo";
+import { defaultBirthSource, defaultCrewTarget, wakeSleepers } from "./cryo";
 import {
   birthControl,
   birthsLine,
@@ -26,6 +26,8 @@ import { CURRICULUM_POINTS, evenCurriculum, teachablePoints, type Curriculum } f
 import { expeditionOffers, recoverRecord } from "./expedition";
 import { ExpeditionOffer, ExpeditionReport } from "./expedition-offer";
 import { FuelPanel, FuelReport } from "./fuel-panel";
+import { NATURAL_PARENTS, type BirthSource } from "./gene-pool";
+import { GenePoolPanel, GenePoolReport } from "./gene-pool-panel";
 import "./generation-turn.css";
 import { hasModule, type RefitPlan } from "./refit";
 import { RefitPanel, RefitReport } from "./refit-panel";
@@ -75,6 +77,7 @@ export function GenerationTurn(props: GenerationTurnProps) {
   const [expedition, setExpedition] = createSignal<TargetKind | null>(null);
   const [wake, setWake] = createSignal<readonly SleeperId[]>([]);
   const [crewTarget, setCrewTarget] = createSignal(defaultCrewTarget(props.ship));
+  const [birthSource, setBirthSource] = createSignal<BirthSource>(defaultBirthSource(props.ship));
   // The archive this turn holds, a recovered record back in it: the same pure
   // call passGeneration makes. Props never change, so once is enough.
   const arrival = recoverRecord(props.ship, props.archive, props.seed);
@@ -99,7 +102,9 @@ export function GenerationTurn(props: GenerationTurnProps) {
   const start = createMemo(() => wakeSleepers(props.ship, wake()));
   // No births can happen this turn, so the curriculum teaches no one: Pass
   // sends the even split and keeps the draft for when births come back.
-  const noApprenticesReason = createMemo(() => noApprenticesReasonFor(props.ship, crewTarget()));
+  const noApprenticesReason = createMemo(() =>
+    noApprenticesReasonFor(props.ship, crewTarget(), birthSource(), start().crew.length),
+  );
   // Modules built as the turn starts; one finishing in it works from the next.
   const hasSchool = createMemo(() => hasModule(props.ship.bays, "school"));
   const hasVault = createMemo(() => hasModule(props.ship.bays, "archive-vault"));
@@ -250,6 +255,7 @@ export function GenerationTurn(props: GenerationTurnProps) {
           expedition: expedition(),
           wake: wake(),
           crewTarget: crewTarget(),
+          birthSource: birthSource(),
         },
         props.seed,
       ),
@@ -283,7 +289,9 @@ export function GenerationTurn(props: GenerationTurnProps) {
               Generation turn {props.number}
             </h1>
             <p class="turn-lede">{distanceLine(props.ship.distance, isLastTurn)}</p>
-            <p class="turn-lede">{turnLede(props.ship, crewTarget())}</p>
+            <p class="turn-lede">
+              {turnLede(props.ship, crewTarget(), birthSource(), start().crew.length)}
+            </p>
 
             <div class="turn-columns">
               <section aria-labelledby="turn-crew-heading">
@@ -387,8 +395,16 @@ export function GenerationTurn(props: GenerationTurnProps) {
                 ship={props.ship}
                 wake={wake()}
                 crewTarget={crewTarget()}
+                birthSource={birthSource()}
                 onWake={toggleWake}
                 onTargetChange={changeCrewTarget}
+                onBirthSourceChange={setBirthSource}
+              />
+              <GenePoolPanel
+                ship={props.ship}
+                source={birthSource()}
+                crewTarget={crewTarget()}
+                staged={start()}
               />
             </div>
 
@@ -494,7 +510,7 @@ export function GenerationTurn(props: GenerationTurnProps) {
             <CryoReport outcome={result()} />
 
             <h2>Died</h2>
-            <Show when={result().died.length > 0} fallback={<p>No one died.</p>}>
+            <Show when={result().died.length > 0} fallback={<p>{noDeathsLine(result())}</p>}>
               <ul>
                 <For each={result().died}>
                   {(death) => (
@@ -508,6 +524,7 @@ export function GenerationTurn(props: GenerationTurnProps) {
 
             <h2>Born</h2>
             <p>{birthsLine(result())}</p>
+            <GenePoolReport before={props.ship.genePool} outcome={result()} />
             <Show when={result().born.length > 0}>
               <ul>
                 <For each={result().born}>
@@ -700,6 +717,16 @@ function describeApprentice(
   return `${person.skill.kind} ${level}, from the manual alone`;
 }
 
+// The Died section's line when no one awake died: children who died young are
+// reported under Born, so it doesn't say no one died.
+export function noDeathsLine(outcome: TurnOutcome): string {
+  if (outcome.diedYoung.length > 0) {
+    return "No one in the crew died.";
+  }
+
+  return "No one died.";
+}
+
 // Where the voyage stands as the turn starts, the coming turn included.
 // `isLastTurn` is the screen's one arrival rule (`reachesStar`); the count is
 // only the coasting ETA.
@@ -711,10 +738,16 @@ function distanceLine(distance: number, isLastTurn: boolean): string {
   return `${formatDistance(distance)} to the star: ${turnsToStar(distance)} turns of coasting, this one included.`;
 }
 
-// What the turn asks of the player, from the incoming ship and the refill
-// target: what the generation learns only when someone will be born, wakes
-// only while a sleeper and a place are left (judged before any staged wake).
-export function turnLede(ship: Ship, crewTarget: number): string {
+// What the turn asks of the player, from the incoming ship, the refill target,
+// the birth source and the crew awake (staged wakes counted): what the
+// generation learns only when someone will be born, wakes only while a sleeper
+// and a place are left (judged before any staged wake).
+export function turnLede(
+  ship: Ship,
+  crewTarget: number,
+  source: BirthSource,
+  awake: number,
+): string {
   const control = birthControl(ship);
   let decide = "what the ship remembers";
 
@@ -726,20 +759,18 @@ export function turnLede(ship: Ship, crewTarget: number): string {
     return `Twenty years to the star. Then the ship turns and brakes, if the fuel holds. Decide ${decide}.`;
   }
 
-  if (control === "empty") {
-    if (canWake(ship)) {
-      decide = "who wakes, and what the ship remembers";
-    }
-
-    return `Twenty years will pass before the next watch. No one can be born: decide ${decide}.`;
+  if (canWake(ship)) {
+    decide = "who wakes, and what the ship remembers";
   }
 
-  if (!targetBearsChildren(crewTarget)) {
-    if (canWake(ship)) {
-      decide = "who wakes, and what the ship remembers";
-    }
-
+  if (!targetBearsChildren(crewTarget, source)) {
     return `Twenty years will pass before the next watch. At a refill target of ${crewTarget} no one is born: decide ${decide}.`;
+  }
+
+  const lacksParents = source === "natural" && awake < NATURAL_PARENTS;
+
+  if (lacksParents) {
+    return `Twenty years will pass before the next watch. Natural births need ${NATURAL_PARENTS} adults, so no one is born: decide ${decide}.`;
   }
 
   return "Twenty years will pass before the next watch. Decide what this generation learns, and what the ship remembers.";

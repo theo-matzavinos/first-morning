@@ -1,0 +1,23 @@
+# Natural births spend the gene pool
+
+A generation turn's births now come from one of two sources, chosen each turn: embryos, as before (docs/adr/0006), or natural births among the crew, which thaw nothing. The cost of a natural birth is the gene pool (`ship.genePool`, src/sim/gene-pool.ts; its rules in src/generation/gene-pool.ts), a meter from 0 to 100 that starts at 60. Each embryo birth widens it by 4 and each natural birth narrows it by 4, whether the child lives or not, clamped to 0–100. Below 40 the pool is narrow and each natural birth has a 1 in 2 chance to die in childhood; below 20 it is failing and the chance is 3 in 4. Embryo births are always healthy. The risk is judged once, from the pool as the turn starts, so a turn's births change the next turn's odds, never their own. A child who dies young still took a crew id, moved the pool and counts toward the refill target; it isn't trained and isn't crew.
+
+Natural births need two survivors: with fewer than two awake after the years' deaths, a natural-birth turn brings no one ("parents"), and there is no fallback to embryos. Every birth that turn comes from the chosen source; the turn starts on embryos while the bank has any and on natural births once it is empty. On the approach nobody is born, so the source does nothing there and is never refused. Waking a sleeper doesn't move the pool, and the colony score has no gene pool term.
+
+So the meter is a budget the player spends and refills. Natural births save embryos for the star (5 each) while the pool is healthy; embryo births buy it back. On held-out seeds (201–400, 2 800 voyages; P6 prototype-1) a rule on the visible meter, natural births at 44 or above and embryos below, landed a median 28 embryos to steady embryo-only play's 10 with the same crew and skill medians and no childhood deaths, +62 to +83 mean. Alternating sources, and natural births only late in the voyage, beat both pure policies on mean and paired wins with no extinctions. All-natural play lost 57 crew-dead watches and 15 uncrewed arrivals per 200. These are scripted policies; no run measured how players read the screen's odds. The numbers are P6's balance, to tune by play.
+
+## Considered options
+
+- **Shorter lives below the line**: below 40 everyone's chance to die each turn rises (by 10 or 20 points, 20 or 35 below 20) until embryos widen the pool again. At every dose tested, all-natural play won the paired comparison against the mixed policies (late-natural lost 43/1/156 pairs at the strong dose, though with a slightly higher mean, 427.9 to 421.6), so the choice failed to be strategic; it would also strike woken sleepers, who aren't of the ship's lineage.
+- **Sickly births at a mild dose (25% / 50%)**: all-natural play again won more pairs than mixing at every step pair tested.
+- **Births mixed within a turn** ("thaw up to N embryos, the rest are natural"): one more control and rule, unprototyped; the whole-turn choice reached the best results, and the screen's "up to N natural births leave it at 40" line answers the near-threshold question before the player commits.
+- **Natural births with one survivor, like embryos**: simplest, but a lone adult's natural births strain the fiction. **Falling back to embryos** when fewer than two survive removes the lone-survivor lock but spends cargo the player didn't choose to spend.
+- **Woken sleepers widen the pool**: a second reason to wake, unprototyped against P2's wake balance and on P7's earthborn ground.
+- **A gene pool term in the colony score**: would close the free spend on the last turn with births; forcing natural births there moved the mean by −1.0 to −1.7 points on P2's opening and +0.7 to +1.2 on a five-awake opening with fixed repair timing (prototype-3), too little to need a term with its own balance run.
+
+## Consequences
+
+- The best tested policy never paid the health cost: the meter reads as a budget. The cost falls only on natural births that start a turn below 40; a healthy cohort can overshoot the line without a death (five births take 52 to 32), and the next turn's natural births would pay.
+- Scores rise past P2's: ADR 0006's lean-vs-steady parity describes embryo-only play.
+- Two awake at a turn's start can become one by the years' deaths; that turn's natural births bring no one, and from then on the screen says so until a sleeper wakes or embryos are thawed. Scripts that ignored that line died out in 2 of 200 held-out voyages on P2's opening and 3–4 of 200 on a five-awake one (prototype-3).
+- The childhood rolls come from their own stream (the turn seed salted with `0x31c48df5`), after every birth's name, age and id, so the balance runs describe the shipped code and an embryo-only turn is unchanged from P2.

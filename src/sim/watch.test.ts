@@ -681,6 +681,22 @@ describe("between watches", () => {
     expect(endWatch(expeditionWatch).cryo).toEqual(cryo);
   });
 
+  test("a watch carries the gene pool through unchanged", () => {
+    // Not the fresh ship's 60, so a handoff that resets it can't pass.
+    const ship = { ...createShip(7), genePool: 23 };
+    const breachWatch = startWatch(ship, 7);
+
+    expect(breachWatch.genePool).toBe(23);
+
+    const sealed = seal(runFor(atBreachOf(breachWatch), 5 * TICKS_PER_SECOND));
+
+    expect(endWatch(sealed).genePool).toBe(23);
+
+    const expeditionWatch = startWatch({ ...ship, expedition: "comet" }, 7);
+
+    expect(endWatch(expeditionWatch).genePool).toBe(23);
+  });
+
   test("End watch needs a started, resolved breach", () => {
     expect(canEndWatch(newWatch())).toBe(false);
     expect(() => endWatch(newWatch())).toThrow();

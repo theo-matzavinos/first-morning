@@ -2,6 +2,7 @@ import { For, Show } from "solid-js";
 
 import {
   EMBRYO_POINTS,
+  GENE_POOL_MAX,
   lifeSupportParts,
   reachesStar,
   SLEEPER_POINTS,
@@ -10,14 +11,17 @@ import {
   type SkillKind,
   type SleeperId,
 } from "../sim";
+import { birthSourceRefusal } from "./cryo";
+import { childhoodDeathOdds, GENE_POOL_STEP, NATURAL_PARENTS, type BirthSource } from "./gene-pool";
 import { MODULE_NAMES } from "./refit-panel";
 import { JOURNEYMAN } from "./teaching";
 import type { TurnOutcome } from "./turn";
 
 // The cryo part of the generation turn: life support's places, the sleepers
-// to wake and the crew size births refill to in the choose phase, and who woke
-// and what the births thawed in the outcome. The turn screen owns the wake
-// selection and the target and passes them to passGeneration (docs/adr/0006).
+// to wake, the crew size births refill to and where the births come from in
+// the choose phase, and who woke and what the births did in the outcome. The
+// turn screen owns the wake selection, the target and the birth source and
+// passes them to passGeneration (docs/adr/0006, docs/adr/0007).
 
 // Below this refill target the panel warns that the crew may die out: the P2
 // balance lost lean crews of 6 and 7 to a crew-dead watch (prototype-3).
@@ -25,23 +29,42 @@ const LEAN_CREW = 8;
 
 type CryoPanelProps = {
   // The ship as the turn starts, before anyone wakes: its crew, bays and bank.
-  // The turn that reaches the star, or an empty bank, thaws no embryos, so it
-  // has no target (birthControl).
+  // The turn that reaches the star has no births, so it has no target and no
+  // source to choose (birthControl).
   ship: Ship;
   // The sleepers chosen so far, each still in `ship.cryo`.
   wake: readonly SleeperId[];
   crewTarget: number;
+  birthSource: BirthSource;
   onWake: (id: SleeperId, isWaking: boolean) => void;
   // Called with -1 or +1; the screen keeps the target in range.
   onTargetChange: (change: number) => void;
+  onBirthSourceChange: (source: BirthSource) => void;
 };
 
 // The rows come from the incoming bank, so a staged wake keeps its checkbox to
 // undo it. An unchecked box is disabled while no place is free; a checked one
 // never is.
 export function CryoPanel(props: CryoPanelProps) {
-  const lines = () => cryoLines(props.ship, props.wake.length, props.crewTarget);
+  const lines = () => cryoLines(props.ship, props.wake.length, props.crewTarget, props.birthSource);
   const capacity = () => lifeSupportParts(props.ship.bays).total;
+  const isApproach = () => birthControl(props.ship) === "approach";
+  const sources = () =>
+    birthSourceLines(props.ship, props.crewTarget, props.ship.crew.length + props.wake.length);
+  const embryoRefusalId = () => {
+    if (sources().embryoRefusal === null) {
+      return undefined;
+    }
+
+    return "turn-embryo-refusal";
+  };
+  const parentsNoteId = () => {
+    if (sources().parents === null) {
+      return undefined;
+    }
+
+    return "turn-natural-parents";
+  };
 
   return (
     <section class="turn-cryo" aria-labelledby="turn-cryo-heading">
@@ -85,16 +108,13 @@ export function CryoPanel(props: CryoPanelProps) {
           <p class="turn-note">{lines().sleepers}</p>
         </fieldset>
       </Show>
-      <Show when={birthControl(props.ship) === "approach"}>
+      <Show when={isApproach()}>
         <p class="turn-note">
           No children are born on the approach. The embryos stay frozen; if a colony is founded,
           each counts +{EMBRYO_POINTS}.
         </p>
       </Show>
-      <Show when={birthControl(props.ship) === "empty"}>
-        <p class="turn-note">{lines().embryos}</p>
-      </Show>
-      <Show when={birthControl(props.ship) === "refill"}>
+      <Show when={!isApproach()}>
         <div class="turn-birth-control">
           <span id="turn-crew-target-label">Refill the crew to</span>
           <span class="turn-stepper">
@@ -117,28 +137,62 @@ export function CryoPanel(props: CryoPanelProps) {
             </button>
           </span>
         </div>
+        <p class="turn-note">{stepperNote(props.birthSource)}</p>
+      </Show>
+      <fieldset class="turn-birth-source" disabled={isApproach()}>
+        <legend>Births</legend>
+        <label class={{ "is-refused": sources().embryoRefusal !== null }}>
+          <input
+            type="radio"
+            name="turn-birth-source"
+            checked={props.birthSource === "embryos"}
+            disabled={sources().embryoRefusal !== null}
+            aria-describedby={embryoRefusalId()}
+            onChange={() => props.onBirthSourceChange("embryos")}
+          />
+          <span>{sources().embryos}</span>
+        </label>
+        <Show when={sources().embryoRefusal}>
+          {(refusal) => (
+            <p id="turn-embryo-refusal" class="turn-note">
+              {refusal()}
+            </p>
+          )}
+        </Show>
+        <label>
+          <input
+            type="radio"
+            name="turn-birth-source"
+            checked={props.birthSource === "natural"}
+            aria-describedby={parentsNoteId()}
+            onChange={() => props.onBirthSourceChange("natural")}
+          />
+          <span>{sources().natural}</span>
+        </label>
+        <Show when={sources().parents}>
+          {(parents) => (
+            <p id="turn-natural-parents" class="turn-note">
+              {parents()}
+            </p>
+          )}
+        </Show>
+      </fieldset>
+      <Show when={!isApproach()}>
         <p class="turn-note">{lines().embryos}</p>
-        <p class="turn-note">
-          0 or 1: no births, since anyone who survives meets 1. Nobody is put back to sleep.
-        </p>
         <Show when={lines().lean}>{(lean) => <p class="turn-warning">{lean()}</p>}</Show>
       </Show>
     </section>
   );
 }
 
-// What the births part of the panel shows: the approach note, the empty bank's
-// note, or the refill stepper. Only with embryos to thaw does a target change
-// anything.
-export type BirthControl = "approach" | "empty" | "refill";
+// What the births part of the panel shows: the approach note, or the refill
+// stepper and the birth source. An empty bank still refills, with natural
+// births.
+export type BirthControl = "approach" | "refill";
 
 export function birthControl(ship: Ship): BirthControl {
   if (reachesStar(ship)) {
     return "approach";
-  }
-
-  if (ship.cryo.embryos === 0) {
-    return "empty";
   }
 
   return "refill";
@@ -146,39 +200,163 @@ export function birthControl(ship: Ship): BirthControl {
 
 // Why this turn trains no apprentices, or null when births can come: the
 // curriculum gives way to this reason and the turn passes an even one.
-export function noApprenticesReason(ship: Ship, crewTarget: number): string | null {
-  const control = birthControl(ship);
-
-  if (control === "approach") {
+// `awake` counts the staged wakes, so undoing one can't leave the curriculum
+// asking for hours no one will use.
+export function noApprenticesReason(
+  ship: Ship,
+  crewTarget: number,
+  source: BirthSource,
+  awake: number,
+): string | null {
+  if (birthControl(ship) === "approach") {
     return "No one is born on the approach, so there is no one to teach.";
-  }
-
-  if (control === "empty") {
-    return "The embryo bank is empty, so no one is born and there is no one to teach.";
   }
 
   if (crewTarget === 0) {
     return "The refill target is 0, so no one is born and there is no one to teach.";
   }
 
-  if (!targetBearsChildren(crewTarget)) {
+  if (crewTarget === 1) {
     return "Anyone who survives already meets a refill target of 1, so no one is born and there is no one to teach.";
+  }
+
+  if (!targetBearsChildren(crewTarget, source)) {
+    return `Natural births need ${NATURAL_PARENTS} adults, who already meet a refill target of ${crewTarget}, so no one is born and there is no one to teach.`;
+  }
+
+  const lacksParents = source === "natural" && awake < NATURAL_PARENTS;
+
+  if (lacksParents) {
+    return `Natural births need ${NATURAL_PARENTS} adults, so no one is born and there is no one to teach.`;
   }
 
   return null;
 }
 
 // Whether a refill target can bring a birth: births only come while someone is
-// left alive, and anyone left alive already meets a target of 1.
-export function targetBearsChildren(crewTarget: number): boolean {
+// left alive, and anyone left alive already meets a target of 1. Natural births
+// need two survivors, who already meet a target of 2.
+export function targetBearsChildren(crewTarget: number, source: BirthSource): boolean {
+  if (source === "natural") {
+    return crewTarget > NATURAL_PARENTS;
+  }
+
   return crewTarget > 1;
+}
+
+// The note under the stepper: which targets bring no births from this source.
+export function stepperNote(source: BirthSource): string {
+  if (source === "natural") {
+    return `0 to ${NATURAL_PARENTS}: no natural births, since the ${NATURAL_PARENTS} adults they need already meet it. Nobody is put back to sleep.`;
+  }
+
+  return "0 or 1: no births, since anyone who survives meets 1. Nobody is put back to sleep.";
+}
+
+export type BirthSourceLines = {
+  // Each radio option's label: what a birth from it costs, does to the gene
+  // pool and risks this turn.
+  embryos: string;
+  natural: string;
+  // Why embryo births can't be chosen, or null.
+  embryoRefusal: string | null;
+  // Who must survive for natural births, or null when there are none to have.
+  parents: string | null;
+};
+
+// The source options, from the incoming ship, the target and the crew awake
+// as the turn starts (staged wakes counted). Natural births are never refused:
+// with fewer than two awake they say no one is born.
+export function birthSourceLines(ship: Ship, crewTarget: number, awake: number): BirthSourceLines {
+  const isApproach = birthControl(ship) === "approach";
+  const refusal = birthSourceRefusal(ship, "embryos");
+  let embryoRefusal: string | null = null;
+
+  if (refusal !== null && !isApproach) {
+    embryoRefusal = `${capitalize(refusal)}.`;
+  }
+
+  let embryoEffect = `+${GENE_POOL_STEP} each, up to ${GENE_POOL_MAX} · always healthy`;
+
+  if (ship.genePool >= GENE_POOL_MAX) {
+    embryoEffect = `always healthy · the pool is already at ${GENE_POOL_MAX}`;
+  }
+
+  const bearsEmbryos =
+    !isApproach && refusal === null && targetBearsChildren(crewTarget, "embryos");
+
+  if (!bearsEmbryos) {
+    embryoEffect = "no embryo births this turn";
+  }
+
+  const hasParents = awake >= NATURAL_PARENTS;
+  const bearsNaturally = !isApproach && hasParents && targetBearsChildren(crewTarget, "natural");
+  let naturalEffect = "no natural births this turn";
+  let parents: string | null = null;
+
+  if (bearsNaturally) {
+    naturalEffect = `−${GENE_POOL_STEP} each, down to 0 · ${childhoodRisk(ship.genePool)}`;
+
+    if (ship.genePool <= 0) {
+      naturalEffect = `the pool is already at 0 · ${childhoodRisk(ship.genePool)}`;
+    }
+
+    parents = `${NATURAL_PARENTS} adults must survive the years for natural births.`;
+
+    if (awake === NATURAL_PARENTS) {
+      parents = "Every adult awake must survive the years for natural births.";
+    }
+  }
+
+  return {
+    embryos: `Thaw embryos · ${ship.cryo.embryos} left · ${embryoEffect}`,
+    natural: `Natural births · no embryo · ${naturalEffect}`,
+    embryoRefusal,
+    parents,
+  };
+}
+
+// This turn's risk to each natural birth, from the pool as the turn starts.
+function childhoodRisk(genePool: number): string {
+  const odds = childhoodDeathOdds(genePool);
+
+  if (odds === 0) {
+    return "healthy this turn";
+  }
+
+  return `${chanceWords(odds)} die in childhood this turn`;
+}
+
+// The odds the screen states, in words: "1 in 2", "3 in 4".
+export function chanceWords(odds: number): string {
+  if (odds === 0.75) {
+    return "3 in 4";
+  }
+
+  if (odds === 0.5) {
+    return "1 in 2";
+  }
+
+  return `${Math.round(odds * 100)} in 100`;
+}
+
+function capitalize(text: string): string {
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 }
 
 // Whether a sleeper can wake into the incoming crew: one is banked and life
 // support has a place. Read on the incoming ship, so a staged wake into the
 // last place doesn't change it.
 export function canWake(ship: Ship): boolean {
-  return ship.cryo.sleepers.length > 0 && ship.crew.length < lifeSupportParts(ship.bays).total;
+  return wakeableCount(ship) > 0;
+}
+
+// How many sleepers can wake into this crew: those banked, up to the places
+// life support has free.
+export function wakeableCount(ship: Ship): number {
+  const places = lifeSupportParts(ship.bays).total - ship.crew.length;
+
+  return Math.max(0, Math.min(ship.cryo.sleepers.length, places));
 }
 
 // A sleeper's checkbox: an unchecked one is disabled, and says why, while life
@@ -205,7 +383,12 @@ export type CryoLines = {
   lean: string | null;
 };
 
-export function cryoLines(ship: Ship, waking: number, crewTarget: number): CryoLines {
+export function cryoLines(
+  ship: Ship,
+  waking: number,
+  crewTarget: number,
+  source: BirthSource,
+): CryoLines {
   const parts = lifeSupportParts(ship.bays);
   const awake = ship.crew.length + waking;
   const sources = [`rooms ${parts.rooms}`];
@@ -225,17 +408,25 @@ export function cryoLines(ship: Ship, waking: number, crewTarget: number): CryoL
     full = "Life support is full: no one else can wake.";
   }
 
-  let embryos = "The embryo bank is empty: no one can be born.";
+  let embryos = `Each embryo birth thaws one embryo; each still frozen at the star: +${EMBRYO_POINTS}.`;
 
-  if (ship.cryo.embryos > 0) {
-    embryos = `Each birth thaws an embryo · ${ship.cryo.embryos} left · each still frozen at the star: +${EMBRYO_POINTS}.`;
+  if (source === "natural") {
+    embryos = `Natural births thaw no embryos; each still frozen at the star: +${EMBRYO_POINTS}.`;
+  }
+
+  if (ship.cryo.embryos === 0) {
+    embryos = "No embryos will count at the star.";
   }
 
   let lean: string | null = null;
 
   if (crewTarget < LEAN_CREW) {
-    lean =
-      "A smaller crew keeps more embryos frozen, but one bad watch or turn can leave nobody awake.";
+    lean = "With a smaller crew, one bad watch or turn can leave nobody awake.";
+
+    if (source === "embryos") {
+      lean =
+        "A smaller crew keeps more embryos frozen, but one bad watch or turn can leave nobody awake.";
+    }
   }
 
   return {
@@ -296,9 +487,11 @@ export function wokenLines(outcome: TurnOutcome): string[] {
   });
 }
 
-// What the births thawed and what stopped them.
+// What the births thawed, how many joined the crew, and what stopped them.
+// The stop is judged on every birth, a child who died in childhood included.
 export function birthsLine(outcome: TurnOutcome): string {
   const count = outcome.born.length;
+  const attempts = count + outcome.diedYoung.length;
   const left = outcome.ship.cryo.embryos;
 
   if (outcome.birthStop === "approach") {
@@ -309,12 +502,16 @@ export function birthsLine(outcome: TurnOutcome): string {
     return `No children are born on the approach: ${left} embryos stay frozen.`;
   }
 
-  if (count === 0) {
+  if (attempts === 0) {
     if (outcome.birthStop === "target") {
       return "No births: the crew already meets the refill target.";
     }
 
     return `No births: ${STOP_REASONS[outcome.birthStop]}.`;
+  }
+
+  if (outcome.birthSource === "natural") {
+    return naturalBirthsLine(outcome, attempts, outcome.birthStop);
   }
 
   return `${count} ${embryosWord(count)} thawed, ${left} left: ${STOP_REASONS[outcome.birthStop]}.`;
@@ -325,8 +522,51 @@ const STOP_REASONS: Record<Exclude<TurnOutcome["birthStop"], "approach">, string
   nobody: "nobody was left to raise them",
   capacity: "life support is full",
   target: "the crew reached the refill target",
+  parents: `natural births need ${NATURAL_PARENTS} adults to survive the years`,
   embryos: "the embryo bank is empty",
 };
+
+// "4 natural births, 2 joined the crew; the refill counts the 2 who died in
+// childhood: births stopped at the refill target."
+// With children lost the crew falls short of what stopped the births, so the
+// stop names the limit the births reached, not the crew.
+function naturalBirthsLine(
+  outcome: TurnOutcome,
+  attempts: number,
+  birthStop: Exclude<TurnOutcome["birthStop"], "approach">,
+): string {
+  const count = outcome.born.length;
+  const lost = outcome.diedYoung.length;
+  const left = outcome.ship.cryo.embryos;
+  let birth = "births";
+
+  if (attempts === 1) {
+    birth = "birth";
+  }
+
+  let detail = `${count} joined the crew; no embryos thawed, ${left} left`;
+
+  if (lost === 1) {
+    detail = `${count} joined the crew; the refill counts the child who died in childhood`;
+  }
+
+  if (lost > 1) {
+    detail = `${count} joined the crew; the refill counts the ${lost} who died in childhood`;
+  }
+
+  let stop = STOP_REASONS[birthStop];
+  const fellShort = lost > 0;
+
+  if (fellShort && birthStop === "target") {
+    stop = "births stopped at the refill target";
+  }
+
+  if (fellShort && birthStop === "capacity") {
+    stop = "births stopped at the life support limit";
+  }
+
+  return `${attempts} natural ${birth}, ${detail}: ${stop}.`;
+}
 
 function embryosWord(count: number): string {
   if (count === 1) {

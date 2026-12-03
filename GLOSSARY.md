@@ -33,7 +33,7 @@ _Avoid_: escort, shield
 **Recall**: The order that turns the whole EVA team back: crew outside head for the airlock from where they are, and crew still walking to it stay aboard. Once a watch.
 _Avoid_: retreat, abort
 
-**Generation turn**: The screen between watches where the player sets policy (curriculum, archive, who wakes from the cryo bank, the crew size births refill to), then about 20 years pass: crew age, die, are born and learn skills.
+**Generation turn**: The screen between watches where the player sets policy (curriculum, archive, who wakes from the cryo bank, the crew size births refill to and whether births thaw embryos or are natural), then about 20 years pass: crew age, die, are born and learn skills.
 _Avoid_: time skip (that's only the passing of time within it), interlude
 
 **Archive record**: One stored item in the ship AI's decaying memory: a technical manual for a skill, or a cultural or genealogical record. The player keeps a fixed number each generation turn. One that is lost can come back as a copy found on a derelict probe.
@@ -54,7 +54,7 @@ _Avoid_: file, memory
 **Journeyman**: A crew member whose skill level is at least 0.5. Only journeymen can teach their skill to apprentices.
 _Avoid_: teacher (that's the role, not the rank), expert
 
-**Apprentice**: A person born during a generation turn, from an embryo, and trained in one skill by its end, if the curriculum gave time to a skill that could be taught; otherwise untrained.
+**Apprentice**: A person born during a generation turn, from an embryo or as a natural birth, who survives childhood and is trained in one skill by the turn's end, if the curriculum gave time to a skill that could be taught; otherwise untrained.
 _Avoid_: kid, student
 
 **Lost skill**: A skill nobody can be taught: no journeyman holds it and its manual is gone from the archive. It comes back only if a sleeper who holds it is woken, or an expedition brings a copy of its manual home and the archive keeps it.
@@ -95,20 +95,26 @@ _Avoid_: building, structure
 **Refit**: Building a module into a bay. Planned in a generation turn, built by the crew over the following years.
 _Avoid_: construction, upgrade
 
-**Cryo bank**: The ship's frozen cargo: sleepers and embryos. It travels with the ship unchanged through watches; a generation turn wakes sleepers from it and thaws an embryo for each birth. What is still in it at the star counts toward the colony score, if someone awake lands the ship.
+**Cryo bank**: The ship's frozen cargo: sleepers and embryos. It travels with the ship unchanged through watches; a generation turn wakes sleepers from it and thaws an embryo for each embryo birth. What is still in it at the star counts toward the colony score, if someone awake lands the ship.
 _Avoid_: cryo storage, freezer
 
 **Sleeper**: An earthborn adult frozen in the cryo bank, a journeyman of one skill. Ages only once woken; woken in a generation turn, they join the crew as the turn starts, and teach, build, age and can die that turn. A woken sleeper can't go back.
 _Avoid_: frozen crew, colonist
 
-**Embryo**: One unit of the cryo bank's embryo count. Every birth thaws one; with none left no one can be born.
+**Embryo**: One unit of the cryo bank's embryo count. Every embryo birth thaws one and widens the gene pool; with none left, only natural births are possible.
 _Avoid_: egg, gamete
 
 **Life support capacity**: How many people can be awake after a generation turn's wakes and births: the rooms' places plus those of each built hydroponics bay and air scrubber. Judged from the bays as the turn starts; not a watch rule (a watch's air and power don't read it).
 _Avoid_: population cap, beds
 
-**Refill target**: The crew size a generation turn's births refill to, set by the player each turn (10 by default; 0 or 1 for no births, since anyone who survives meets 1), never above life support capacity. Births stop at it, at capacity or when the embryos run out.
+**Refill target**: The crew size a generation turn's births refill to, set by the player each turn (10 by default; 0 or 1 for no births, since anyone who survives meets 1, and 2 for no natural births, since their two parents already meet it), never above life support capacity. Births stop at it or at capacity, and embryo births also when the embryos run out; a child who dies in childhood counts toward it.
 _Avoid_: population goal
+
+**Gene pool**: How varied the crew's lineage is, a meter from 0 to 100 that starts at 60. Each embryo birth widens it by 4, up to 100, and each natural birth narrows it by 4, down to 0. Below 40 it is narrow and each natural birth has a 1 in 2 chance to die in childhood; below 20 it is failing, 3 in 4. The pool at the start of a generation turn sets that turn's risk. Waking a sleeper doesn't move it.
+_Avoid_: genetic diversity, bloodline
+
+**Natural birth**: A birth among the crew that thaws no embryo: it needs two adults who survive the years and narrows the gene pool. Chosen per generation turn instead of embryo births; below a gene pool of 40 the child may die in childhood.
+_Avoid_: organic birth, pregnancy
 
 **Cryo vault**: Where the deck shows the cryo bank in a watch: a sealed fitting south of the bays with one pod per sleeper, dark once its sleeper is woken, and the embryo store. Like a module it is outside the room network; crew never enter it.
 _Avoid_: cryo room, cryo bay
