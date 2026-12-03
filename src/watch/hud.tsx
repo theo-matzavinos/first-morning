@@ -11,6 +11,7 @@ import {
   DECK,
   EVA_TEAM_MAX,
   formatCryoBank,
+  formatDamagedPods,
   formatDistance,
   isModulePowered,
   isOutside,
@@ -205,7 +206,10 @@ export function WatchHud(props: HudProps) {
       <p class="hud-line">
         Crew {livingCrew(props.watch)} / {props.watch.crew.length}
       </p>
-      <p class="hud-line">Cryo {formatCryoBank(props.watch.cryo)}</p>
+      <p class="hud-line">
+        Cryo {formatCryoBank(props.watch.cryo)}
+        <Show when={formatDamagedPods(props.watch.cryo)}>{(damaged) => <> · {damaged()}</>}</Show>
+      </p>
       <Show when={props.watch.breach !== null}>
         <p class="hud-line">
           Breach <strong>{breachLine(props.watch)}</strong>

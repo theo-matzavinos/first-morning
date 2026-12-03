@@ -380,3 +380,30 @@
     padding: 16px 16px 40px;
   }
 }
+
+/* A failing pod's answers replace its wake checkbox: its own group, set off
+   from the elective rows, with the mark beside the legend so the state isn't
+   carried by color alone. */
+.turn-cryo .turn-pod {
+  margin: 4px 0 8px;
+  padding: 4px 8px 6px;
+  border: 1px solid #d08770;
+}
+
+.turn-cryo .turn-pod legend {
+  padding: 0 4px;
+}
+
+.turn-cryo .turn-pod label {
+  display: block;
+  margin: 2px 0;
+}
+
+.turn-cryo .turn-pod p {
+  margin: 0 0 4px 24px;
+}
+
+.turn-pod-mark,
+.turn-pod-damaged {
+  color: #d08770;
+}

@@ -14,11 +14,12 @@ import { evenCurriculum } from "./curriculum";
 import { archiveForTurn, recoverRecord } from "./expedition";
 import { cultureLine, restoreNote } from "./generation-turn";
 import { passGeneration, type TurnChoices } from "./turn";
+import { withSoundPods } from "../sim/testing";
 
 // Run 4's opening (engineering, history and doctrine corrupted) with the
 // archive room repaired, as a turn after its repair would start.
 function repaired(changes: Partial<Ship> = {}): Ship {
-  const opening = afterTheRay(createShip(4), 4);
+  const opening = withSoundPods(afterTheRay(createShip(4), 4));
 
   return {
     ...opening,
@@ -118,7 +119,7 @@ describe("restoring the navigation record", () => {
 
 describe("restoring a corrupted record", () => {
   test("refused while the archive room is offline or repairing, or for a record that isn't corrupted", () => {
-    const opening = afterTheRay(createShip(4), 4);
+    const opening = withSoundPods(afterTheRay(createShip(4), 4));
     const repairing = repaired({
       roomCondition: { ...opening.roomCondition, archive: { status: "repairing", progress: 0.25 } },
     });
@@ -307,7 +308,7 @@ describe("cultureLine", () => {
 
   test("a turn that can't restore yet leaves a corrupted Earth culture restorable, not forgotten", () => {
     // Run 2's opening corrupts Earth culture; on turn 1 the archive room is offline.
-    const ship = afterTheRay(createShip(2), 2);
+    const ship = withSoundPods(afterTheRay(createShip(2), 2));
 
     expect(ship.corrupted).toContain("earth-culture");
 

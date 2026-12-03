@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import { afterTheRay, createShip, type Burn, type Ship, type TargetKind } from "../sim";
+import { withSoundPods } from "../sim/testing";
 import {
   keepCount,
   openingArchive,
@@ -337,8 +338,9 @@ describe("the turn screen's fall-backs", () => {
   // Run 4's opening on turn 2: the archive room repaired on turn 1, the ray's
   // damage otherwise as it left it (navigation and the drive damaged;
   // engineering, history and doctrine corrupted), feedstock for the drive.
+  // Its pods are sound: failing pods are pods.test.ts's.
   const SEED = 4;
-  const opening = afterTheRay(createShip(SEED), SEED);
+  const opening = withSoundPods(afterTheRay(createShip(SEED), SEED));
   const turnTwo: Ship = {
     ...opening,
     distance: 36,

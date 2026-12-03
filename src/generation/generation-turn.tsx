@@ -7,6 +7,7 @@ import {
   SKILLS,
   turnsToStar,
   type Burn,
+  type CrewId,
   type Person,
   type Ship,
   type SkillKind,
@@ -24,18 +25,21 @@ import {
   type Restore,
 } from "./archive";
 import { BurnPanel, BurnReport, burnWithExpedition } from "./burn-panel";
-import { defaultBirthSource, defaultCrewTarget, wakeSleepers } from "./cryo";
+import { defaultBirthSource, defaultCrewTarget, wakeRefusal, wakeSleepers } from "./cryo";
 import {
   birthControl,
   birthsLine,
   canWake,
   CryoPanel,
   CryoReport,
+  forcedWakes,
   noApprenticesReason as noApprenticesReasonFor,
+  podAnswerRefusals,
   targetBearsChildren,
+  type PodRefusals,
 } from "./cryo-panel";
 import { CURRICULUM_POINTS, evenCurriculum, teachablePoints, type Curriculum } from "./curriculum";
-import { archiveForTurn, expeditionOffers } from "./expedition";
+import { archiveForTurn, expeditionOffers, expeditionRefusal } from "./expedition";
 import { ExpeditionOffer, ExpeditionReport } from "./expedition-offer";
 import { burnRefusal } from "./fuel";
 import { FuelPanel, FuelReport } from "./fuel-panel";
@@ -44,6 +48,15 @@ import { integrationFor } from "./integration";
 import { IntegrationPanel, IntegrationReport, schismStall } from "./integration-panel";
 import { GenePoolPanel, GenePoolReport } from "./gene-pool-panel";
 import "./generation-turn.css";
+import {
+  failingPods,
+  podChoicesRefusal,
+  podNumber,
+  podOutcomes,
+  settlePods,
+  type PodChoice,
+  type PodChoices,
+} from "./pods";
 import { driveRepairRefusal, hasModule, type RefitPlan } from "./refit";
 import { planWithRestore, RefitPanel, RefitReport } from "./refit-panel";
 import { isTeachable, JOURNEYMAN, skillChanges, teachingSources, type Teaching } from "./teaching";
@@ -61,6 +74,13 @@ export type GenerationTurnProps = {
   // deceleration check.
   number: number;
   onContinue: (next: { ship: Ship; archive: Archive }) => void;
+};
+
+// The elective wakes and the failing pods' answers: one draft, so a handler
+// checks a candidate against both in one write.
+type WakeDraft = {
+  wake: readonly SleeperId[];
+  pods: PodChoices;
 };
 
 type ArchiveDraft = {
@@ -109,7 +129,8 @@ export function GenerationTurn(props: GenerationTurnProps) {
   const [burn, setBurn] = createSignal<Burn>("coast");
   const [refitNote, setRefitNote] = createSignal("");
   const [burnNote, setBurnNote] = createSignal("");
-  const [wake, setWake] = createSignal<readonly SleeperId[]>([]);
+  const [wakeDraft, setWakeDraft] = createSignal<WakeDraft>({ wake: [], pods: {} });
+  const wake = () => wakeDraft().wake;
   const [crewTarget, setCrewTarget] = createSignal(defaultCrewTarget(props.ship));
   const [birthSource, setBirthSource] = createSignal<BirthSource>(defaultBirthSource(props.ship));
   // The archive this turn holds, a recovered record back in it, and the chosen
@@ -130,6 +151,8 @@ export function GenerationTurn(props: GenerationTurnProps) {
   const isNavigationDamaged = !isWorking(props.ship.systems.navigation);
   const isLastTurn = reachesStar(props.ship);
   const capacity = lifeSupportCapacity(props.ship);
+  // The pods failing this turn: seeded, so the same ones passGeneration sees.
+  const failing = failingPods(props.ship, props.seed);
   let offers = expeditionOffers(props.seed);
 
   if (isLastTurn) {
@@ -142,14 +165,85 @@ export function GenerationTurn(props: GenerationTurnProps) {
   // still hand the next ship over once.
   let isHandedOver = false;
 
-  // The ship as the turn starts, the chosen sleepers woken and the chosen
-  // restore applied: the same calls passGeneration makes, so teaching, the
-  // refit pace, the drive and the distance show what the years will see. The
-  // draft only ever holds a restore restoreRefusal accepts.
-  const start = createMemo(() => ({
-    ...wakeSleepers(props.ship, wake()),
-    systems: systemsForTurn(props.ship, archiveDraft().restore),
-  }));
+  // The ship as the turn starts, the chosen restore applied and the failing
+  // pods answered, and the wakes with the forced ones: the same calls
+  // passGeneration makes, so the fuel, the burn, the expedition and all that
+  // follows see the repairs. The draft only ever holds a restore
+  // restoreRefusal accepts.
+  const settled = createMemo(() =>
+    settlePods(
+      { ...props.ship, systems: systemsForTurn(props.ship, archiveDraft().restore) },
+      props.seed,
+      wakeDraft().pods,
+      wakeDraft().wake,
+    ),
+  );
+  // The ship as the turn starts, the chosen sleepers woken: teaching, the
+  // refit pace, the drive and the distance show what the years will see. Only
+  // a draft wakeRefusal accepts is woken: the handlers keep the draft legal,
+  // and missing() says why if it isn't.
+  const start = createMemo(() => {
+    const { ship, wake: waking } = settled();
+
+    if (wakeRefusal(ship, waking) !== null) {
+      return wakeSleepers(ship, []);
+    }
+
+    return wakeSleepers(ship, waking);
+  });
+  // Each failing pod's answers, checked against the rest of the draft.
+  const podRefusals = createMemo(() => {
+    const refusals: Partial<Record<SleeperId, PodRefusals>> = {};
+    const draft = { ...wakeDraft(), expedition: expedition(), burn: burn() };
+
+    for (const id of failing) {
+      refusals[id] = podAnswerRefusals(props.ship, props.seed, id, draft);
+    }
+
+    return refusals;
+  });
+  // Who a failing pod's wake answer brings in, by crew id, with the pod number.
+  const failingWakes = createMemo(() => {
+    const woken = start().crew.slice(props.ship.crew.length);
+    const outcomes = podOutcomes(props.ship, props.seed, wakeDraft().pods, settled().wake, woken);
+    const byCrew = new Map<CrewId, number>();
+
+    for (const pod of outcomes) {
+      if (pod.woken !== null) {
+        byCrew.set(pod.woken.id, podNumber(pod.sleeper.id));
+      }
+    }
+
+    return byCrew;
+  });
+  // Why the pod answers, the wakes, the expedition and the burn can't stand
+  // together, or null: the checks passGeneration makes, on the settled ship.
+  const podsMissing = createMemo(() => {
+    const draft = wakeDraft();
+
+    for (const id of failing) {
+      if (draft.pods[id] === undefined) {
+        return `Decide what happens to pod ${podNumber(id)}.`;
+      }
+    }
+
+    const target = expedition();
+    let reason =
+      podChoicesRefusal(props.ship, props.seed, draft.pods, draft.wake) ??
+      wakeRefusal(settled().ship, settled().wake);
+
+    if (reason === null && target !== null) {
+      reason = expeditionRefusal(settled().ship, props.seed, target);
+    }
+
+    reason ??= burnRefusal(settled().ship, burn(), target);
+
+    if (reason === null) {
+      return null;
+    }
+
+    return `${capitalise(reason)}.`;
+  });
   // No births can happen this turn, so the curriculum teaches no one: Pass
   // sends the even split and keeps the draft for when births come back.
   const noApprenticesReason = createMemo(() =>
@@ -264,6 +358,12 @@ export function GenerationTurn(props: GenerationTurnProps) {
   });
   const restored = () => skills().restored;
   const missing = createMemo(() => {
+    const pods = podsMissing();
+
+    if (pods !== null) {
+      return pods;
+    }
+
     if (noApprenticesReason() === null && unassigned() > 0) {
       return `Assign ${unassigned()} more ${plural(unassigned(), "hour", "hours")}.`;
     }
@@ -391,6 +491,8 @@ export function GenerationTurn(props: GenerationTurnProps) {
     setRefitNote("");
   }
 
+  // A burn the fuel left after the repairs can't pay for stays unchosen, so a
+  // repair chosen first holds.
   function chooseBurn(choice: Burn): void {
     flush();
 
@@ -400,35 +502,77 @@ export function GenerationTurn(props: GenerationTurnProps) {
 
     setBurn(choice);
     setBurnNote("");
+    // Apply it before the next activation in the same task: it can leave
+    // too little fuel for a repair, whose radio must be disabled by then.
+    flush();
   }
 
-  // The target wins over the burn: one the drafted burn can't be paid with
-  // after it drops the burn to coast (docs/adr/0010).
+  // A target the fuel left after the repairs can't pay for stays unchosen, so
+  // a repair chosen first holds. The target wins over the burn: one the
+  // drafted burn can't be paid with after it drops the burn to coast
+  // (docs/adr/0010).
   function chooseExpedition(target: TargetKind | null): void {
     flush();
+
+    if (target !== null && expeditionRefusal(settled().ship, props.seed, target) !== null) {
+      return;
+    }
 
     const next = burnWithExpedition(start(), burn(), target);
 
     setExpedition(target);
     setBurn(next.burn);
     setBurnNote(next.note);
+    // Apply it before the next activation in the same task: it can leave
+    // too little fuel for a repair, whose radio must be disabled by then.
+    flush();
   }
 
-  // Only a sleeper still in the bank, and only while life support has a place.
+  // Only a sleeper still in the bank whose pod isn't failing, and only while
+  // life support has a place after every wake, forced ones included.
   function toggleWake(id: SleeperId, isWaking: boolean): void {
-    setWake((current) => {
+    setWakeDraft((current) => {
       if (!isWaking) {
-        return current.filter((other) => other !== id);
+        return { ...current, wake: current.wake.filter((other) => other !== id) };
       }
 
-      const isFull = props.ship.crew.length + current.length >= capacity;
+      const awake =
+        props.ship.crew.length + current.wake.length + forcedWakes(failing, current.pods);
+      const isFull = awake >= capacity;
 
-      if (isFull || current.includes(id)) {
+      if (isFull || current.wake.includes(id) || failing.includes(id)) {
         return current;
       }
 
-      return [...current, id];
+      return { ...current, wake: [...current.wake, id] };
     });
+  }
+
+  // Checked against the draft the updater is given and the expedition once
+  // earlier edits land, so a stale radio can't stage an answer the rest of the
+  // draft refuses: whichever choice came first holds.
+  function choosePod(id: SleeperId, choice: PodChoice): void {
+    flush();
+
+    const target = expedition();
+    const drafted = burn();
+
+    setWakeDraft((current) => {
+      if (!failing.includes(id)) {
+        return current;
+      }
+
+      const draft = { ...current, expedition: target, burn: drafted };
+
+      if (podAnswerRefusals(props.ship, props.seed, id, draft)[choice] !== null) {
+        return current;
+      }
+
+      return { ...current, pods: { ...current.pods, [id]: choice } };
+    });
+    // Apply it before the next activation in the same task: it can leave
+    // too little fuel for a target or a burn, whose radios must be disabled by then.
+    flush();
   }
 
   function changeCrewTarget(change: number): void {
@@ -456,6 +600,7 @@ export function GenerationTurn(props: GenerationTurnProps) {
           expedition: expedition(),
           burn: burn(),
           wake: wake(),
+          pods: wakeDraft().pods,
           crewTarget: crewTarget(),
           birthSource: birthSource(),
         },
@@ -500,6 +645,9 @@ export function GenerationTurn(props: GenerationTurnProps) {
                 !isWorking(start().systems.navigation),
               )}
             </p>
+            <For each={failing}>
+              {(id) => <p class="turn-lede turn-warning">Pod {podNumber(id)} is failing.</p>}
+            </For>
 
             <div class="turn-columns">
               <section aria-labelledby="turn-crew-heading">
@@ -629,6 +777,10 @@ export function GenerationTurn(props: GenerationTurnProps) {
               <CryoPanel
                 ship={props.ship}
                 wake={wake()}
+                failing={failing}
+                pods={wakeDraft().pods}
+                podRefusals={podRefusals()}
+                onPodChoice={choosePod}
                 crewTarget={crewTarget()}
                 birthSource={birthSource()}
                 onWake={toggleWake}
@@ -647,6 +799,7 @@ export function GenerationTurn(props: GenerationTurnProps) {
                 noApprenticesReason={noApprenticesReason()}
                 teachableHours={teachable()}
                 schismTeachableHours={schismTeachable()}
+                failingWakes={failingWakes()}
               />
             </div>
 
@@ -792,7 +945,7 @@ export function GenerationTurn(props: GenerationTurnProps) {
               }
             >
               <ExpeditionOffer
-                ship={props.ship}
+                ship={settled().ship}
                 seed={props.seed}
                 offers={offers}
                 choice={expedition()}
@@ -1255,9 +1408,12 @@ function describeApprentice(
 }
 
 // The Died section's line when no one awake died: children who died young are
-// reported under Born, so it doesn't say no one died.
+// reported under Born and sleepers let go under Failing pods, so it doesn't
+// say no one died.
 export function noDeathsLine(outcome: TurnOutcome): string {
-  if (outcome.diedYoung.length > 0) {
+  const letGo = outcome.pods.some((pod) => pod.choice === "let-go");
+
+  if (outcome.diedYoung.length > 0 || letGo) {
     return "No one in the crew died.";
   }
 

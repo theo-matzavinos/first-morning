@@ -28,6 +28,7 @@ import { expeditionOffers } from "./expedition";
 import { yearsBurn } from "./fuel";
 import { JOURNEYMAN } from "./teaching";
 import { passGeneration, type TurnChoices, type TurnOutcome } from "./turn";
+import { withSoundPods } from "../sim/testing";
 
 const KEEP_THREE: ArchiveRecordId[] = ["manual:engineering", "manual:medicine", "earth-culture"];
 
@@ -98,7 +99,7 @@ describe("waking sleepers", () => {
   });
 
   test("after the ray: seven places for five awake, so two wake and a third is refused", () => {
-    const opening = afterTheRay(createShip(15), 15);
+    const opening = withSoundPods(afterTheRay(createShip(15), 15));
     const archive = openingArchive(opening);
     const turn = (extra: Partial<TurnChoices>) =>
       passGeneration(

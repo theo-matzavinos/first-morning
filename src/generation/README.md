@@ -63,9 +63,12 @@ import {
   evenCurriculum,
   expeditionOffers,
   expeditionRefusal,
+  failingPods,
   keepCount,
   passGeneration,
   refitRefusal,
+  settlePods,
+  type PodChoices,
   restoreRefusal,
   type RefitPlan,
   wakeRefusal,
@@ -92,17 +95,28 @@ if (refitRefusal(ship, draft) === null) {
   refit = draft;
 }
 
+// Required when a damaged pod fails this turn: one answer for each failing pod
+// (# The cryo bank). Here each is let go; "wake" joins the wakes and "repair" pays 300
+// fuel first. podChoicesRefusal gives null or why not; passGeneration throws it.
+const failing = failingPods(ship, seed); // [] on most turns, ["sleeper-1", "sleeper-5"] on some
+const pods: PodChoices = Object.fromEntries(failing.map((id) => [id, "let-go"]));
+// The ship as the turn starts once the pods are answered: repairs paid, the let go gone.
+// Fuel and wakes are judged on it.
+const { ship: settled } = settlePods(ship, seed, pods, []);
+
 // Optional too. One of this turn's offers, if the fuel covers it. On the turn that
 // reaches the star no watch follows to meet a target: expeditionRefusal refuses every
 // one ("the ship is turning to brake") and the screen offers none.
 const offers = reachesStar(ship) ? [] : expeditionOffers(seed); // [] | ["comet"] | ["debris-field", "derelict-probe"]
-const expedition = offers.find((target) => expeditionRefusal(ship, seed, target) === null) ?? null;
+const expedition = offers.find((target) => expeditionRefusal(settled, seed, target) === null) ?? null;
 // Optional: push, if the drive works and the fuel the expedition leaves pays for it (# The drive).
-const burn = burnRefusal(ship, "push", expedition) === null ? "push" : "coast";
+const burn = burnRefusal(settled, "push", expedition) === null ? "push" : "coast";
 
-// Optional. Sleepers to wake as the turn starts, by their bank ids. wakeRefusal gives
-// null, or why not ("life support has 1 place free"); passGeneration throws it.
-const wake = wakeRefusal(ship, ["sleeper-3"]) === null ? (["sleeper-3"] as const) : [];
+// Optional. Sleepers to wake as the turn starts, by their bank ids; a failing pod's
+// sleeper wakes through its answer instead. wakeRefusal gives null, or why not
+// ("life support has 1 place free"); passGeneration throws it.
+const canWakeThree = !failing.includes("sleeper-3") && wakeRefusal(settled, ["sleeper-3"]) === null;
+const wake = canWakeThree ? (["sleeper-3"] as const) : [];
 // Optional. The crew size births refill to, a whole number from 0 to life support
 // capacity; omitted is defaultCrewTarget(ship): 10, or the capacity if lower.
 // crewTargetRefusal gives null or the allowed range; passGeneration throws it.
@@ -116,7 +130,7 @@ const birthSource = defaultBirthSource(ship);
 const outcome = passGeneration(
   ship,
   archive,
-  { curriculum: evenCurriculum(), kept, refit, expedition, wake, crewTarget, birthSource, restore, burn },
+  { curriculum: evenCurriculum(), kept, refit, expedition, wake, pods, crewTarget, birthSource, restore, burn },
   seed,
 );
 // { ship, archive, died: { person, ageAtDeath }[], born, diedYoung: Person[],
@@ -124,7 +138,7 @@ const outcome = passGeneration(
 //   integration: { integrators, integrated, unintegrated: Person[], hours, untrained, schism },
 //   refits: (({ bayId, module } | { roomId } | { system: "drive" }) & { progress, work, gained })[],
 //   capacity, expedition, recovered, restored, navigationRestored, yearsBurned, woken: Person[],
-//   burn, travelled, driveFuel,
+//   burn, travelled, driveFuel, pods: { sleeper, choice, woken: Person | null }[],
 //   birthStop: "approach" | "zero" | "nobody" | "capacity" | "target" | "parents" | "embryos" }
 ```
 
@@ -135,8 +149,9 @@ The ship carries frozen cargo in `ship.cryo` (src/sim/cryo.ts): five sleepers, e
 - **Life support capacity.** `lifeSupportCapacity(ship)` in src/sim: the online rooms' places (11 with all online, 7 at the ray's opening), plus 3 for a built hydroponics bay and 2 for a built air scrubber. It's judged once, from the rooms and bays as the turn starts, and caps who can be awake after wakes and births; a module finishing or a room repaired this turn adds its places from the next, and a power switch doesn't matter, as for the years' burn, which also ignores switches. Unlike the burn it counts only online rooms: an offline room still pays its standing charge (# Fuel). Watch air and power don't read it. The places line names offline rooms that would add places ("rooms 7 · hydroponics and medbay offline").
 - **Wakes.** `wakeSleepers(ship, wake)` moves the chosen sleepers into the crew as the turn starts, in bank order whatever order they were chosen in, each with a fresh crew id from `nextCrewNumber`. They are earthborn and unintegrated (# Integration). They count for teaching and build capacity, unless a schism keeps them apart, and age and roll their death like everyone else. A pod, once emptied, stays empty. The screen previews the same call, so its crew list, curriculum, teaching sources and refit pace show the woken; the pace assumes no schism, and the Integration section names the work a schism would hold back.
 - **Births.** After the deaths births refill the crew from the turn's one source. Each embryo birth thaws one embryo; natural births thaw none but need two survivors. Births stop at the first of: the refill target, life support capacity and, for embryo births, an empty bank; with nobody left alive, none. `birthStop` says which: too few parents for natural births is the reason ahead of the target or capacity, since none were possible. Embryo births can't be chosen with an empty bank (`birthSourceRefusal`). The turn that reaches the star has no births, so its embryos stay banked for the score.
+- **Failing pods.** The ray damages three pods (`Sleeper.pod`). In every turn, the approach included, each damaged pod still holding its sleeper fails with a 1 in 2 chance (`failingPods(ship, seed)` in src/generation/pods.ts, one salted stream per pod, so one pod's answer never moves another's roll). `TurnChoices.pods` gives each failing pod one answer, read from the record's own enumerable keys (what JSON carries; a hidden or inherited key is no answer): `"wake"` (it joins the wakes and goes through `wakeSleepers`, so it needs a place like any wake), `"repair"` (300 fuel, paid as the turn starts before the expedition, the burn and the years; the pod is sound for good) or `"let-go"` (the sleeper leaves the bank and never scores). `passGeneration` refuses an unanswered failing pod, an answer for one that isn't failing, a failing pod's sleeper among the elective wakes, or repairs the fuel can't pay (`podChoicesRefusal`). It applies the answers first (`settlePods`) and reports each failing pod (`TurnOutcome.pods`) (docs/adr/0011-failing-pods-force-a-choice.md).
 - **The gene pool.** `ship.genePool`, 0 to 100 from 60 (src/sim/gene-pool.ts), moves only in a generation turn: +4 for each embryo birth, −4 for each natural birth, clamped (`genePoolAfter`, src/generation/gene-pool.ts). Below 40 (narrow) each natural birth has a 1 in 2 chance to die in childhood, below 20 (failing) 3 in 4 (`childhoodDeathOdds`), judged from the pool as the turn starts; embryo births are always healthy. Every birth, a child who dies young included, takes a crew id, moves the pool and counts toward the refill target; the children who die are `diedYoung`, untrained and not crew. The childhood rolls use their own stream, after every birth's name, age and id, so an embryo-only turn draws exactly what it did before natural births existed. A watch carries the pool unchanged; waking a sleeper doesn't move it (docs/adr/0007).
-- **The screen.** The Cryo bank section lists the sleepers to wake, the places taken and where they come from, and a "Refill the crew to" stepper that starts at `defaultCrewTarget` each turn. While life support is full every unchecked Wake box is disabled and points to the reason; a checked one stays enabled so the wake can be undone (`wakeBox`). The stepper shows except on the last turn (`birthControl`), where it gives way to a note that no children are born on the approach; its note says which targets bring no births from the chosen source (`stepperNote`). Under it a Births radio picks the source, each option saying what a birth costs, does to the pool and risks this turn (`birthSourceLines`): Thaw embryos is disabled, with its reason, when the bank is empty; Natural births never is, and with fewer than two awake (staged wakes counted) says no one is born. The radios are disabled on the approach. With no apprentices coming (the last turn, a target of 0 or 1, which anyone who survives already meets, natural births at a target of 2 or with fewer than two awake) the curriculum gives way to the reason (`noApprenticesReason`) and the turn passes an even one; the lede asks only for the decisions left (`turnLede`). The Gene pool section beside it shows the meter with its 40 mark, the value and tier, what this turn's choice does to it, and the standing rule (`genePoolLines`). The outcome's Woken section says what became of each woken sleeper; a line says how many were born, how many embryos they thawed or how many joined the crew, and why births stopped; and the gene pool lines name any child who died young and how the pool moved (`genePoolReportLines`).
+- **The screen.** The Cryo bank section lists the sleepers to wake, the places taken and where they come from, and a "Refill the crew to" stepper that starts at `defaultCrewTarget` each turn. While life support is full every unchecked Wake box is disabled and points to the reason; a checked one stays enabled so the wake can be undone (`wakeBox`). The stepper shows except on the last turn (`birthControl`), where it gives way to a note that no children are born on the approach; its note says which targets bring no births from the chosen source (`stepperNote`). Under it a Births radio picks the source, each option saying what a birth costs, does to the pool and risks this turn (`birthSourceLines`): Thaw embryos is disabled, with its reason, when the bank is empty; Natural births never is, and with fewer than two awake (staged wakes counted) says no one is born. The radios are disabled on the approach. With no apprentices coming (the last turn, a target of 0 or 1, which anyone who survives already meets, natural births at a target of 2 or with fewer than two awake) the curriculum gives way to the reason (`noApprenticesReason`) and the turn passes an even one; the lede asks only for the decisions left (`turnLede`). The Gene pool section beside it shows the meter with its 40 mark, the value and tier, what this turn's choice does to it, and the standing rule (`genePoolLines`). A failing pod's row swaps its Wake box for its own three radios (Wake them now, Repair the pod · 300 fuel, Let them go), none checked, and Pass waits for each answer. A refused answer is disabled with its reason under it (`podAnswerRefusals`): a wake when no place is left after the other wakes, a repair when the other repairs, the chosen target and the burn leave less than 300. Between a repair and the target or the burn, whichever came first holds: a later repair names what took the fuel, a later target or burn is refused at its own threshold on the fuel the repairs leave; between the target and the burn P4's fall-back to coast stands. A pod answer, a target or a burn applies as it is chosen, so whatever it leaves no fuel for is disabled before the next activation, even one in the same task. A damaged pod that holds says its odds. The Fuel, Burn and Expedition sections read the ship after the repairs. On the approach, a forced wake's Integration line weighs the pod, not the cargo. The outcome's Failing pods section says what became of each failing pod (`podReportLines`), and its Woken section says what became of each woken sleeper; a line says how many were born, how many embryos they thawed or how many joined the crew, and why births stopped; and the gene pool lines name any child who died young and how the pool moved (`genePoolReportLines`).
 
 ## Refits
 
@@ -182,8 +197,9 @@ const staged = { ...ship, systems: systemsForTurn(ship, restore) }; // navigatio
 // 2. The drive: a Work job once navigation works (a restore this turn counts).
 driveRepairRefusal(staged); // null, "needs navigation", "already under way", "the drive works", "needs 20 feedstock"
 
-// 3. A burn, from the turn after the repair is done.
-burnRefusal(ship, "push", expedition); // null, "the ship is turning to brake", "the drive is still being repaired",
+// 3. A burn, from the turn after the repair is done; on the fuel the pod repairs leave
+// (`settled`, # The cryo bank).
+burnRefusal(settled, "push", expedition); // null, "the ship is turning to brake", "the drive is still being repaired",
 //                                      // "the drive is damaged", "needs 1000 fuel" (after the expedition)
 travel(ship, "push"); // 10, or less near the star; the approach covers what is left
 ```
@@ -196,7 +212,7 @@ travel(ship, "push"); // 10, or less near the star; the approach covers what is 
 
 ## Fuel
 
-Every turn burns the years' fuel, and a turn with an expedition burns that first, then the drive's burn; nothing refuels (docs/adr/0004):
+Every turn burns the years' fuel, and a turn with an expedition burns that first, then the drive's burn; pod repairs come before all of them (# The cryo bank); nothing refuels (docs/adr/0004). The example is a turn with no pod repair. With one, forecast and check affordability on the settled ship (`settlePods(ship, seed, pods, wake).ship`) wherever it calls `fuelAfterTurn`, `expeditionRefusal` or `burnRefusal`, but still pass the incoming ship, with `pods`, to `passGeneration`, which settles them itself:
 
 ```ts
 import { expeditionRefusal, fuelAfterTurn, passGeneration, yearsBurn } from "../generation";
@@ -248,13 +264,13 @@ const atTheStar = creditedSkills(ship.crew); // the skills the colony score cred
 ## The turn, in order
 
 1. A record the last watch's EVA crew brought home is put back in the archive, then a restored corrupted record joins it (# Corrupted records). A restored navigation record doesn't: navigation works from the turn's start, so the distance shows and the drive's repair can be planned, and the keep count is unchanged (# The drive). The player keeps `keepCount(held, ship.bays)` records, counted from that held list (half of those held, rounded up: 6 → 3 → 2 → 1 → 1; with an archive vault, one more up to all of them), spreads `CURRICULUM_POINTS` (10) hours across the skills, may plan one job (a refit, a room repair or the drive's repair) and may choose one offered target and a burn.
-2. The chosen sleepers wake and join the crew (# The cryo bank). Life support capacity is read from the rooms and bays as the turn starts.
+2. The failing pods are answered: repairs are paid in fuel, sleepers let go leave the bank (# The cryo bank). The chosen sleepers and the pods answered with a wake join the crew. Life support capacity is read from the rooms and bays as the turn starts.
 3. Integration, on the crew with the woken: who is taken in, who is left over, their hours, and the schism roll (# Integration).
 4. Judged at the turn's start, with the woken, and without the left over on a schism: who can teach (journeymen, level ≥ 0.5, alive now, and the kept manuals; a skill with neither is lost, or on a schism may only be out of reach this turn, when its only teachers are the left over), the build capacity (which builds the drive's repair too), and whether a school or vault is built.
-5. Fuel: a chosen target's 500, then the burn's price, then the years' burn, from the bays as the turn started (# Fuel); the burn moves the ship (# The drive). A navigation restore works from the turn's start (the distance shows and the drive's repair can be planned), and the drive it lets the crew repair can cruise or push only from the turn after the repair is done, and never on the approach. The planned job's feedstock is charged and its bay or room starts at 0; the capacity builds the jobs under way (# Refits).
+5. Fuel: after the pod repairs, a chosen target's 500, then the burn's price, then the years' burn, from the bays as the turn started (# Fuel); the burn moves the ship (# The drive). A navigation restore works from the turn's start (the distance shows and the drive's repair can be planned), and the drive it lets the crew repair can cruise or push only from the turn after the repair is done, and never on the approach. The planned job's feedstock is charged and its bay or room starts at 0; the capacity builds the jobs under way (# Refits).
 6. Deaths, by the age each person would reach at the turn's end (`deathOdds`: under 50 5%, 50s 15%, 60s 30%, 70s 60%, 80+ 90%).
 7. Births, if anyone survived and the turn doesn't reach the star, from the chosen source: embryo births thaw one embryo each; natural births need two survivors and thaw none. They refill the crew up to the refill target or life support capacity, and embryo births also stop at the bank's last embryo, whichever comes first. Newborns take ids from `nextCrewNumber` (after the woken) and are 16–20 at the turn's end. Below a gene pool of 40, as the turn started, each natural birth then rolls for childhood death; the gene pool moves by every birth (# The cryo bank).
 8. The newborns who survive childhood are the apprentices. Integration's hours come off the top (# Integration); the rest are split across teachable skills by the curriculum (whole people, largest remainder, seeded ties). Taught by journeymen they reach 0.5–0.9; from a manual alone, 0.3× that (0.7× with a school). With no hour on a teachable skill they stay untrained.
-9. Survivors are 20 years older, and those taken in leave integrated. A sealed but unpatched breach that `endWatch` carried is repaired during the turn (no drone involved), every door opens and every room's and module's power is switched on; resources carry over unchanged but for the feedstock a job spent and the fuel the expedition, the drive's burn and the years burned, so with no fuel left nothing is actually powered.
+9. Survivors are 20 years older, and those taken in leave integrated. A sealed but unpatched breach that `endWatch` carried is repaired during the turn (no drone involved), every door opens and every room's and module's power is switched on; resources carry over unchanged but for the feedstock a job spent and the fuel the pod repairs, the expedition, the drive's burn and the years burned, so with no fuel left nothing is actually powered.
 
-`preview.html` is a dev-only page (`pnpm dev`, then `/src/generation/preview.html?seed=1`) that plays real watches headlessly to a sealed end and runs a turn between them (the first turn can be staged with `pool`, `embryos`, `awake`, `sleepers`, `earthborn` (the last n awake as earthborn not yet integrated) and `approach`; see preview.tsx), until a turn reaches the star, then names the deceleration check's result (the landing grade, or an overshoot). An offered target can be chosen there and its fuel is charged, but the preview ends that expedition watch at tick zero with nobody launched, so the EVA itself needs the main app. The build ignores it.
+`preview.html` is a dev-only page (`pnpm dev`, then `/src/generation/preview.html?seed=1`) that plays real watches headlessly to a sealed end and runs a turn between them (the first turn can be staged with `pool`, `embryos`, `awake`, `sleepers`, `earthborn` (the last n awake as earthborn not yet integrated), `fuel` and `approach`, among others; see preview.tsx; seed 14's first turn has three failing pods and a target), until a turn reaches the star, then names the deceleration check's result (the landing grade, or an overshoot). An offered target can be chosen there and its fuel is charged, but the preview ends that expedition watch at tick zero with nobody launched, so the EVA itself needs the main app. The build ignores it.

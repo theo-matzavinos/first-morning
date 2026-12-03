@@ -36,6 +36,7 @@ import {
 import { describeProgress } from "./refit-panel";
 import { breachOf } from "../sim/testing";
 import { passGeneration, type TurnChoices } from "./turn";
+import { withSoundPods } from "../sim/testing";
 
 const KEEP_THREE: ArchiveRecordId[] = ["manual:engineering", "manual:medicine", "earth-culture"];
 
@@ -442,7 +443,7 @@ describe("room repairs", () => {
   });
 
   test("a paid repair with no engineer waits, then resumes once the engineering sleeper wakes", () => {
-    const opening = afterTheRay(createShip(1), 1);
+    const opening = withSoundPods(afterTheRay(createShip(1), 1));
     const engineer = opening.cryo.sleepers.find((sleeper) => sleeper.skill.kind === "engineering");
 
     if (engineer === undefined) {

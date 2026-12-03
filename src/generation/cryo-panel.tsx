@@ -1,27 +1,43 @@
-import { For, Show } from "solid-js";
+import { flush, For, Show } from "solid-js";
 
 import {
+  BURNS,
   EMBRYO_POINTS,
+  EXPEDITION_FUEL_COST,
   GENE_POOL_MAX,
+  lifeSupportCapacity,
   lifeSupportParts,
   reachesStar,
   SLEEPER_POINTS,
   type Person,
+  type Burn,
   type Ship,
   type SkillKind,
+  type Sleeper,
   type SleeperId,
+  type TargetKind,
 } from "../sim";
 import { birthSourceRefusal } from "./cryo";
+import { formatFuel } from "./fuel-panel";
 import { childhoodDeathOdds, GENE_POOL_STEP, NATURAL_PARENTS, type BirthSource } from "./gene-pool";
+import {
+  failingPods,
+  POD_FAILURE_ODDS,
+  POD_REPAIR_FUEL,
+  podNumber,
+  type PodChoice,
+  type PodChoices,
+} from "./pods";
 import { MODULE_NAMES } from "./refit-panel";
 import { JOURNEYMAN } from "./teaching";
 import type { TurnOutcome } from "./turn";
 
 // The cryo part of the generation turn: life support's places, the sleepers
-// to wake, the crew size births refill to and where the births come from in
-// the choose phase, and who woke and what the births did in the outcome. The
-// turn screen owns the wake selection, the target and the birth source and
-// passes them to passGeneration (docs/adr/0006, docs/adr/0007).
+// to wake, each failing pod's answer, the crew size births refill to and where
+// the births come from in the choose phase, and what became of the failing
+// pods, who woke and what the births did in the outcome. The turn screen owns
+// the wake selection, the pod answers, the target and the birth source and
+// passes them to passGeneration (docs/adr/0006, docs/adr/0007, docs/adr/0011).
 
 // Below this refill target the panel warns that the crew may die out: the P2
 // balance lost lean crews of 6 and 7 to a crew-dead watch (prototype-3).
@@ -32,8 +48,17 @@ type CryoPanelProps = {
   // The turn that reaches the star has no births, so it has no target and no
   // source to choose (birthControl).
   ship: Ship;
-  // The sleepers chosen so far, each still in `ship.cryo`.
+  // The sleepers chosen so far, each still in `ship.cryo`. A failing pod's
+  // sleeper is never among them: they wake through their pod's answer.
   wake: readonly SleeperId[];
+  // This turn's failing pods (failingPods), in bank order.
+  failing: readonly SleeperId[];
+  // The answers given so far, one per failing pod at most.
+  pods: PodChoices;
+  // Each failing pod's answers checked against the rest of the draft
+  // (podAnswerRefusals).
+  podRefusals: Partial<Record<SleeperId, PodRefusals>>;
+  onPodChoice: (id: SleeperId, choice: PodChoice) => void;
   crewTarget: number;
   birthSource: BirthSource;
   onWake: (id: SleeperId, isWaking: boolean) => void;
@@ -43,14 +68,18 @@ type CryoPanelProps = {
 };
 
 // The rows come from the incoming bank, so a staged wake keeps its checkbox to
-// undo it. An unchecked box is disabled while no place is free; a checked one
-// never is.
+// undo it, and a failing pod keeps its answers to change. An unchecked box is
+// disabled while no place is free; a checked one never is. Wakes are counted
+// together, elective and forced.
 export function CryoPanel(props: CryoPanelProps) {
-  const lines = () => cryoLines(props.ship, props.wake.length, props.crewTarget, props.birthSource);
+  const waking = () => props.wake.length + forcedWakes(props.failing, props.pods);
+  const lines = () => cryoLines(props.ship, waking(), props.crewTarget, props.birthSource);
   const capacity = () => lifeSupportParts(props.ship).total;
   const isApproach = () => birthControl(props.ship) === "approach";
   const sources = () =>
-    birthSourceLines(props.ship, props.crewTarget, props.ship.crew.length + props.wake.length);
+    birthSourceLines(props.ship, props.crewTarget, props.ship.crew.length + waking());
+  const hasDamagedPods = () =>
+    props.ship.cryo.sleepers.some((sleeper) => sleeper.pod === "damaged");
   const embryoRefusalId = () => {
     if (sources().embryoRefusal === null) {
       return undefined;
@@ -86,17 +115,40 @@ export function CryoPanel(props: CryoPanelProps) {
 
                 return (
                   <li>
-                    <label class={{ "is-refused": box().disabled }}>
-                      <input
-                        type="checkbox"
-                        checked={isWaking()}
-                        disabled={box().disabled}
-                        aria-describedby={box().describedBy}
-                        onChange={(event) => props.onWake(sleeper.id, event.currentTarget.checked)}
-                      />{" "}
-                      Wake <span class="turn-name">{sleeper.name}</span> {sleeper.age} ·{" "}
-                      {sleeper.skill.kind} {sleeper.skill.level.toFixed(2)}, journeyman
-                    </label>
+                    <Show
+                      when={props.failing.includes(sleeper.id)}
+                      fallback={
+                        <label class={{ "is-refused": box().disabled }}>
+                          <input
+                            type="checkbox"
+                            checked={isWaking()}
+                            disabled={box().disabled}
+                            aria-describedby={box().describedBy}
+                            onChange={(event) => {
+                              const input = event.currentTarget;
+
+                              props.onWake(sleeper.id, input.checked);
+                              flush();
+                              // A refused wake leaves the box as clicked.
+                              input.checked = isWaking();
+                            }}
+                          />{" "}
+                          Wake <span class="turn-name">{sleeper.name}</span> {sleeper.age} ·{" "}
+                          {sleeperSkill(sleeper)}
+                          <Show when={sleeper.pod === "damaged"}>
+                            {" "}
+                            · <span class="turn-pod-damaged">{damagedPodNote()}</span>
+                          </Show>
+                        </label>
+                      }
+                    >
+                      <FailingPod
+                        sleeper={sleeper}
+                        choice={props.pods[sleeper.id]}
+                        refusals={props.podRefusals[sleeper.id]}
+                        onChoose={(choice) => props.onPodChoice(sleeper.id, choice)}
+                      />
+                    </Show>
                   </li>
                 );
               }}
@@ -106,6 +158,9 @@ export function CryoPanel(props: CryoPanelProps) {
             {lines().full}
           </p>
           <p class="turn-note">{lines().sleepers}</p>
+          <Show when={hasDamagedPods()}>
+            <p class="turn-note">{damagedPodsNote()}</p>
+          </Show>
         </fieldset>
       </Show>
       <Show when={isApproach()}>
@@ -183,6 +238,200 @@ export function CryoPanel(props: CryoPanelProps) {
       </Show>
     </section>
   );
+}
+
+const POD_ANSWERS: readonly { choice: PodChoice; label: string }[] = [
+  { choice: "wake", label: "Wake them now" },
+  { choice: "repair", label: `Repair the pod · ${POD_REPAIR_FUEL} fuel` },
+  { choice: "let-go", label: "Let them go" },
+];
+
+type FailingPodProps = {
+  sleeper: Sleeper;
+  choice: PodChoice | undefined;
+  refusals: PodRefusals | undefined;
+  onChoose: (choice: PodChoice) => void;
+};
+
+// A failing pod's answers: one radio group of its own, so answering one pod
+// never clears another, and nothing checked until the player answers. A
+// refused answer is disabled with its reason shown under it; the checked one
+// never is, so it can always be kept. The group is described by the reasons
+// too, since a disabled radio takes no focus: someone tabbing in hears why
+// only the others are open.
+function FailingPod(props: FailingPodProps) {
+  const pod = podNumber(props.sleeper.id);
+  const refusalOf = (choice: PodChoice) => {
+    if (props.choice === choice) {
+      return null;
+    }
+
+    return props.refusals?.[choice] ?? null;
+  };
+  const refusalIdOf = (choice: PodChoice) => `turn-pod-${pod}-${choice}-refusal`;
+  const describedBy = () => {
+    const ids = POD_ANSWERS.filter((answer) => refusalOf(answer.choice) !== null).map((answer) =>
+      refusalIdOf(answer.choice),
+    );
+
+    return ids.length > 0 ? ids.join(" ") : undefined;
+  };
+
+  return (
+    <fieldset class="turn-pod" aria-describedby={describedBy()}>
+      <legend>
+        <span class="turn-pod-mark" aria-hidden="true">
+          ▲
+        </span>{" "}
+        Pod {pod} is failing: <span class="turn-name">{props.sleeper.name}</span>{" "}
+        {props.sleeper.age} · {sleeperSkill(props.sleeper)}
+      </legend>
+      <For each={POD_ANSWERS}>
+        {(answer) => {
+          const isChecked = () => props.choice === answer.choice;
+          const refusal = () => refusalOf(answer.choice);
+          const refusalId = refusalIdOf(answer.choice);
+
+          return (
+            <>
+              <label class={{ "is-refused": refusal() !== null }}>
+                <input
+                  type="radio"
+                  name={`turn-pod-${pod}`}
+                  value={answer.choice}
+                  checked={isChecked()}
+                  disabled={refusal() !== null}
+                  aria-describedby={refusal() === null ? undefined : refusalId}
+                  onChange={() => props.onChoose(answer.choice)}
+                />{" "}
+                {answer.label}
+              </label>
+              <Show when={refusal()}>
+                {(reason) => (
+                  <p id={refusalId} class="turn-note">
+                    {reason()}
+                  </p>
+                )}
+              </Show>
+            </>
+          );
+        }}
+      </For>
+    </fieldset>
+  );
+}
+
+function sleeperSkill(sleeper: Sleeper): string {
+  return `${sleeper.skill.kind} ${sleeper.skill.level.toFixed(2)}, journeyman`;
+}
+
+// The Cryo note while any pod is damaged: the odds stay stated even when
+// every damaged pod is failing and no row says them.
+export function damagedPodsNote(): string {
+  return `The ray damaged some pods. Each damaged pod has a ${chanceWords(POD_FAILURE_ODDS)} chance to fail every turn, the approach included: then its sleeper wakes now, the pod is repaired for ${POD_REPAIR_FUEL} fuel and is sound for good, or the sleeper is let go.`;
+}
+
+export function damagedPodNote(): string {
+  return `pod damaged: ${chanceWords(POD_FAILURE_ODDS)} a turn to fail`;
+}
+
+// How many failing pods are answered with a wake.
+export function forcedWakes(failing: readonly SleeperId[], pods: PodChoices): number {
+  return failing.filter((id) => pods[id] === "wake").length;
+}
+
+// What a failing pod's answers are weighed against: the rest of the turn's
+// draft.
+export type PodDraft = {
+  // The elective wakes.
+  wake: readonly SleeperId[];
+  pods: PodChoices;
+  // The target chosen so far, or null.
+  expedition: TargetKind | null;
+  // The drive's burn chosen so far.
+  burn: Burn;
+};
+
+// Each answer's refusal for a pod, or null when it can be chosen.
+export type PodRefusals = Record<PodChoice, string | null>;
+
+// Why each answer for a failing pod would be refused against the rest of the
+// draft. The pod's own answer is set aside, so replacing it frees its place or
+// its fuel first; whatever else was chosen first holds. Wake needs a place in
+// life support after the other wakes; repair needs its fuel after the other
+// repairs, the expedition and the drive's burn. Letting go is never refused.
+export function podAnswerRefusals(
+  ship: Ship,
+  seed: number,
+  id: SleeperId,
+  draft: PodDraft,
+): PodRefusals {
+  let otherWakes = 0;
+  let otherRepairs = 0;
+
+  // Read per failing pod, the way settlePods reads the answers.
+  for (const other of failingPods(ship, seed)) {
+    if (other === id) {
+      continue;
+    }
+
+    if (draft.pods[other] === "wake") {
+      otherWakes += 1;
+    }
+
+    if (draft.pods[other] === "repair") {
+      otherRepairs += 1;
+    }
+  }
+
+  const places = lifeSupportCapacity(ship) - ship.crew.length - draft.wake.length - otherWakes;
+  let wake: string | null = null;
+
+  if (places <= 0) {
+    wake = "Life support is full: no place to wake them.";
+  }
+
+  // What else this turn's fuel is drafted for, named for the refusal.
+  const takers: { name: string; fuel: number }[] = [];
+
+  if (draft.expedition !== null) {
+    takers.push({ name: "the expedition", fuel: EXPEDITION_FUEL_COST });
+  }
+
+  if (BURNS[draft.burn].fuel > 0) {
+    takers.push({ name: `the ${draft.burn}`, fuel: BURNS[draft.burn].fuel });
+  }
+
+  if (otherRepairs === 1) {
+    takers.push({ name: "the other repair", fuel: POD_REPAIR_FUEL });
+  } else if (otherRepairs > 1) {
+    takers.push({ name: "the other repairs", fuel: otherRepairs * POD_REPAIR_FUEL });
+  }
+
+  let taken = 0;
+
+  for (const taker of takers) {
+    taken += taker.fuel;
+  }
+
+  const fuel = ship.resources.fuel;
+  let repair: string | null = null;
+
+  if (fuel - taken < POD_REPAIR_FUEL) {
+    const held = formatFuel(fuel);
+    let detail = `the ship holds ${held}`;
+
+    if (takers.length > 0) {
+      const names = takers.map((taker) => taker.name);
+      const isOne = takers.length === 1 && otherRepairs <= 1;
+
+      detail = `${andList(names)} ${isOne ? "takes" : "take"} ${taken} of ${held}`;
+    }
+
+    repair = `Repair needs ${POD_REPAIR_FUEL} fuel; ${detail}.`;
+  }
+
+  return { wake, repair, "let-go": null };
 }
 
 // What the births part of the panel shows: the approach note, or the refill
@@ -453,16 +702,44 @@ export function cryoLines(
   };
 }
 
-// The outcome's cryo lines: who woke and what became of them, before the deaths.
+// The outcome's cryo lines: what became of each failing pod, then who woke
+// and what became of them, before the deaths.
 export function CryoReport(props: { outcome: TurnOutcome }) {
   return (
-    <Show when={props.outcome.woken.length > 0}>
-      <h2>Woken</h2>
-      <ul>
-        <For each={wokenLines(props.outcome)}>{(line) => <li>{line}</li>}</For>
-      </ul>
-    </Show>
+    <>
+      <Show when={props.outcome.pods.length > 0}>
+        <h2>Failing pods</h2>
+        <ul>
+          <For each={podReportLines(props.outcome)}>{(line) => <li>{line}</li>}</For>
+        </ul>
+      </Show>
+      <Show when={props.outcome.woken.length > 0}>
+        <h2>Woken</h2>
+        <ul>
+          <For each={wokenLines(props.outcome)}>{(line) => <li>{line}</li>}</For>
+        </ul>
+      </Show>
+    </>
   );
+}
+
+// One line per pod that failed this turn, in bank order: the answer and what
+// it did. A woken sleeper's own line follows under Woken.
+export function podReportLines(outcome: TurnOutcome): string[] {
+  return outcome.pods.map((pod) => {
+    const failed = `Pod ${podNumber(pod.sleeper.id)} failed.`;
+    const name = pod.sleeper.name;
+
+    if (pod.choice === "wake") {
+      return `${failed} ${pod.woken?.name ?? name} was woken.`;
+    }
+
+    if (pod.choice === "repair") {
+      return `${failed} It was repaired for ${POD_REPAIR_FUEL} fuel; ${name} sleeps on.`;
+    }
+
+    return `${failed} ${name} was let go and died in it.`;
+  });
 }
 
 // One line per woken sleeper: their skill, whether they survived the years,

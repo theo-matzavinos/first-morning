@@ -12,6 +12,10 @@ import { SKILLS, type Skill, type SkillKind } from "./ship";
 // empty.
 export type SleeperId = `sleeper-${number}`;
 
+// The ray damages some pods (ray.ts); a damaged pod can fail in a generation
+// turn, and a repair makes it sound again (src/generation/pods.ts).
+export type PodCondition = "sound" | "damaged";
+
 export type Sleeper = {
   id: SleeperId;
   name: string;
@@ -19,6 +23,8 @@ export type Sleeper = {
   age: number;
   // Every sleeper left Earth with a trade.
   skill: Skill;
+  // The sleeper's pod; it leaves the bank with them when they wake or are lost.
+  pod: PodCondition;
 };
 
 export type CryoBank = {
@@ -65,6 +71,7 @@ export function createCryoBank(source: RngSource, unusedNames: string[]): CryoBa
       name,
       age: nextInt(source, SLEEPER_AGE_MIN, SLEEPER_AGE_MAX),
       skill: { kind, level: SLEEPER_LEVEL_MIN + nextFloat(source) * SLEEPER_LEVEL_SPREAD },
+      pod: "sound",
     });
   }
 
@@ -87,6 +94,26 @@ export function formatCryoBank(cryo: CryoBank, separator = " · "): string {
   }
 
   return `${sleeperText}${separator}${embryoText}`;
+}
+
+// The banked pods the ray damaged, by number in pod order ("pods 2, 4 and 5
+// damaged", "pod 3 damaged"), or null when none is: the vault's cracked
+// glass, in words.
+export function formatDamagedPods(cryo: CryoBank): string | null {
+  const numbers = cryo.sleepers
+    .filter((sleeper) => sleeper.pod === "damaged")
+    .map((sleeper) => sleeper.id.slice("sleeper-".length));
+  const last = numbers.pop();
+
+  if (last === undefined) {
+    return null;
+  }
+
+  if (numbers.length === 0) {
+    return `pod ${last} damaged`;
+  }
+
+  return `pods ${numbers.join(", ")} and ${last} damaged`;
 }
 
 function skillAt(position: number): SkillKind {

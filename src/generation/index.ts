@@ -56,6 +56,18 @@ export {
   type Integration,
 } from "./integration";
 export {
+  failingPods,
+  POD_FAILURE_ODDS,
+  POD_REPAIR_FUEL,
+  podChoicesRefusal,
+  podNumber,
+  podOutcomes,
+  settlePods,
+  type PodChoice,
+  type PodChoices,
+  type PodOutcome,
+} from "./pods";
+export {
   buildCapacity,
   countEngineers,
   DRIVE_REPAIR,

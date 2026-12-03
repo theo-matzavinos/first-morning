@@ -13,6 +13,7 @@ import {
   type SleeperId,
 } from "../sim";
 import { writeEpilogue } from "./epilogue";
+import { withSoundPods } from "../sim/testing";
 
 // People with one skill each at a level; ids and names from a fresh ship's.
 function crewOf(skills: readonly [SkillKind | null, number][]): Person[] {
@@ -373,7 +374,7 @@ describe("records still corrupted", () => {
 
   test("a record restored and kept on the last turn scores at the landing", () => {
     // Two held keep one; restoring a third on the last turn keeps two, and both score.
-    const opening = afterTheRay(createShip(4), 4);
+    const opening = withSoundPods(afterTheRay(createShip(4), 4));
     const lastTurn: Ship = {
       ...opening,
       distance: 0.4,
