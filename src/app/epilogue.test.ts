@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 
 import { evenCurriculum } from "../generation/curriculum";
 import type { Archive } from "../generation/archive";
-import { passGeneration } from "../generation/turn";
+import { passGeneration, type TurnOutcome } from "../generation/turn";
 import {
   afterTheRay,
   BRAKING_RESERVE,
@@ -10,6 +10,7 @@ import {
   type Person,
   type Ship,
   type SkillKind,
+  type SleeperId,
 } from "../sim";
 import { writeEpilogue } from "./epilogue";
 
@@ -20,6 +21,8 @@ function crewOf(skills: readonly [SkillKind | null, number][]): Person[] {
     name: `Crew ${index + 1}`,
     age: 20,
     skill: kind === null ? null : { kind, level },
+    origin: "shipborn" as const,
+    integrated: true,
   }));
 }
 
@@ -514,3 +517,171 @@ test("a crew as large as life support allows is counted in words", () => {
     "They landed sixteen. The lander made every trip it needed.",
   );
 });
+
+// docs/adr/0009: a skill held only by earthborn never taken in scores nothing
+// as a skill, and the epilogue says why.
+describe("skills held only by unintegrated earthborn", () => {
+  // Ids from crew-90, clear of crewOf's.
+  function pending(people: Person[]): Person[] {
+    return people.map((member, index) => ({
+      ...member,
+      id: `crew-${90 + index}`,
+      origin: "earthborn",
+      integrated: false,
+    }));
+  }
+
+  const UNCOUNTED_MEDICINE =
+    "Every medicine journeyman who landed was earthborn and never taken in, so the colony's score doesn't count medicine as a skill.";
+
+  test("are still kept in living hands, and named by rank as uncounted; a kept manual still scores", () => {
+    // An integrated medicine apprentice knows some medicine; only the
+    // journeyman is earthborn.
+    const crew = [
+      ...crewOf([
+        ["engineering", 0.8],
+        ["medicine", 0.4],
+      ]),
+      ...pending(crewOf([["medicine", 0.9]])),
+    ];
+    const text = writeEpilogue(shipWith(6000, { crew }), ["manual:medicine"], 6);
+
+    expect(text.paragraphs[2]).toBe(
+      `They kept engineering and medicine in living hands. ${UNCOUNTED_MEDICINE} Agriculture, history and doctrine did not reach the new world.`,
+    );
+    expect(text.score?.terms.slice(1, 3)).toEqual([
+      { kind: "skills", count: 1, each: 30, points: 30 },
+      { kind: "archive", count: 1, each: 60, points: 60 },
+    ]);
+  });
+
+  test("an integrated holder of the same skill keeps it counted, with no such line", () => {
+    const crew = [...crewOf([["medicine", 0.6]]), ...pending(crewOf([["medicine", 0.9]]))];
+
+    expect(skillsLine(shipWith(6000, { crew }), [])).toBe(
+      "They kept medicine in living hands. Engineering, agriculture, history and doctrine did not reach the new world.",
+    );
+  });
+
+  test("a lone unintegrated survivor founds a colony, counted as crew only", () => {
+    const crew = pending(
+      crewOf([
+        ["history", 0.9],
+        ["medicine", 0.7],
+      ]),
+    );
+    const text = writeEpilogue(shipWith(6000, { crew: crew.slice(0, 1) }), [], 6);
+
+    expect(text.paragraphs[2]).toBe(
+      "They kept history in living hands. Every history journeyman who landed was earthborn and never taken in, so the colony's score doesn't count history as a skill. Engineering, medicine, agriculture and doctrine did not reach the new world.",
+    );
+    expect(text.score?.delivered).toBe(10);
+    expect(skillsLine(shipWith(6000, { crew }), [])).toContain(
+      "Every medicine and history journeyman who landed was earthborn and never taken in, so the colony's score doesn't count them as skills.",
+    );
+  });
+
+  test("an overshoot carries their skill on, with no score to explain", () => {
+    const crew = pending(crewOf([["history", 0.9]]));
+    const text = writeEpilogue(shipWith(400, { crew }), [], 6);
+
+    expect(text.ending).toBe("overshot");
+    expect(text.score).toBeNull();
+    expect(text.paragraphs[2]).toBe("They carried history on into the dark.");
+    expect(text.paragraphs.join(" ")).not.toContain("never taken in");
+  });
+
+  // The turn that reaches the star wakes the medicine sleeper; a doctrine
+  // journeyman takes them in when `hasIntegrator`, and `medic` adds a
+  // shipborn medicine journeyman.
+  describe("a sleeper woken on the approach", () => {
+    const fresh = createShip(11);
+    const wake = [medicineSleeper(fresh)];
+    const woken = `crew-${fresh.nextCrewNumber}`;
+
+    function approach(hasIntegrator: boolean, hasMedic: boolean, seed: number) {
+      const skills: [SkillKind | null, number][] = [
+        ["engineering", 0.8],
+        ["doctrine", hasIntegrator ? 0.8 : 0.3],
+      ];
+
+      if (hasMedic) {
+        skills.push(["medicine", 0.7]);
+      }
+
+      const ship = shipWith(6000, { crew: crewOf(skills), cryo: fresh.cryo, distance: 4 });
+
+      return passGeneration(ship, [], { curriculum: evenCurriculum(), kept: [], wake }, seed);
+    }
+
+    function landing(
+      hasIntegrator: boolean,
+      hasMedic: boolean,
+      isWanted: (outcome: TurnOutcome) => boolean,
+    ) {
+      for (let seed = 1; seed <= 5_000; seed += 1) {
+        const outcome = approach(hasIntegrator, hasMedic, seed);
+        const isEveryoneElseAlive = outcome.died.every((death) => death.person.id === woken);
+
+        if (outcome.ship.distance === 0 && isEveryoneElseAlive && isWanted(outcome)) {
+          return { outcome, text: writeEpilogue(outcome.ship, outcome.archive, 6) };
+        }
+      }
+
+      throw new Error("no seed found");
+    }
+
+    const medicLives = (outcome: TurnOutcome) =>
+      outcome.ship.crew.some((member) => member.id === woken);
+    const medicDies = (outcome: TurnOutcome) =>
+      outcome.died.some((death) => death.person.id === woken);
+
+    test("taken in and landed: medicine scores, with no uncounted line", () => {
+      const { outcome, text } = landing(true, false, medicLives);
+
+      expect(outcome.ship.crew.find((member) => member.id === woken)?.integrated).toBe(true);
+      expect(text.paragraphs[2]).toContain("medicine");
+      expect(text.paragraphs.join(" ")).not.toContain("never taken in");
+      // Engineering, doctrine and medicine.
+      expect(text.score?.terms[1]?.count).toBe(3);
+    });
+
+    test("no place, landed: medicine is named as uncounted", () => {
+      const { outcome, text } = landing(false, false, medicLives);
+
+      expect(outcome.ship.crew.find((member) => member.id === woken)?.integrated).toBe(false);
+      expect(text.paragraphs[2]).toContain(UNCOUNTED_MEDICINE);
+      expect(text.score?.terms[0]?.count).toBe(outcome.ship.crew.length);
+      expect(text.score?.terms[1]?.count).toBe(1);
+    });
+
+    test("no place, but a shipborn medic landed too: medicine scores, with no uncounted line", () => {
+      const { outcome, text } = landing(false, true, medicLives);
+
+      expect(outcome.ship.crew.find((member) => member.id === woken)?.integrated).toBe(false);
+      expect(text.paragraphs.join(" ")).not.toContain("never taken in");
+      // Engineering and medicine.
+      expect(text.score?.terms[1]?.count).toBe(2);
+    });
+
+    test("taken in, but died on the way: medicine is neither kept nor scored", () => {
+      const { outcome, text } = landing(true, false, medicDies);
+
+      expect(outcome.integration.integrated.map((member) => member.id)).toEqual([woken]);
+      expect(text.paragraphs[2]).not.toContain("medicine in living hands");
+      expect(text.paragraphs.join(" ")).not.toContain("never taken in");
+      // Engineering and doctrine.
+      expect(text.score?.terms[1]?.count).toBe(2);
+    });
+  });
+});
+
+function medicineSleeper(ship: Ship): SleeperId {
+  const sleeper = ship.cryo.sleepers.find((candidate) => candidate.skill.kind === "medicine");
+
+  if (sleeper === undefined) {
+    throw new Error("no medicine sleeper");
+  }
+
+  return sleeper.id;
+}

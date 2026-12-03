@@ -212,7 +212,14 @@ export function endWatch(watch: Watch): Ship {
 
   for (const member of watch.crew) {
     if (member.alive) {
-      crew.push({ id: member.id, name: member.name, age: member.age, skill: member.skill });
+      crew.push({
+        id: member.id,
+        name: member.name,
+        age: member.age,
+        skill: member.skill,
+        origin: member.origin,
+        integrated: member.integrated,
+      });
     }
   }
 

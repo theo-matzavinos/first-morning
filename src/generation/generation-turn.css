@@ -268,6 +268,30 @@
   margin: 4px 0 8px;
 }
 
+/* A row of its own under the four columns: the people beside what they cost. */
+.turn-choose .turn-integration {
+  grid-column: 1 / -1;
+}
+
+.turn-integration-body {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(0, 2fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.turn-integration p {
+  margin: 4px 0 8px;
+  max-width: 75ch;
+}
+
+@media (max-width: 1100px) {
+  .turn-integration-body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+}
+
 .turn-gene-value {
   font-weight: 600;
 }

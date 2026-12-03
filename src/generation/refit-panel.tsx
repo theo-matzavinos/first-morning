@@ -337,6 +337,9 @@ type RefitReportProps = {
   refits: readonly RefitProgress[];
   // What the crew could build this turn (TurnOutcome.capacity).
   capacity: number;
+  // Why the capacity was 0 though engineers were aboard (a schism kept them
+  // apart, docs/adr/0009), or null when there were none.
+  stalledBecause?: string | null;
   // The turn that reaches the star: no later turn gains what was finished.
   isLastTurn: boolean;
 };
@@ -347,7 +350,11 @@ export function RefitReport(props: RefitReportProps) {
       <h2>Work</h2>
       <ul>
         <For each={props.refits}>
-          {(refit) => <li>{describeProgress(refit, props.capacity, props.isLastTurn)}</li>}
+          {(refit) => (
+            <li>
+              {describeProgress(refit, props.capacity, props.isLastTurn, props.stalledBecause)}
+            </li>
+          )}
         </For>
       </ul>
     </Show>
@@ -448,9 +455,12 @@ export function describeProgress(
   refit: RefitProgress,
   capacity: number,
   isLastTurn = false,
+  stalledBecause: string | null = null,
 ): string {
+  const stall = stalledBecause ?? "there were no engineers aboard when the turn began";
+
   if ("roomId" in refit) {
-    return describeRepair(refit, refit.roomId, capacity, isLastTurn);
+    return describeRepair(refit, refit.roomId, capacity, isLastTurn, stall);
   }
 
   const module = MODULE_NAMES[refit.module];
@@ -468,7 +478,7 @@ export function describeProgress(
     return `The ${module} in ${where} waited: the crew spent the years on other work.`;
   }
 
-  return `The ${module} refit in ${where} stalled: there were no engineers aboard when the turn began.`;
+  return `The ${module} refit in ${where} stalled: ${stall}.`;
 }
 
 function describeRepair(
@@ -476,6 +486,7 @@ function describeRepair(
   roomId: RoomId,
   capacity: number,
   isLastTurn: boolean,
+  stall: string,
 ): string {
   const room = ROOM_NAMES[roomId];
 
@@ -505,7 +516,7 @@ function describeRepair(
     return `The repair of ${room} waited: the crew spent the years on other work.`;
   }
 
-  return `The repair of ${room} stalled: there were no engineers aboard when the turn began.`;
+  return `The repair of ${room} stalled: ${stall}.`;
 }
 
 // A share of a job done, in words where it is a plain fraction.

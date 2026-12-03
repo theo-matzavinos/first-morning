@@ -1,6 +1,12 @@
 import { For, onSettled, Show } from "solid-js";
 
-import { isTeachable, teachingSources, type Archive, type ArchiveRecordId } from "../generation";
+import {
+  creditedSkills,
+  isTeachable,
+  teachingSources,
+  type Archive,
+  type ArchiveRecordId,
+} from "../generation";
 import { formatFuel, formatShortfall } from "../generation/fuel-panel";
 import { YEARS_PER_TURN } from "../generation/turn";
 import {
@@ -312,6 +318,15 @@ function skillsSentence(ship: Ship, archive: Archive): string {
   }
 
   const sentences = [kept];
+  // Held by living journeymen, but only by earthborn never integrated: the
+  // colony's score doesn't credit them (docs/adr/0009). Only an arrival with a
+  // crew says so: no other ending has a score.
+  const credited = creditedSkills(ship.crew);
+  const uncredited = living.filter((skill) => !credited.includes(skill));
+
+  if (uncredited.length > 0) {
+    sentences.push(uncreditedSentence(uncredited));
+  }
 
   if (frozenOnly.length > 0) {
     sentences.push(frozenSentence(frozenOnly));
@@ -326,6 +341,18 @@ function skillsSentence(ship: Ship, archive: Archive): string {
   }
 
   return sentences.join(" ");
+}
+
+// Names the journeymen, like frozenSentence: an integrated apprentice may
+// still know some of the skill. A kept manual of it still scores as a record.
+function uncreditedSentence(skills: readonly SkillKind[]): string {
+  let counted = `${list(skills)} as a skill`;
+
+  if (skills.length > 1) {
+    counted = "them as skills";
+  }
+
+  return `Every ${list(skills)} journeyman who landed was earthborn and never taken in, so the colony's score doesn't count ${counted}.`;
 }
 
 // An awake apprentice may still know some of the skill, so this names the

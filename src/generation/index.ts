@@ -43,6 +43,16 @@ export {
 } from "./gene-pool";
 export { GenerationTurn } from "./generation-turn";
 export {
+  creditedSkills,
+  INTEGRATION_HOURS,
+  INTEGRATION_PLACES,
+  integrationFor,
+  SCHISM_ODDS_EACH,
+  SCHISM_ODDS_MAX,
+  schismOdds,
+  type Integration,
+} from "./integration";
+export {
   buildCapacity,
   countEngineers,
   hasModule,
@@ -59,5 +69,6 @@ export {
   type BirthStop,
   type Death,
   type TurnChoices,
+  type TurnIntegration,
   type TurnOutcome,
 } from "./turn";

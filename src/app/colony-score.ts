@@ -1,7 +1,7 @@
-import { teachingSources, type Archive } from "../generation";
+import { creditedSkills, type Archive } from "../generation";
 import {
+  CREW_POINTS,
   EMBRYO_POINTS,
-  SKILLS,
   SLEEPER_POINTS,
   type Arrival,
   type LandingGrade,
@@ -32,33 +32,22 @@ export type ColonyScore = {
   total: number;
 };
 
-const CREW_EACH = 10;
 const SKILL_EACH = 30;
 const RECORD_EACH = 60;
 
 // `arrival` is the landing the deceleration check gave this ship; its grade and
 // multiplier carry into the score. A skill counts once, when a living
-// journeyman holds it: a skill kept by a manual alone counts as that manual,
-// under the archive.
+// integrated journeyman holds it (docs/adr/0009): an unintegrated earthborn
+// counts as crew but not for their skill, and a skill kept by a manual alone
+// counts as that manual, under the archive.
 export function colonyScore(
   ship: Ship,
   archive: Archive,
   arrival: Extract<Arrival, { ending: "arrived" }>,
 ): ColonyScore {
-  const sources = teachingSources(ship.crew, archive);
-  let livingSkills = 0;
-
-  for (const skill of SKILLS) {
-    const hasJourneyman = sources[skill].journeymen > 0;
-
-    if (hasJourneyman) {
-      livingSkills += 1;
-    }
-  }
-
   const terms = [
-    term("crew", ship.crew.length, CREW_EACH),
-    term("skills", livingSkills, SKILL_EACH),
+    term("crew", ship.crew.length, CREW_POINTS),
+    term("skills", creditedSkills(ship.crew).length, SKILL_EACH),
     term("archive", archive.length, RECORD_EACH),
     // The frozen cargo the colony wakes and raises (docs/adr/0006).
     term("sleepers", ship.cryo.sleepers.length, SLEEPER_POINTS),

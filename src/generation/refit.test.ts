@@ -33,7 +33,7 @@ import { passGeneration, type TurnChoices } from "./turn";
 const KEEP_THREE: ArchiveRecordId[] = ["manual:engineering", "manual:medicine", "earth-culture"];
 
 function person(id: number, skill: Skill | null = null): Person {
-  return { id: `crew-${id}`, name: `P${id}`, age: 20, skill };
+  return { id: `crew-${id}`, name: `P${id}`, age: 20, skill, origin: "shipborn", integrated: true };
 }
 
 function engineer(id: number, level: number): Person {

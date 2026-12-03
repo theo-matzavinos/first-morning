@@ -102,6 +102,10 @@ export function wakeSleepers(ship: Ship, wake: readonly SleeperId[]): Ship {
       name: sleeper.name,
       age: sleeper.age,
       skill: { ...sleeper.skill },
+      // Woken from the bank: earthborn, and not yet taken into the ship's
+      // doctrine (integration.ts).
+      origin: "earthborn",
+      integrated: false,
     });
     nextCrewNumber += 1;
   }

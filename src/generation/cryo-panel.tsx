@@ -327,8 +327,12 @@ function childhoodRisk(genePool: number): string {
   return `${chanceWords(odds)} die in childhood this turn`;
 }
 
-// The odds the screen states, in words: "1 in 2", "3 in 4".
+// The odds the screen states, in words: "1 in 4", "1 in 2", "3 in 4".
 export function chanceWords(odds: number): string {
+  if (odds === 0.25) {
+    return "1 in 4";
+  }
+
   if (odds === 0.75) {
     return "3 in 4";
   }
@@ -443,7 +447,7 @@ export function cryoLines(
   return {
     lifeSupport: `${counts} · ${sources.join(" · ")}`,
     full,
-    sleepers: `A sleeper wakes before the years pass: they build, age and teach this turn's apprentices, if any are born. Each still frozen at the star: +${SLEEPER_POINTS}.`,
+    sleepers: `A sleeper wakes before the years pass and ages this turn. They wake earthborn. An engineer can build, and a sleeper can teach their skill where the curriculum gives it hours; during a schism, anyone left unintegrated does neither (see Integration). Each still frozen at the star: +${SLEEPER_POINTS}.`,
     embryos,
     lean,
   };

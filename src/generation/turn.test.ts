@@ -25,7 +25,7 @@ import { breachOf } from "../sim/testing";
 const KEEP_THREE: ArchiveRecordId[] = ["manual:engineering", "manual:medicine", "earth-culture"];
 
 function person(id: number, age: number, skill: Skill | null = null): Person {
-  return { id: `crew-${id}`, name: `P${id}`, age, skill };
+  return { id: `crew-${id}`, name: `P${id}`, age, skill, origin: "shipborn", integrated: true };
 }
 
 function shipWith(crew: Person[]): Ship {

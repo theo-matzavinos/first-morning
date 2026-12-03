@@ -33,13 +33,13 @@ _Avoid_: escort, shield
 **Recall**: The order that turns the whole EVA team back: crew outside head for the airlock from where they are, and crew still walking to it stay aboard. Once a watch.
 _Avoid_: retreat, abort
 
-**Generation turn**: The screen between watches where the player sets policy (curriculum, archive, who wakes from the cryo bank, the crew size births refill to and whether births thaw embryos or are natural), then about 20 years pass: crew age, die, are born and learn skills.
+**Generation turn**: The screen between watches where the player sets policy (curriculum, archive, who wakes from the cryo bank, the crew size births refill to and whether births thaw embryos or are natural), then about 20 years pass: earthborn are integrated, crew age, die, are born and learn skills.
 _Avoid_: time skip (that's only the passing of time within it), interlude
 
 **Archive record**: One stored item in the ship AI's decaying memory: a technical manual for a skill, or a cultural or genealogical record. The player keeps a fixed number each generation turn. One that is lost can come back as a copy found on a derelict probe. A corrupted record isn't held (see corrupted record).
 _Avoid_: file, memory
 
-**Curriculum**: The share of the next generation's training given to each skill during a generation turn.
+**Curriculum**: The share of the next generation's training given to each skill during a generation turn: 10 hours. Each earthborn left unintegrated takes 3 of them that turn, up to all 10, and that share of the apprentices grows up untrained (see integration).
 
 **Breach**: A hull puncture that vents a room's air to space until it is patched. Sealing it stops the rest of the deck losing air through it.
 
@@ -51,7 +51,7 @@ _Avoid_: file, memory
 
 **Deck**: One floor of the ship's habitat ring, the area a watch is played on. The skeleton has one.
 
-**Journeyman**: A crew member whose skill level is at least 0.5. Only journeymen can teach their skill to apprentices.
+**Journeyman**: A crew member whose skill level is at least 0.5. Only journeymen can teach their skill to apprentices, and an unintegrated earthborn journeyman teaches no one in a turn with a schism.
 _Avoid_: teacher (that's the role, not the rank), expert
 
 **Apprentice**: A person born during a generation turn, from an embryo or as a natural birth, who survives childhood and is trained in one skill by the turn's end, if the curriculum gave time to a skill that could be taught; otherwise untrained.
@@ -74,7 +74,7 @@ _Avoid_: range, remaining
 **Landing grade**: How well the ship lands, set by the fuel it holds at the star: clean (4100 or more, ×1), rough (2600, ×0.75) or hard (the braking reserve, 800, ×0.5). Below the reserve it overshoots. The multiplier scales the colony score.
 _Avoid_: rating, rank
 
-**Colony score**: What a landing with someone awake delivers to the new world, multiplied by the landing grade: 10 for each awake crew member, 30 for each skill (once per skill) that at least one living journeyman holds, 60 for each archive record kept, 20 for each sleeper and 5 for each embryo still in the cryo bank at the star, the total rounded once after the multiplier. Shown in the epilogue; an overshoot or an arrival with nobody awake to land founds no colony, whatever is still in the cryo bank.
+**Colony score**: What a landing with someone awake delivers to the new world, multiplied by the landing grade: 10 for each awake crew member, 30 for each skill (once per skill) that at least one living integrated journeyman holds (a skill only unintegrated earthborn hold scores nothing as a skill, though they count as crew), 60 for each archive record kept, 20 for each sleeper and 5 for each embryo still in the cryo bank at the star, the total rounded once after the multiplier. Shown in the epilogue; an overshoot or an arrival with nobody awake to land founds no colony, whatever is still in the cryo bank.
 _Avoid_: points, high score
 
 **Years' burn**: The fuel a generation turn burns over its twenty years: the rooms' standing charge (all seven, offline ones included) and the built modules that draw power. Fuel only: the years add no food or air.
@@ -98,7 +98,7 @@ _Avoid_: construction, upgrade
 **Cryo bank**: The ship's frozen cargo: sleepers and embryos. It travels with the ship unchanged through watches; a generation turn wakes sleepers from it and thaws an embryo for each embryo birth. What is still in it at the star counts toward the colony score, if someone awake lands the ship.
 _Avoid_: cryo storage, freezer
 
-**Sleeper**: An earthborn adult frozen in the cryo bank, a journeyman of one skill. Ages only once woken; woken in a generation turn, they join the crew as the turn starts, and teach, build, age and can die that turn. A woken sleeper can't go back.
+**Sleeper**: An earthborn adult frozen in the cryo bank, a journeyman of one skill. Ages only once woken; woken in a generation turn, they join the crew as the turn starts, unintegrated, and age and can die that turn; they can teach their skill where the curriculum gives it hours, and build if they know engineering, unless a schism keeps them apart. A woken sleeper can't go back.
 _Avoid_: frozen crew, colonist
 
 **Embryo**: One unit of the cryo bank's embryo count. Every embryo birth thaws one and widens the gene pool; with none left, only natural births are possible.
@@ -135,3 +135,11 @@ _Avoid_: damaged record, lost record (a lost one is gone from the archive)
 _Avoid_: recover (that's a probe's copy), repair (that's a room)
 
 **Damaged system**: The drive or navigation, which the ray damaged. P3 only marks them damaged; their repair and what they gate come later.
+
+**Shipborn**: Someone born aboard, or one of the crew the ship set out with. They hold the ship's doctrine and are always integrated.
+
+**Earthborn**: A crew member woken from the cryo bank. Unintegrated when woken, until a generation turn integrates them; the roster tags them.
+
+**Integration**: Taking earthborn into the ship's doctrine. Each integrated doctrine journeyman takes two in a generation turn, judged as the turn starts with that turn's wakes included: earlier wakes first, then the woken in bank order. A doctrine journeyman integrated this turn integrates others from the next, if still alive. Earthborn left over cost that turn's apprentices 3 curriculum hours each (about that share grows up untrained, rounded, and none when nobody is born or no hour is on a skill anyone can teach), risk a schism, and at the star their skills don't count toward the colony score.
+
+**Schism**: A turn in which the unintegrated earthborn keep apart from the ship's doctrine: they teach no one and do no work that turn, so a refit or room repair only they could build waits. One roll a turn, 1 in 4 for each earthborn left over, up to 3 in 4. A skill only they could teach is out of reach that turn, not lost: it can be taught again on a quiet turn.

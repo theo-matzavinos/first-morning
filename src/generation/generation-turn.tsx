@@ -33,6 +33,8 @@ import { archiveForTurn, expeditionOffers } from "./expedition";
 import { ExpeditionOffer, ExpeditionReport } from "./expedition-offer";
 import { FuelPanel, FuelReport } from "./fuel-panel";
 import { NATURAL_PARENTS, type BirthSource } from "./gene-pool";
+import { integrationFor } from "./integration";
+import { IntegrationPanel, IntegrationReport, schismStall } from "./integration-panel";
 import { GenePoolPanel, GenePoolReport } from "./gene-pool-panel";
 import "./generation-turn.css";
 import { hasModule, type RefitPlan } from "./refit";
@@ -171,6 +173,25 @@ export function GenerationTurn(props: GenerationTurnProps) {
   });
   const unassigned = createMemo(() => CURRICULUM_POINTS - assigned());
   const teachable = createMemo(() => teachablePoints(curriculum(), teaching()));
+  // The same integrationFor call passGeneration makes on the same crew: the
+  // hours it will take, and who a schism would keep apart.
+  const integration = createMemo(() => integrationFor(start().crew));
+  // Journeymen of each skill who are left over, so teach no one on a schism.
+  const apartJourneymen = createMemo(() => {
+    const counts: Partial<Record<SkillKind, number>> = {};
+
+    for (const person of integration().unintegrated) {
+      if (person.skill !== null && person.skill.level >= JOURNEYMAN) {
+        counts[person.skill.kind] = (counts[person.skill.kind] ?? 0) + 1;
+      }
+    }
+
+    return counts;
+  });
+  // The hours someone would still teach if a schism kept the left over apart.
+  const schismTeachable = createMemo(() =>
+    teachablePoints(curriculum(), teachingDuringSchism(teaching(), apartJourneymen())),
+  );
   // Measured from the incoming crew and the held archive, so a woken sleeper
   // who restores a skill shows as restoring it.
   const skills = createMemo(() => {
@@ -421,7 +442,10 @@ export function GenerationTurn(props: GenerationTurnProps) {
                       <li>
                         <span class="turn-name">{person.name}</span> {person.age} ·{" "}
                         {describeSkill(person)}
-                        <Show when={!props.ship.crew.includes(person)}> · waking</Show>
+                        <Show when={!props.ship.crew.includes(person)} fallback={originTag(person)}>
+                          {" "}
+                          · waking
+                        </Show>
                       </li>
                     )}
                   </For>
@@ -450,7 +474,12 @@ export function GenerationTurn(props: GenerationTurnProps) {
                             {(skill) => (
                               <tr class={{ "is-lost": !isTeachable(teaching()[skill]) }}>
                                 <th scope="row">{SKILL_NAMES[skill]}</th>
-                                <td>{describeTeaching(teaching()[skill])}</td>
+                                <td>
+                                  {describeTeaching(
+                                    teaching()[skill],
+                                    apartJourneymen()[skill] ?? 0,
+                                  )}
+                                </td>
                                 <td class="turn-stepper">
                                   <button
                                     type="button"
@@ -486,6 +515,25 @@ export function GenerationTurn(props: GenerationTurnProps) {
                     <p class="turn-note">
                       Apprentices are whole people, so a small share may get nobody.
                     </p>
+                    <Show when={integration().hours > 0 && teachable() > 0}>
+                      <p class="turn-warning">
+                        Integration takes {integration().hours} of the {CURRICULUM_POINTS} hours:
+                        about {integration().hours} in {CURRICULUM_POINTS} apprentices will grow up
+                        untrained; the target shares are of the rest, if no schism.
+                      </p>
+                    </Show>
+                    <Show when={teachable() > 0}>
+                      <For
+                        each={schismTeachingLines(
+                          curriculum(),
+                          teaching(),
+                          apartJourneymen(),
+                          hasSchool(),
+                        )}
+                      >
+                        {(line) => <p class="turn-warning">{line}</p>}
+                      </For>
+                    </Show>
                     <Show when={teachable() === 0 && unassigned() === 0}>
                       <p class="turn-warning">
                         No hours go to a skill anyone can teach: this generation will grow up
@@ -524,6 +572,13 @@ export function GenerationTurn(props: GenerationTurnProps) {
                 source={birthSource()}
                 crewTarget={crewTarget()}
                 staged={start()}
+              />
+              <IntegrationPanel
+                ship={props.ship}
+                staged={start()}
+                noApprenticesReason={noApprenticesReason()}
+                teachableHours={teachable()}
+                schismTeachableHours={schismTeachable()}
               />
             </div>
 
@@ -681,6 +736,7 @@ export function GenerationTurn(props: GenerationTurnProps) {
             </Show>
 
             <CryoReport outcome={result()} />
+            <IntegrationReport outcome={result()} />
 
             <h2>Died</h2>
             <Show when={result().died.length > 0} fallback={<p>{noDeathsLine(result())}</p>}>
@@ -779,6 +835,7 @@ export function GenerationTurn(props: GenerationTurnProps) {
               refits={result().refits}
               capacity={result().capacity}
               isLastTurn={isLastTurn}
+              stalledBecause={schismStall(result())}
             />
             <ExpeditionReport expedition={result().expedition} />
 
@@ -789,6 +846,7 @@ export function GenerationTurn(props: GenerationTurnProps) {
                   <li>
                     <span class="turn-name">{person.name}</span> {person.age} ·{" "}
                     {describeSkill(person)}
+                    {originTag(person)}
                   </li>
                 )}
               </For>
@@ -900,7 +958,23 @@ function describeSkill(person: Person): string {
   return `${person.skill.kind} ${level}`;
 }
 
-function describeTeaching(teaching: Teaching): string {
+// Earthborn are tagged; shipborn, the ship's own, aren't. A staged wake is
+// tagged "waking" instead, by the roster.
+function originTag(person: Person): string {
+  if (person.origin === "shipborn") {
+    return "";
+  }
+
+  if (person.integrated) {
+    return " · earthborn";
+  }
+
+  return " · earthborn · unintegrated";
+}
+
+// `apart` of the journeymen are earthborn left over: a schism would keep them
+// from teaching this turn, so the cell says how many would still teach.
+export function describeTeaching(teaching: Teaching, apart: number): string {
   const sources: string[] = [];
 
   if (teaching.journeymen > 0) {
@@ -917,7 +991,90 @@ function describeTeaching(teaching: Teaching): string {
     return "nobody can teach it";
   }
 
+  if (apart > 0) {
+    const remaining = teaching.journeymen - apart;
+    let during = `${remaining} ${plural(remaining, "journeyman", "journeymen")}`;
+
+    if (remaining === 0) {
+      during = "no journeyman";
+    }
+
+    sources.push(`${during} during a schism`);
+  }
+
   return sources.join(" · ");
+}
+
+// Who teaches each skill if a schism keeps the left over apart: their
+// journeymen gone, the kept manuals still there.
+export function teachingDuringSchism(
+  teaching: Record<SkillKind, Teaching>,
+  apart: Partial<Record<SkillKind, number>>,
+): Record<SkillKind, Teaching> {
+  const during = { ...teaching };
+
+  for (const skill of SKILLS) {
+    const sources = teaching[skill];
+
+    during[skill] = { ...sources, journeymen: sources.journeymen - (apart[skill] ?? 0) };
+  }
+
+  return during;
+}
+
+// What a schism would do to the curriculum's chosen skills: those it would
+// leave with nobody to teach, and those it would leave to a manual alone,
+// whose apprentices train below journeyman without a school and often fall
+// short with one. Empty when a schism would change no chosen skill's teaching.
+export function schismTeachingLines(
+  curriculum: Curriculum,
+  teaching: Record<SkillKind, Teaching>,
+  apart: Partial<Record<SkillKind, number>>,
+  hasSchool: boolean,
+): string[] {
+  const during = teachingDuringSchism(teaching, apart);
+  const chosen = SKILLS.filter((skill) => curriculum[skill] > 0);
+  const lost = chosen.filter(
+    (skill) => isTeachable(teaching[skill]) && !isTeachable(during[skill]),
+  );
+  const manualOnly = chosen.filter(
+    (skill) =>
+      teaching[skill].journeymen > 0 && during[skill].journeymen === 0 && during[skill].manual,
+  );
+  const lines: string[] = [];
+
+  if (lost.length > 0) {
+    let after = "any training left after integration would go to the skills still taught";
+
+    if (teachablePoints(curriculum, during) === 0) {
+      after = "this generation would grow up untrained";
+    }
+
+    lines.push(`During a schism nobody would teach ${listOf(lost)}: ${after}.`);
+  }
+
+  if (manualOnly.length > 0) {
+    let manuals = "its manual";
+    let level = "would fall short of journeyman";
+
+    if (manualOnly.length > 1) {
+      manuals = "their manuals";
+    }
+
+    if (hasSchool) {
+      level = "would often fall short of journeyman, even with the school";
+    }
+
+    lines.push(
+      `During a schism ${listOf(manualOnly)} could only be taught from ${manuals}: any apprentices trained that way ${level}.`,
+    );
+  }
+
+  return lines;
+}
+
+function listOf(items: readonly string[]): string {
+  return new Intl.ListFormat("en").format(items);
 }
 
 function apprenticeShare(points: number, teaching: Teaching, teachable: number): string {

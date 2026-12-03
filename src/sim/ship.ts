@@ -25,12 +25,21 @@ export type Skill = { kind: SkillKind; level: number };
 
 export type CrewId = `crew-${number}`;
 
+// Shipborn: born aboard, or one of the crew the ship sets out with; they hold
+// the ship's doctrine. Earthborn: woken from the cryo bank (src/generation/
+// integration.ts).
+export type Origin = "shipborn" | "earthborn";
+
 export type Person = {
   id: CrewId;
   name: string;
   age: number;
   // null: no trade yet, such as a child.
   skill: Skill | null;
+  origin: Origin;
+  // Taken into the ship's doctrine. Shipborn always are; an earthborn is false
+  // from waking until a generation turn integrates them, then true for good.
+  integrated: boolean;
 };
 
 export type Resources = {
@@ -126,6 +135,8 @@ export function createShip(seed: number): Ship {
       name,
       age: nextInt(source, 18, 60),
       skill: { kind: pick(source, SKILLS), level: 0.3 + nextFloat(source) * 0.6 },
+      origin: "shipborn",
+      integrated: true,
     });
   }
 

@@ -5,7 +5,14 @@ import { FULL_ARCHIVE, keepCount } from "./archive";
 import { isTeachable, teachingSources } from "./teaching";
 
 function person(id: number, kind: Person["skill"]): Person {
-  return { id: `crew-${id}`, name: `P${id}`, age: 30, skill: kind };
+  return {
+    id: `crew-${id}`,
+    name: `P${id}`,
+    age: 30,
+    skill: kind,
+    origin: "shipborn",
+    integrated: true,
+  };
 }
 
 describe("archive", () => {

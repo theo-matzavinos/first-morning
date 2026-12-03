@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import { afterTheRay, createShip, type Ship } from "../sim";
-import { moduleJobRefusal, refitNote } from "./refit-panel";
+import { describeProgress, moduleJobRefusal, refitNote } from "./refit-panel";
 
 describe("what a refit option changes for later turns", () => {
   test("a capacity module names the fuel and the life support places it adds to every later turn", () => {
@@ -52,5 +52,25 @@ describe("why a module can't be this turn's job", () => {
     const ship = afterTheRay(createShip(1), 1);
 
     expect(moduleJobRefusal(ship, "school")).toBe("needs 60 feedstock");
+  });
+});
+
+describe("a stalled job's reason", () => {
+  const room = { roomId: "medbay", progress: 0, work: 1, gained: 0 } as const;
+  const bay = { bayId: "bay-1", module: "school", progress: 0, work: 1, gained: 0 } as const;
+
+  test("with no engineers aboard, says so", () => {
+    expect(describeProgress(room, 0)).toBe(
+      "The repair of the medbay stalled: there were no engineers aboard when the turn began.",
+    );
+  });
+
+  test("a given reason replaces it for a room and a bay", () => {
+    expect(describeProgress(room, 0, false, "they were kept apart")).toBe(
+      "The repair of the medbay stalled: they were kept apart.",
+    );
+    expect(describeProgress(bay, 0, false, "they were kept apart")).toBe(
+      "The school refit in bay 1 stalled: they were kept apart.",
+    );
   });
 });

@@ -25,8 +25,9 @@ import { GenerationTurn, openingArchive, type Archive } from ".";
 // the star hands over to the deceleration check. ?seed=<n> picks the run.
 // The first turn can be staged: ?pool=<n> sets the gene pool, ?embryos=<n> the
 // bank, up to the 40 it starts with, ?awake=<n> keeps the first n crew (at least
-// one, as every turn starts), ?sleepers=<n> the first n sleepers, and ?approach
-// makes it the turn that reaches the star.
+// one, as every turn starts), ?sleepers=<n> the first n sleepers, ?earthborn=<n>
+// makes the last n of them earthborn not yet integrated, as if woken a turn
+// before, and ?approach makes it the turn that reaches the star.
 
 type Turn = { number: number; ship: Ship; archive: Archive; seed: number };
 
@@ -41,9 +42,19 @@ function staged(ship: Ship): Ship {
     distance = COAST_DISTANCE;
   }
 
+  const crew = ship.crew.slice(0, countParam("awake", ship.crew.length, 1, ship.crew.length));
+  const earthborn = countParam("earthborn", 0, 0, crew.length);
+  const firstEarthborn = crew.length - earthborn;
+
   return {
     ...ship,
-    crew: ship.crew.slice(0, countParam("awake", ship.crew.length, 1, ship.crew.length)),
+    crew: crew.map((person, index) => {
+      if (index < firstEarthborn) {
+        return person;
+      }
+
+      return { ...person, origin: "earthborn", integrated: false };
+    }),
     cryo: {
       sleepers: ship.cryo.sleepers.slice(
         0,
