@@ -28,6 +28,8 @@ export type RoomLayout = {
   readonly width: number;
   readonly height: number;
   readonly powerDraw: number;
+  // How many people the room keeps alive awake (life-support.ts).
+  readonly lifeSupport: number;
 };
 
 export type DoorLayout = {
@@ -46,13 +48,21 @@ export type DoorLayout = {
 //     |reactor | medbay | archive|
 //  y10+-------+-------+-------+
 const ROOMS: Record<RoomId, RoomLayout> = {
-  quarters: { id: "quarters", x: 0, y: 0, width: 8, height: 4, powerDraw: 1 },
-  galley: { id: "galley", x: 8, y: 0, width: 8, height: 4, powerDraw: 1 },
-  hydroponics: { id: "hydroponics", x: 16, y: 0, width: 8, height: 4, powerDraw: 3 },
-  reactor: { id: "reactor", x: 0, y: 6, width: 8, height: 4, powerDraw: 3 },
-  medbay: { id: "medbay", x: 8, y: 6, width: 8, height: 4, powerDraw: 1 },
-  archive: { id: "archive", x: 16, y: 6, width: 8, height: 4, powerDraw: 1 },
-  corridor: { id: "corridor", x: 0, y: 4, width: 24, height: 2, powerDraw: 1 },
+  quarters: { id: "quarters", x: 0, y: 0, width: 8, height: 4, powerDraw: 1, lifeSupport: 5 },
+  galley: { id: "galley", x: 8, y: 0, width: 8, height: 4, powerDraw: 1, lifeSupport: 2 },
+  hydroponics: {
+    id: "hydroponics",
+    x: 16,
+    y: 0,
+    width: 8,
+    height: 4,
+    powerDraw: 3,
+    lifeSupport: 2,
+  },
+  reactor: { id: "reactor", x: 0, y: 6, width: 8, height: 4, powerDraw: 3, lifeSupport: 0 },
+  medbay: { id: "medbay", x: 8, y: 6, width: 8, height: 4, powerDraw: 1, lifeSupport: 2 },
+  archive: { id: "archive", x: 16, y: 6, width: 8, height: 4, powerDraw: 1, lifeSupport: 0 },
+  corridor: { id: "corridor", x: 0, y: 4, width: 24, height: 2, powerDraw: 1, lifeSupport: 0 },
 };
 
 // Air flows through doors in this order each tick: the six corridor doors, then

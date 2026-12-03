@@ -1,4 +1,4 @@
-import { createSignal, flush, For, Show } from "solid-js";
+import { createMemo, createSignal, flush, For, Show, untrack } from "solid-js";
 
 import {
   BAY_IDS,
@@ -37,8 +37,15 @@ const BAY_NAMES: Record<BayId, string> = {
 
 const BAY_NUMBERS: Record<BayId, string> = { "bay-1": "bay 1", "bay-2": "bay 2", "bay-3": "bay 3" };
 
+// Nobody aboard knows engineering, so a planned refit spends its feedstock and
+// waits: the panel's warning and each module's described-by pace line.
+export function refitsStall(ship: Ship): boolean {
+  return buildCapacity(ship.crew) === 0;
+}
+
 type RefitPanelProps = {
-  // The ship as the turn starts: its bays, feedstock and crew.
+  // The ship as the turn starts, any sleepers chosen to wake already in its
+  // crew: its bays, feedstock and crew.
   ship: Ship;
   // The draft; when set, its bay is the one shown as chosen.
   plan: RefitPlan | null;
@@ -52,8 +59,12 @@ type RefitPanelProps = {
 export function RefitPanel(props: RefitPanelProps) {
   const emptyBays: BayId[] = [];
 
+  // Bays and feedstock are fixed for the turn; only the crew follows the wake
+  // choice, so these are read once.
+  const incoming = untrack(() => props.ship);
+
   for (const bayId of BAY_IDS) {
-    if (props.ship.bays[bayId].status === "empty") {
+    if (incoming.bays[bayId].status === "empty") {
       emptyBays.push(bayId);
     }
   }
@@ -61,14 +72,18 @@ export function RefitPanel(props: RefitPanelProps) {
   // The bay a module goes into while no module is chosen; kept when one is.
   const [preferredBay, setPreferredBay] = createSignal<BayId | undefined>(emptyBays[0]);
   const hasEmptyBay = emptyBays.length > 0;
-  const hasFeedstock = props.ship.resources.feedstock > 0;
-  const canBuild = buildCapacity(props.ship.crew) > 0;
+  const hasFeedstock = incoming.resources.feedstock > 0;
+  // The crew can change while the panel is up (a sleeper woken or left asleep),
+  // so these follow it.
+  const canBuild = createMemo(() => !refitsStall(props.ship));
   // With nobody to build, each module choice is described by the pace line.
-  let stallNote: string | undefined;
+  const stallNote = createMemo(() => {
+    if (canBuild()) {
+      return undefined;
+    }
 
-  if (!canBuild) {
-    stallNote = "turn-refit-pace";
-  }
+    return "turn-refit-pace";
+  });
 
   function chosenBay(): BayId | undefined {
     if (props.plan !== null) {
@@ -147,7 +162,7 @@ export function RefitPanel(props: RefitPanelProps) {
             </li>
             <For each={MODULE_KINDS}>
               {(module) => {
-                const reason = moduleRefusal(props.ship, module);
+                const reason = moduleRefusal(incoming, module);
                 const isOffered = reason === null && hasEmptyBay;
 
                 return (
@@ -158,11 +173,11 @@ export function RefitPanel(props: RefitPanelProps) {
                         name="refit-module"
                         checked={props.plan?.module === module}
                         disabled={!isOffered}
-                        aria-describedby={stallNote}
+                        aria-describedby={stallNote()}
                         onChange={() => chooseModule(module)}
                       />{" "}
                       {capitalise(MODULE_NAMES[module])} · {MODULES[module].feedstockCost} feedstock
-                      <Show when={refitFuelNote(module, props.isLastTurn)}>
+                      <Show when={refitNote(module, props.isLastTurn)}>
                         {(note) => <> · {note()}</>}
                       </Show>
                       <Show when={reason}>{(text) => <> · {text()}</>}</Show>
@@ -198,7 +213,7 @@ export function RefitPanel(props: RefitPanelProps) {
         </Show>
       </div>
       <p class="turn-warning" role="status">
-        <Show when={props.plan !== null && !canBuild}>
+        <Show when={props.plan !== null && !canBuild()}>
           If you let twenty years pass, this refit spends its feedstock and waits for an engineer.
         </Show>
       </p>
@@ -240,7 +255,7 @@ function describeBay(bay: Bay): string {
   return `${MODULE_NAMES[bay.module]}, ${percent(bay.progress)} built`;
 }
 
-function describePace(ship: Ship): string {
+export function describePace(ship: Ship): string {
   const engineers = countEngineers(ship.crew);
   const capacity = buildCapacity(ship.crew);
 
@@ -298,16 +313,26 @@ function plural(count: number, one: string, many: string): string {
   return many;
 }
 
-// A drawing module's price in fuel, shown where the refit is chosen: what it
-// adds to every later turn's years' burn. None on the last turn, whatever the
-// option's state, since no turn follows to charge it; none for a module that
-// draws nothing.
-export function refitFuelNote(module: ModuleKind, isLastTurn: boolean): string | null {
+// What a module changes for every later turn, shown where the refit is chosen:
+// the fuel it adds to the years' burn and the places it adds to life support.
+// None on the last turn, whatever the option's state, since no turn follows;
+// none for a module that does neither.
+export function refitNote(module: ModuleKind, isLastTurn: boolean): string | null {
   const fuel = moduleYearsBurn(module);
+  const places = MODULES[module].lifeSupport;
+  const changes = [];
 
-  if (isLastTurn || fuel === 0) {
+  if (fuel > 0) {
+    changes.push(`+${fuel} fuel a turn`);
+  }
+
+  if (places > 0) {
+    changes.push(`+${places} life support places`);
+  }
+
+  if (isLastTurn || changes.length === 0) {
     return null;
   }
 
-  return `+${fuel} fuel a turn, from the turn after it is built`;
+  return `${changes.join(" and ")}, from the turn after it is built`;
 }

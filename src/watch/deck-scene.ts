@@ -15,15 +15,18 @@ import {
   canSwitchModule,
   DECK,
   DRONE_PHASE_TICKS,
+  formatCryoBank,
   isModulePowered,
   isOutside,
   isRoomPowered,
   SITE,
+  STARTING_SLEEPERS,
   type BayId,
   type BayLayout,
   type Command,
   type CrewId,
   type CrewMember,
+  type CryoBank,
   type DoorLayout,
   type Drone,
   type DroneId,
@@ -124,6 +127,24 @@ const COLORS = {
   wreckPanel: 0x2f4a66,
 };
 
+// The cryo vault south of the bays: a sealed fitting outside the room network
+// (docs/adr/0002), placed where prototype-2 found it clears the drone lanes and
+// keeps the deck's scale. In tiles.
+const VAULT = { x: 7.35, y: 15.23, width: 9.3, depth: 3.2, height: 0.62 };
+// The struts run north from the vault to the bays' south edge.
+const VAULT_STRUT_LENGTH = 1.23;
+const VAULT_COLORS = {
+  strut: 0x3c5768,
+  shell: 0x50687e,
+  floor: 0x1b2b3a,
+  podCase: 0x7294ad,
+  podGlass: 0x73c6df,
+  sleeper: 0xc9f0f3,
+  emptyCase: 0x4e6378,
+  emptyGlass: 0x253444,
+  canister: 0x89b8ac,
+};
+
 const TARGET_LABELS: Record<TargetKind, string> = {
   comet: "COMET",
   "derelict-probe": "DERELICT PROBE",
@@ -138,10 +159,13 @@ export type DeckScene = {
 // `target` is the watch's kind, read once: null for a breach watch, which is
 // drawn exactly as before expeditions; a target for an expedition watch, which
 // opens the airlock and draws the target, the EVA team and their cover.
+// `cryo` is the bank the watch started with; a watch never changes it, so the
+// vault is drawn once.
 export function createDeckScene(
   app: Application,
   handlers: { onCommand: (command: Command) => void },
   target: TargetKind | null,
+  cryo: CryoBank,
 ): DeckScene {
   const view = new Container();
   const floorLayer = new Container();
@@ -167,6 +191,11 @@ export function createDeckScene(
   if (target !== null) {
     sceneBounds.enlarge(new Polygon(siteBox().outline).getBounds());
   }
+
+  const vault = drawCryoVault(cryo);
+
+  standingLayer.addChild(vault);
+  sceneBounds.enlarge(vault.getLocalBounds().rectangle);
 
   function fit() {
     const { width, height } = app.screen;
@@ -873,6 +902,102 @@ function drawBox(
 
   graphics.poly(box.south).fill(colors.south);
   graphics.poly(box.top).fill(colors.top);
+}
+
+// The vault: an open cutaway shell on two struts, one pod per starting sleeper
+// in a row (pod n lit while sleeper-n is banked, dark once woken), and the
+// embryo store's canisters. It takes no clicks.
+function drawCryoVault(cryo: CryoBank): Container {
+  const fitting = new Container({ eventMode: "none", zIndex: VAULT.y + VAULT.depth });
+  const graphics = new Graphics();
+
+  function part(box: DeckBox, top: number) {
+    drawBox(graphics, projectBox({ ...box, x: VAULT.x + box.x, y: VAULT.y + box.y }), {
+      top,
+      south: mixColor(COLORS.bayFloor, top, 0.35),
+      side: mixColor(COLORS.bayFloor, top, 0.6),
+    });
+  }
+
+  for (const strutX of [0.65, VAULT.width - 1.13]) {
+    part(
+      { x: strutX, y: -VAULT_STRUT_LENGTH, width: 0.48, depth: VAULT_STRUT_LENGTH, height: 0.16 },
+      VAULT_COLORS.strut,
+    );
+  }
+
+  part(
+    { x: 0, y: 0, width: VAULT.width, depth: VAULT.depth, height: VAULT.height },
+    VAULT_COLORS.shell,
+  );
+  part(
+    {
+      x: 0.13,
+      y: 0.13,
+      width: VAULT.width - 0.26,
+      depth: VAULT.depth - 0.26,
+      height: 0,
+      z: VAULT.height,
+    },
+    VAULT_COLORS.floor,
+  );
+
+  const banked = new Set(cryo.sleepers.map((sleeper) => sleeper.id));
+
+  for (let number = 1; number <= STARTING_SLEEPERS; number += 1) {
+    const podX = 3.5 + (number - 1) * 1.04;
+    const podY = 0.81;
+    const isBanked = banked.has(`sleeper-${number}`);
+    let caseColor = VAULT_COLORS.emptyCase;
+    let glassColor = VAULT_COLORS.emptyGlass;
+
+    if (isBanked) {
+      caseColor = VAULT_COLORS.podCase;
+      glassColor = VAULT_COLORS.podGlass;
+    }
+
+    part({ x: podX, y: podY, width: 0.76, depth: 1.24, height: 0.24, z: VAULT.height }, caseColor);
+    part(
+      { x: podX + 0.1, y: podY + 0.1, width: 0.56, depth: 0.82, height: 0, z: VAULT.height + 0.24 },
+      glassColor,
+    );
+
+    if (isBanked) {
+      const head = project(VAULT.x + podX + 0.38, VAULT.y + podY + 0.26, VAULT.height + 0.24);
+      const shoulders = project(VAULT.x + podX + 0.38, VAULT.y + podY + 0.55, VAULT.height + 0.24);
+
+      graphics.ellipse(head.x, head.y, 3.2, 2.5).fill(VAULT_COLORS.sleeper);
+      graphics.ellipse(shoulders.x, shoulders.y, 4.2, 4.4).fill(VAULT_COLORS.sleeper);
+    }
+  }
+
+  // The embryo store: a rack of canisters, its count on the label.
+  const rack = { x: 0.48, y: 2.17 };
+
+  part({ ...rack, width: 2.65, depth: 0.59, height: 0.11, z: VAULT.height }, VAULT_COLORS.strut);
+
+  for (let index = 0; index < 5; index += 1) {
+    part(
+      {
+        x: rack.x + 0.15 + index * 0.49,
+        y: rack.y + 0.13,
+        width: 0.38,
+        depth: 0.33,
+        height: 0.24,
+        z: VAULT.height + 0.11,
+      },
+      VAULT_COLORS.canister,
+    );
+  }
+
+  const label = bayLabel(
+    `cryo vault\n${formatCryoBank(cryo, "\n")}`,
+    project(VAULT.x + 0.45, VAULT.y + 0.44, VAULT.height),
+  );
+
+  fitting.addChild(graphics, labelPlate(label), label);
+
+  return fitting;
 }
 
 // A dark plate behind a module's name: the roof colours are too light, and a

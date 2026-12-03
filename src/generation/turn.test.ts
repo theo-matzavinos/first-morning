@@ -18,7 +18,8 @@ import { FULL_ARCHIVE, type Archive, type ArchiveRecordId } from "./archive";
 import { evenCurriculum, type Curriculum } from "./curriculum";
 import { yearsBurn } from "./fuel";
 import { isTeachable, teachingSources } from "./teaching";
-import { deathOdds, passGeneration, TARGET_CREW, type TurnChoices, type TurnOutcome } from "./turn";
+import { DEFAULT_CREW_TARGET } from "./cryo";
+import { deathOdds, passGeneration, type TurnChoices, type TurnOutcome } from "./turn";
 import { breachOf } from "../sim/testing";
 
 const KEEP_THREE: ArchiveRecordId[] = ["manual:engineering", "manual:medicine", "earth-culture"];
@@ -171,15 +172,17 @@ describe("passGeneration", () => {
     }
   });
 
-  test("births refill the crew to its target with fresh ids", () => {
+  test("births refill the crew to the default target with fresh ids, one embryo each", () => {
     for (let seed = 1; seed <= 20; seed += 1) {
       const ship = createShip(seed);
       const outcome = passGeneration(ship, FULL_ARCHIVE, choices(), seed);
       const survivors = ship.crew.length - outcome.died.length;
       const ids = outcome.ship.crew.map((member) => member.id);
 
-      expect(outcome.born).toHaveLength(TARGET_CREW - survivors);
-      expect(outcome.ship.crew).toHaveLength(TARGET_CREW);
+      expect(outcome.born).toHaveLength(DEFAULT_CREW_TARGET - survivors);
+      expect(outcome.ship.crew).toHaveLength(DEFAULT_CREW_TARGET);
+      expect(outcome.ship.cryo.embryos).toBe(ship.cryo.embryos - outcome.born.length);
+      expect(outcome.birthStop).toBe("target");
       expect(new Set(ids).size).toBe(ids.length);
       expect(outcome.born.map((member) => member.id)).toEqual(
         outcome.born.map((_, index) => `crew-${ship.nextCrewNumber + index}`),
@@ -221,6 +224,8 @@ describe("passGeneration", () => {
 
     expect(outcome.ship.crew).toHaveLength(0);
     expect(outcome.born).toHaveLength(0);
+    expect(outcome.birthStop).toBe("nobody");
+    expect(outcome.ship.cryo).toEqual(ship.cryo);
     expect(startWatch(outcome.ship, 1).failure).toBe("crew-dead");
   });
 
@@ -592,5 +597,42 @@ describe("passGeneration", () => {
     expect(ended.modulePower["bay-2"]).toBe(false);
     expect(outcome.ship.modulePower).toEqual({ "bay-1": true, "bay-2": true, "bay-3": true });
     expect(isModulePowered(next, "bay-2")).toBe(true);
+  });
+
+  test("a hydroponics bay switched off at End watch still gives life support places", () => {
+    const fresh = createShip(11);
+    const ship: Ship = {
+      ...fresh,
+      bays: { ...fresh.bays, "bay-2": { status: "built", module: "hydroponics-bay" } },
+    };
+    const started = startWatch(ship, 1011);
+    let watch = started;
+
+    while (watch.tick < breachOf(started).startTick) {
+      const next = step(watch);
+
+      expect(next.tick).toBe(watch.tick + 1);
+      watch = next;
+    }
+
+    for (const door of doorsOf(breachOf(watch).roomId)) {
+      watch = issue(watch, { type: "toggleDoor", doorId: door.id });
+    }
+
+    const ended = endWatch(issue(watch, { type: "toggleModulePower", bayId: "bay-2" }));
+    // The places beyond the rooms' 11 are the bay's.
+    const wake = ended.cryo.sleepers
+      .slice(0, 11 + 3 - ended.crew.length)
+      .map((sleeper) => sleeper.id);
+    const withoutBay: Ship = { ...ended, bays: fresh.bays };
+    const outcome = passGeneration(ended, FULL_ARCHIVE, { ...choices(), wake }, 1012);
+
+    expect(ended.modulePower["bay-2"]).toBe(false);
+    expect(ended.crew.length + wake.length).toBe(14);
+    expect(wake.length).toBeGreaterThan(3);
+    expect(outcome.woken).toHaveLength(wake.length);
+    expect(() => passGeneration(withoutBay, FULL_ARCHIVE, { ...choices(), wake }, 1012)).toThrow(
+      "life support",
+    );
   });
 });

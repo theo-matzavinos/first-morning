@@ -208,3 +208,55 @@
 .turn-fuel p {
   margin: 4px 0;
 }
+
+/* The choose phase is wider: the cryo bank is a third column beside the crew
+   and the curriculum. */
+.turn-choose {
+  max-width: 1200px;
+}
+
+.turn-choose .turn-columns {
+  grid-template-columns: minmax(200px, 0.8fr) minmax(340px, 1.4fr) minmax(260px, 1fr);
+  gap: 24px;
+}
+
+.turn-cryo p {
+  margin: 4px 0 8px;
+}
+
+.turn-cryo .is-refused {
+  color: var(--text-dim);
+}
+
+/* The full note stays mounted for aria-describedby; empty, it takes no room. */
+.turn-cryo #turn-cryo-full:empty {
+  margin: 0;
+}
+
+.turn-birth-control {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 12px;
+}
+
+/* The curriculum table is the turn's widest content: on a narrow screen it
+   scrolls in place, so the rest of the turn (the wake checkboxes among it)
+   stays in view. */
+.turn-table-scroll {
+  overflow-x: auto;
+}
+
+@media (max-width: 1000px) {
+  .turn-choose .turn-columns {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+}
+
+@media (max-width: 480px) {
+  .generation-turn {
+    padding: 16px 16px 40px;
+  }
+}

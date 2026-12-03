@@ -3,6 +3,16 @@
 export { BAY_IDS, BAYS, eachBay, type Bay, type BayId, type BayLayout } from "./bays";
 export { breachStatus, isBreachResolved, type BreachStatus } from "./breach";
 export { issue, type Command } from "./commands";
+export {
+  EMBRYO_POINTS,
+  formatCryoBank,
+  SLEEPER_POINTS,
+  STARTING_EMBRYOS,
+  STARTING_SLEEPERS,
+  type CryoBank,
+  type Sleeper,
+  type SleeperId,
+} from "./cryo";
 export { DECK, doorsOf, type DoorId, type DoorLayout, type RoomId, type RoomLayout } from "./deck";
 export {
   canCoverTeam,
@@ -36,6 +46,7 @@ export {
   type TargetKind,
   type TargetSpec,
 } from "./expedition";
+export { lifeSupportCapacity, lifeSupportParts, type LifeSupportParts } from "./life-support";
 export {
   canSwitchModule,
   isModulePowered,

@@ -13,8 +13,9 @@ function crewOf(skills: readonly [SkillKind | null, number][]): Person[] {
   }));
 }
 
+// The vault emptied: these cases are about the crew, skills and archive.
 function shipWith(crew: Person[]): Ship {
-  return { ...createShip(1), crew };
+  return { ...createShip(1), crew, cryo: { sleepers: [], embryos: 0 } };
 }
 
 const ROUGH = { ending: "arrived", grade: "rough", multiplier: 0.75 } as const;
@@ -39,6 +40,8 @@ describe("the colony score", () => {
         { kind: "crew", count: 4, each: 10, points: 40 },
         { kind: "skills", count: 2, each: 30, points: 60 },
         { kind: "archive", count: 2, each: 60, points: 120 },
+        { kind: "sleepers", count: 0, each: 20, points: 0 },
+        { kind: "embryos", count: 0, each: 5, points: 0 },
       ],
       delivered: 220,
       grade: "clean",
@@ -74,5 +77,26 @@ describe("the colony score", () => {
 
     expect(odd.delivered).toBe(60 + 30 + 180);
     expect(odd.total).toBe(203);
+  });
+
+  test("the frozen cargo scores 20 a sleeper and 5 an embryo, under the landing's multiplier", () => {
+    const fresh = createShip(1);
+    const ship: Ship = {
+      ...fresh,
+      crew: crewOf([["history", 0.9]]),
+      cryo: { sleepers: fresh.cryo.sleepers.slice(0, 2), embryos: 7 },
+    };
+    const score = colonyScore(ship, [], ROUGH);
+
+    expect(score.terms.slice(3)).toEqual([
+      { kind: "sleepers", count: 2, each: 20, points: 40 },
+      { kind: "embryos", count: 7, each: 5, points: 35 },
+    ]);
+    // 10 + 30 + 0 + 40 + 35 = 115, × 0.75 = 86.25.
+    expect(score.delivered).toBe(115);
+    expect(score.total).toBe(86);
+    expect(colonyScore({ ...ship, cryo: fresh.cryo }, [], CLEAN).delivered).toBe(
+      40 + 5 * 20 + 40 * 5,
+    );
   });
 });

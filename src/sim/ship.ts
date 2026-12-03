@@ -1,5 +1,6 @@
 import { AIR_RESERVE_CAPACITY } from "./air";
 import { eachBay, type Bay, type BayId } from "./bays";
+import { createCryoBank, type CryoBank } from "./cryo";
 import { eachDoor, eachRoom, type DoorId, type RoomId } from "./deck";
 import type { TargetKind } from "./expedition";
 import { nextFloat, nextInt, pick, toSeed, type RngSource } from "./rng";
@@ -42,6 +43,8 @@ export type Resources = {
 export type Ship = {
   // Living people only.
   crew: Person[];
+  // The frozen cargo (cryo.ts): only createShip and a generation turn write it.
+  cryo: CryoBank;
   // The next person gets `crew-${nextCrewNumber}`; ids are never reused.
   nextCrewNumber: number;
   resources: Resources;
@@ -112,8 +115,12 @@ export function createShip(seed: number): Ship {
     });
   }
 
+  // After the crew, so their draws don't depend on the bank.
+  const cryo = createCryoBank(source, unusedNames);
+
   return {
     crew,
+    cryo,
     nextCrewNumber: STARTING_CREW + 1,
     resources: {
       fuel: 10_000,

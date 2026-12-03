@@ -1,15 +1,27 @@
 import { createMemo, createSignal, flush, For, onSettled, Show } from "solid-js";
 import {
   formatDistance,
+  lifeSupportCapacity,
   reachesStar,
   SKILLS,
   turnsToStar,
   type Person,
   type Ship,
   type SkillKind,
+  type SleeperId,
   type TargetKind,
 } from "../sim";
 import { keepCount, type Archive, type ArchiveRecordId } from "./archive";
+import { defaultCrewTarget, wakeSleepers } from "./cryo";
+import {
+  birthControl,
+  birthsLine,
+  canWake,
+  CryoPanel,
+  CryoReport,
+  noApprenticesReason as noApprenticesReasonFor,
+  targetBearsChildren,
+} from "./cryo-panel";
 import { CURRICULUM_POINTS, evenCurriculum, teachablePoints, type Curriculum } from "./curriculum";
 import { expeditionOffers, recoverRecord } from "./expedition";
 import { ExpeditionOffer, ExpeditionReport } from "./expedition-offer";
@@ -17,7 +29,7 @@ import { FuelPanel, FuelReport } from "./fuel-panel";
 import "./generation-turn.css";
 import { hasModule, type RefitPlan } from "./refit";
 import { RefitPanel, RefitReport } from "./refit-panel";
-import { isTeachable, JOURNEYMAN, teachingSources, type Teaching } from "./teaching";
+import { isTeachable, JOURNEYMAN, skillChanges, teachingSources, type Teaching } from "./teaching";
 import { passGeneration, type TurnOutcome } from "./turn";
 
 export type GenerationTurnProps = {
@@ -61,11 +73,14 @@ export function GenerationTurn(props: GenerationTurnProps) {
   const [outcome, setOutcome] = createSignal<TurnOutcome | null>(null);
   const [refit, setRefit] = createSignal<RefitPlan | null>(null);
   const [expedition, setExpedition] = createSignal<TargetKind | null>(null);
+  const [wake, setWake] = createSignal<readonly SleeperId[]>([]);
+  const [crewTarget, setCrewTarget] = createSignal(defaultCrewTarget(props.ship));
   // The archive this turn holds, a recovered record back in it: the same pure
   // call passGeneration makes. Props never change, so once is enough.
   const arrival = recoverRecord(props.ship, props.archive, props.seed);
   const held = arrival.archive;
   const isLastTurn = reachesStar(props.ship);
+  const capacity = lifeSupportCapacity(props.ship.bays);
   let offers = expeditionOffers(props.seed);
 
   if (isLastTurn) {
@@ -78,6 +93,13 @@ export function GenerationTurn(props: GenerationTurnProps) {
   // still hand the next ship over once.
   let isHandedOver = false;
 
+  // The crew as the turn starts, the chosen sleepers woken: the same call
+  // passGeneration makes, so teaching and the refit pace show who the years
+  // will see.
+  const start = createMemo(() => wakeSleepers(props.ship, wake()));
+  // No births can happen this turn, so the curriculum teaches no one: Pass
+  // sends the even split and keeps the draft for when births come back.
+  const noApprenticesReason = createMemo(() => noApprenticesReasonFor(props.ship, crewTarget()));
   // Modules built as the turn starts; one finishing in it works from the next.
   const hasSchool = createMemo(() => hasModule(props.ship.bays, "school"));
   const hasVault = createMemo(() => hasModule(props.ship.bays, "archive-vault"));
@@ -102,7 +124,7 @@ export function GenerationTurn(props: GenerationTurnProps) {
 
     return chosen();
   });
-  const teaching = createMemo(() => teachingSources(props.ship.crew, kept()));
+  const teaching = createMemo(() => teachingSources(start().crew, kept()));
   const assigned = createMemo(() => {
     let total = 0;
 
@@ -114,23 +136,25 @@ export function GenerationTurn(props: GenerationTurnProps) {
   });
   const unassigned = createMemo(() => CURRICULUM_POINTS - assigned());
   const teachable = createMemo(() => teachablePoints(curriculum(), teaching()));
-  // Unteachable before the turn (incoming crew and archive) and after it (the next ship and archive).
-  const lostBefore = createMemo(() => unteachableSkills(props.ship.crew, held));
-  const lostAfter = createMemo(() => {
+  // Measured from the incoming crew and the held archive, so a woken sleeper
+  // who restores a skill shows as restoring it.
+  const skills = createMemo(() => {
     const result = outcome();
 
     if (result === null) {
-      return [];
+      return { lost: [], stillLost: [], restored: [] };
     }
 
-    return unteachableSkills(result.ship.crew, result.archive);
+    return skillChanges(
+      { crew: props.ship.crew, archive: held },
+      { crew: result.ship.crew, archive: result.archive },
+    );
   });
-  const lostThisTurn = createMemo(() =>
-    lostAfter().filter((skill) => !lostBefore().includes(skill)),
-  );
-  const stillLost = createMemo(() => lostAfter().filter((skill) => lostBefore().includes(skill)));
+  const lostThisTurn = () => skills().lost;
+  const stillLost = () => skills().stillLost;
+  const restored = () => skills().restored;
   const missing = createMemo(() => {
-    if (unassigned() > 0) {
+    if (noApprenticesReason() === null && unassigned() > 0) {
       return `Assign ${unassigned()} more ${plural(unassigned(), "hour", "hours")}.`;
     }
 
@@ -185,6 +209,27 @@ export function GenerationTurn(props: GenerationTurnProps) {
     });
   }
 
+  // Only a sleeper still in the bank, and only while life support has a place.
+  function toggleWake(id: SleeperId, isWaking: boolean): void {
+    setWake((current) => {
+      if (!isWaking) {
+        return current.filter((other) => other !== id);
+      }
+
+      const isFull = props.ship.crew.length + current.length >= capacity;
+
+      if (isFull || current.includes(id)) {
+        return current;
+      }
+
+      return [...current, id];
+    });
+  }
+
+  function changeCrewTarget(change: number): void {
+    setCrewTarget((current) => Math.min(capacity, Math.max(0, current + change)));
+  }
+
   function pass(): void {
     // Edits made earlier in the same task are still queued; apply them before
     // reading the choices, and pass only if nothing is missing once they land.
@@ -198,7 +243,14 @@ export function GenerationTurn(props: GenerationTurnProps) {
       passGeneration(
         props.ship,
         props.archive,
-        { curriculum: curriculum(), kept: kept(), refit: refit(), expedition: expedition() },
+        {
+          curriculum: noApprenticesReason() === null ? curriculum() : evenCurriculum(),
+          kept: kept(),
+          refit: refit(),
+          expedition: expedition(),
+          wake: wake(),
+          crewTarget: crewTarget(),
+        },
         props.seed,
       ),
     );
@@ -221,7 +273,7 @@ export function GenerationTurn(props: GenerationTurnProps) {
       <Show
         when={outcome()}
         fallback={
-          <section class="turn-phase" aria-labelledby="turn-choose-heading">
+          <section class="turn-phase turn-choose" aria-labelledby="turn-choose-heading">
             <h1
               id="turn-choose-heading"
               class="turn-heading"
@@ -231,99 +283,113 @@ export function GenerationTurn(props: GenerationTurnProps) {
               Generation turn {props.number}
             </h1>
             <p class="turn-lede">{distanceLine(props.ship.distance, isLastTurn)}</p>
-            <Show
-              when={isLastTurn}
-              fallback={
-                <p class="turn-lede">
-                  Twenty years will pass before the next watch. Decide what this generation learns,
-                  and what the ship remembers.
-                </p>
-              }
-            >
-              <p class="turn-lede">
-                Twenty years to the star. Then the ship turns and brakes, if the fuel holds. Decide
-                what this last generation learns, and what the ship remembers.
-              </p>
-            </Show>
+            <p class="turn-lede">{turnLede(props.ship, crewTarget())}</p>
 
             <div class="turn-columns">
               <section aria-labelledby="turn-crew-heading">
-                <h2 id="turn-crew-heading">The crew ({props.ship.crew.length})</h2>
+                <h2 id="turn-crew-heading">The crew ({start().crew.length})</h2>
                 <ul class="turn-roster">
-                  <For each={props.ship.crew}>
+                  <For each={start().crew}>
                     {(person) => (
                       <li>
                         <span class="turn-name">{person.name}</span> {person.age} ·{" "}
                         {describeSkill(person)}
+                        <Show when={!props.ship.crew.includes(person)}> · waking</Show>
                       </li>
                     )}
                   </For>
                 </ul>
               </section>
 
-              <fieldset class="turn-curriculum">
-                <legend>
-                  Curriculum · {hours(CURRICULUM_POINTS)} of teaching, {unassigned()} left
-                </legend>
-                <table>
-                  <thead>
-                    <tr>
-                      <th scope="col">Skill</th>
-                      <th scope="col">Who can teach it</th>
-                      <th scope="col">Hours</th>
-                      <th scope="col">Target share</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <For each={SKILLS}>
-                      {(skill) => (
-                        <tr class={{ "is-lost": !isTeachable(teaching()[skill]) }}>
-                          <th scope="row">{SKILL_NAMES[skill]}</th>
-                          <td>{describeTeaching(teaching()[skill])}</td>
-                          <td class="turn-stepper">
-                            <button
-                              type="button"
-                              aria-label={`Less time for ${skill}`}
-                              aria-disabled={ariaBoolean(curriculum()[skill] === 0)}
-                              onClick={() => changePoints(skill, -1)}
-                            >
-                              −
-                            </button>
-                            <output>{curriculum()[skill]}</output>
-                            <button
-                              type="button"
-                              aria-label={`More time for ${skill}`}
-                              aria-disabled={ariaBoolean(unassigned() === 0)}
-                              onClick={() => changePoints(skill, 1)}
-                            >
-                              +
-                            </button>
-                          </td>
-                          <td>
-                            {apprenticeShare(curriculum()[skill], teaching()[skill], teachable())}
-                          </td>
-                        </tr>
-                      )}
-                    </For>
-                  </tbody>
-                </table>
-                <p class="turn-note">
-                  Apprentices are whole people and about three are born a turn, so a small share may
-                  get nobody.
-                </p>
-                <Show when={teachable() === 0 && unassigned() === 0}>
-                  <p class="turn-warning">
-                    No hours go to a skill anyone can teach: this generation will grow up untrained.
-                  </p>
-                </Show>
-                <Show when={teachable() > 0 && teachable() < assigned()}>
-                  <p class="turn-note">
-                    {hours(assigned() - teachable())}{" "}
-                    {plural(assigned() - teachable(), "goes", "go")} to skills nobody can teach;
-                    their apprentices go to the others.
-                  </p>
-                </Show>
-              </fieldset>
+              <Show
+                when={noApprenticesReason()}
+                fallback={
+                  <fieldset class="turn-curriculum">
+                    <legend>
+                      Curriculum · {hours(CURRICULUM_POINTS)} of teaching, {unassigned()} left
+                    </legend>
+                    <div class="turn-table-scroll">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th scope="col">Skill</th>
+                            <th scope="col">Who can teach it</th>
+                            <th scope="col">Hours</th>
+                            <th scope="col">Target share</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <For each={SKILLS}>
+                            {(skill) => (
+                              <tr class={{ "is-lost": !isTeachable(teaching()[skill]) }}>
+                                <th scope="row">{SKILL_NAMES[skill]}</th>
+                                <td>{describeTeaching(teaching()[skill])}</td>
+                                <td class="turn-stepper">
+                                  <button
+                                    type="button"
+                                    aria-label={`Less time for ${skill}`}
+                                    aria-disabled={ariaBoolean(curriculum()[skill] === 0)}
+                                    onClick={() => changePoints(skill, -1)}
+                                  >
+                                    −
+                                  </button>
+                                  <output>{curriculum()[skill]}</output>
+                                  <button
+                                    type="button"
+                                    aria-label={`More time for ${skill}`}
+                                    aria-disabled={ariaBoolean(unassigned() === 0)}
+                                    onClick={() => changePoints(skill, 1)}
+                                  >
+                                    +
+                                  </button>
+                                </td>
+                                <td>
+                                  {apprenticeShare(
+                                    curriculum()[skill],
+                                    teaching()[skill],
+                                    teachable(),
+                                  )}
+                                </td>
+                              </tr>
+                            )}
+                          </For>
+                        </tbody>
+                      </table>
+                    </div>
+                    <p class="turn-note">
+                      Apprentices are whole people, so a small share may get nobody.
+                    </p>
+                    <Show when={teachable() === 0 && unassigned() === 0}>
+                      <p class="turn-warning">
+                        No hours go to a skill anyone can teach: this generation will grow up
+                        untrained.
+                      </p>
+                    </Show>
+                    <Show when={teachable() > 0 && teachable() < assigned()}>
+                      <p class="turn-note">
+                        {hours(assigned() - teachable())}{" "}
+                        {plural(assigned() - teachable(), "goes", "go")} to skills nobody can teach;
+                        their apprentices go to the others.
+                      </p>
+                    </Show>
+                  </fieldset>
+                }
+              >
+                {(reason) => (
+                  <section class="turn-curriculum" aria-labelledby="turn-curriculum-heading">
+                    <h2 id="turn-curriculum-heading">Curriculum</h2>
+                    <p class="turn-note">{reason()}</p>
+                  </section>
+                )}
+              </Show>
+
+              <CryoPanel
+                ship={props.ship}
+                wake={wake()}
+                crewTarget={crewTarget()}
+                onWake={toggleWake}
+                onTargetChange={changeCrewTarget}
+              />
             </div>
 
             <fieldset class="turn-archive">
@@ -373,12 +439,7 @@ export function GenerationTurn(props: GenerationTurnProps) {
 
             <FuelPanel ship={props.ship} expedition={expedition()} />
 
-            <RefitPanel
-              ship={props.ship}
-              plan={refit()}
-              onPlan={setRefit}
-              isLastTurn={isLastTurn}
-            />
+            <RefitPanel ship={start()} plan={refit()} onPlan={setRefit} isLastTurn={isLastTurn} />
 
             <Show
               when={!isLastTurn}
@@ -430,6 +491,8 @@ export function GenerationTurn(props: GenerationTurnProps) {
               )}
             </Show>
 
+            <CryoReport outcome={result()} />
+
             <h2>Died</h2>
             <Show when={result().died.length > 0} fallback={<p>No one died.</p>}>
               <ul>
@@ -444,18 +507,8 @@ export function GenerationTurn(props: GenerationTurnProps) {
             </Show>
 
             <h2>Born</h2>
-            <Show
-              when={result().born.length > 0}
-              fallback={
-                <p>
-                  No one was born.
-                  <Show when={result().ship.crew.length === 0}>
-                    {" "}
-                    Nobody was left to raise them.
-                  </Show>
-                </p>
-              }
-            >
+            <p>{birthsLine(result())}</p>
+            <Show when={result().born.length > 0}>
               <ul>
                 <For each={result().born}>
                   {(person) => (
@@ -479,7 +532,14 @@ export function GenerationTurn(props: GenerationTurnProps) {
             <Show when={stillLost().length > 0}>
               <p>Still lost: {stillLost().join(", ")}.</p>
             </Show>
-            <Show when={lostThisTurn().length === 0 && stillLost().length === 0}>
+            <Show when={restored().length > 0}>
+              <p>Restored by a woken sleeper: {restored().join(", ")}.</p>
+            </Show>
+            <Show
+              when={
+                lostThisTurn().length === 0 && stillLost().length === 0 && restored().length === 0
+              }
+            >
               <p>Every skill can still be taught.</p>
             </Show>
 
@@ -640,19 +700,6 @@ function describeApprentice(
   return `${person.skill.kind} ${level}, from the manual alone`;
 }
 
-function unteachableSkills(crew: readonly Person[], archive: Archive): SkillKind[] {
-  const sources = teachingSources(crew, archive);
-  const lost: SkillKind[] = [];
-
-  for (const skill of SKILLS) {
-    if (!isTeachable(sources[skill])) {
-      lost.push(skill);
-    }
-  }
-
-  return lost;
-}
-
 // Where the voyage stands as the turn starts, the coming turn included.
 // `isLastTurn` is the screen's one arrival rule (`reachesStar`); the count is
 // only the coasting ETA.
@@ -662,4 +709,38 @@ function distanceLine(distance: number, isLastTurn: boolean): string {
   }
 
   return `${formatDistance(distance)} to the star: ${turnsToStar(distance)} turns of coasting, this one included.`;
+}
+
+// What the turn asks of the player, from the incoming ship and the refill
+// target: what the generation learns only when someone will be born, wakes
+// only while a sleeper and a place are left (judged before any staged wake).
+export function turnLede(ship: Ship, crewTarget: number): string {
+  const control = birthControl(ship);
+  let decide = "what the ship remembers";
+
+  if (control === "approach") {
+    if (canWake(ship)) {
+      decide = "who wakes for the landing, and what the ship remembers";
+    }
+
+    return `Twenty years to the star. Then the ship turns and brakes, if the fuel holds. Decide ${decide}.`;
+  }
+
+  if (control === "empty") {
+    if (canWake(ship)) {
+      decide = "who wakes, and what the ship remembers";
+    }
+
+    return `Twenty years will pass before the next watch. No one can be born: decide ${decide}.`;
+  }
+
+  if (!targetBearsChildren(crewTarget)) {
+    if (canWake(ship)) {
+      decide = "who wakes, and what the ship remembers";
+    }
+
+    return `Twenty years will pass before the next watch. At a refill target of ${crewTarget} no one is born: decide ${decide}.`;
+  }
+
+  return "Twenty years will pass before the next watch. Decide what this generation learns, and what the ship remembers.";
 }

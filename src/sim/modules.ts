@@ -23,13 +23,15 @@ export type ModuleSpec = {
   readonly feedstockCost: number;
   // Burned like a room's while the module runs.
   readonly powerDraw: number;
+  // Places it adds to life support once built (life-support.ts).
+  readonly lifeSupport: number;
 };
 
 const SPECS: Record<ModuleKind, ModuleSpec> = {
-  "hydroponics-bay": { feedstockCost: 40, powerDraw: 3 },
-  "air-scrubber": { feedstockCost: 40, powerDraw: 2 },
-  school: { feedstockCost: 60, powerDraw: 0 },
-  "archive-vault": { feedstockCost: 30, powerDraw: 0 },
+  "hydroponics-bay": { feedstockCost: 40, powerDraw: 3, lifeSupport: 3 },
+  "air-scrubber": { feedstockCost: 40, powerDraw: 2, lifeSupport: 2 },
+  school: { feedstockCost: 60, powerDraw: 0, lifeSupport: 0 },
+  "archive-vault": { feedstockCost: 30, powerDraw: 0, lifeSupport: 0 },
 };
 
 for (const spec of Object.values(SPECS)) {

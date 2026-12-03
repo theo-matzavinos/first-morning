@@ -1,12 +1,19 @@
 import { teachingSources, type Archive } from "../generation";
-import { SKILLS, type Arrival, type LandingGrade, type Ship } from "../sim";
+import {
+  EMBRYO_POINTS,
+  SKILLS,
+  SLEEPER_POINTS,
+  type Arrival,
+  type LandingGrade,
+  type Ship,
+} from "../sim";
 
 // What the colony starts with: what the ship delivers to the new world, term
 // by term, times the landing grade's multiplier. Shown in the epilogue of a
 // landing with someone aboard to found it.
 
 export type ScoreTerm = {
-  kind: "crew" | "skills" | "archive";
+  kind: "crew" | "skills" | "archive" | "sleepers" | "embryos";
   count: number;
   // Points for each one counted.
   each: number;
@@ -53,6 +60,9 @@ export function colonyScore(
     term("crew", ship.crew.length, CREW_EACH),
     term("skills", livingSkills, SKILL_EACH),
     term("archive", archive.length, RECORD_EACH),
+    // The frozen cargo the colony wakes and raises (docs/adr/0006).
+    term("sleepers", ship.cryo.sleepers.length, SLEEPER_POINTS),
+    term("embryos", ship.cryo.embryos, EMBRYO_POINTS),
   ];
   let delivered = 0;
 
