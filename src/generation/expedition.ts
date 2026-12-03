@@ -6,7 +6,7 @@ import {
   type TargetKind,
 } from "../sim";
 import { nextFloat, pick, toSeed, type RngSource } from "../sim/rng";
-import { FULL_ARCHIVE, type Archive, type ArchiveRecordId } from "./archive";
+import { FULL_ARCHIVE, restoreRefusal, type Archive, type ArchiveRecordId } from "./archive";
 
 // Expeditions in the generation turn: which targets the ship can match course
 // with this turn, and the archive record a derelict probe's EVA brought home.
@@ -69,14 +69,23 @@ export type Recovery = {
 };
 
 // A probe's record is a copy of one the ship has lost, picked from its own
-// stream. Nothing comes back when no record came home or none is lost. Pure:
-// the turn screen and passGeneration make the same call and get the same answer.
+// stream; a corrupted record isn't lost, so a probe never finds one. Nothing
+// comes back when no record came home or none is lost. Pure: the turn screen
+// and passGeneration make the same call and get the same answer.
 export function recoverRecord(ship: Ship, archive: Archive, seed: number): Recovery {
   if (!ship.recoveredRecord) {
     return { archive, recovered: null };
   }
 
-  const lost = FULL_ARCHIVE.filter((record) => !archive.includes(record));
+  const lost: ArchiveRecordId[] = [];
+
+  for (const record of FULL_ARCHIVE) {
+    const isLost = !archive.includes(record) && !ship.corrupted.includes(record);
+
+    if (isLost) {
+      lost.push(record);
+    }
+  }
 
   if (lost.length === 0) {
     return { archive, recovered: null };
@@ -87,5 +96,39 @@ export function recoverRecord(ship: Ship, archive: Archive, seed: number): Recov
   return {
     archive: FULL_ARCHIVE.filter((record) => record === recovered || archive.includes(record)),
     recovered,
+  };
+}
+
+export type TurnArchive = Recovery & {
+  // The corrupted record restored as the turn starts, or null.
+  restored: ArchiveRecordId | null;
+};
+
+// The archive a turn holds as it starts: a probe's record (recoverRecord), then
+// the chosen corrupted record restored, both in archive order, so both count
+// toward the turn's keep and can teach if kept. The turn screen and
+// passGeneration make the same call; a restore restoreRefusal refuses throws.
+export function archiveForTurn(
+  ship: Ship,
+  archive: Archive,
+  seed: number,
+  restore: ArchiveRecordId | null = null,
+): TurnArchive {
+  const { archive: probed, recovered } = recoverRecord(ship, archive, seed);
+
+  if (restore === null) {
+    return { archive: probed, recovered, restored: null };
+  }
+
+  const reason = restoreRefusal(ship, restore);
+
+  if (reason !== null) {
+    throw new Error(`can't restore ${restore}: ${reason}`);
+  }
+
+  return {
+    archive: FULL_ARCHIVE.filter((record) => record === restore || probed.includes(record)),
+    recovered,
+    restored: restore,
   };
 }

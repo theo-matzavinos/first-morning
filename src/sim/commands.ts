@@ -4,11 +4,13 @@ import type { DoorId, RoomId } from "./deck";
 import { canCoverTeam, canDispatchDrone, launchCover, launchDrone } from "./drones";
 import { canLaunchEva, canRecall, launchEva, recallTeam } from "./eva";
 import { canSwitchModule } from "./modules";
+import { canSwitchRoom } from "./rooms";
 import type { CrewId } from "./ship";
 import type { Watch } from "./watch";
 
 export type Command =
   | { type: "toggleDoor"; doorId: DoorId }
+  // Only an online room has a switch (rooms.ts).
   | { type: "toggleRoomPower"; roomId: RoomId }
   // Only a built module that draws power has a switch.
   | { type: "toggleModulePower"; bayId: BayId }
@@ -29,6 +31,10 @@ export function issue(watch: Watch, command: Command): Watch {
   }
 
   if (command.type === "dispatchDrone" && !canDispatchDrone(watch)) {
+    return watch;
+  }
+
+  if (command.type === "toggleRoomPower" && !canSwitchRoom(watch, command.roomId)) {
     return watch;
   }
 

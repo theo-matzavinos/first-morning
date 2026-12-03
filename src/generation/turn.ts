@@ -21,7 +21,7 @@ import {
   wakeSleepers,
 } from "./cryo";
 import { apportion, CURRICULUM_POINTS, type Curriculum } from "./curriculum";
-import { expeditionRefusal, recoverRecord } from "./expedition";
+import { archiveForTurn, expeditionRefusal } from "./expedition";
 import { turnFuel } from "./fuel";
 import { childhoodDeathOdds, genePoolAfter, NATURAL_PARENTS, type BirthSource } from "./gene-pool";
 import { SHIPBORN_NAMES } from "./names";
@@ -59,11 +59,15 @@ export type TurnChoices = {
   // Where this turn's births come from (gene-pool.ts); omitted is
   // defaultBirthSource. Embryo births need an embryo in the bank.
   birthSource?: BirthSource;
-  // At most one new refit a turn; omitted or null starts none.
+  // At most one new job a turn, a module or a room repair; omitted or null
+  // starts none.
   refit?: RefitPlan | null;
   // One of this turn's offered targets, met in the next watch; omitted or null
   // meets none.
   expedition?: TargetKind | null;
+  // One corrupted record to restore as the turn starts (restoreRefusal);
+  // omitted or null restores none.
+  restore?: ArchiveRecordId | null;
 };
 
 export type Death = {
@@ -108,7 +112,10 @@ export type TurnOutcome = {
   teaching: Record<SkillKind, Teaching>;
   // Records dropped this turn.
   forgotten: ArchiveRecordId[];
-  // Every bay under way this turn, the one just planned included, in bay order.
+  // Every job under way this turn, the one just planned included: room repairs
+  // ({ roomId }) in deck order, then bay refits ({ bayId, module }) in bay
+  // order. The crew's work went to them in a different order: least work left
+  // first, ties in this list's order.
   refits: RefitProgress[];
   // How much of a refit the crew could build this turn, judged at its start.
   capacity: number;
@@ -116,6 +123,9 @@ export type TurnOutcome = {
   expedition: TargetKind | null;
   // The record a derelict probe's EVA brought home, back in the archive this turn.
   recovered: ArchiveRecordId | null;
+  // The corrupted record restored as this turn started; kept or dropped like
+  // any other held record.
+  restored: ArchiveRecordId | null;
   // The fuel the twenty years burned after the expedition's (yearsBurn's total,
   // or less when the tank ran dry).
   yearsBurned: number;
@@ -148,8 +158,13 @@ export function passGeneration(
   choices: TurnChoices,
   seed: number,
 ): TurnOutcome {
-  // A recovered record is held this turn, so it counts toward the keep rule.
-  const { archive: held, recovered } = recoverRecord(ship, archive, seed);
+  // A recovered or restored record is held this turn, so it counts toward the
+  // keep rule.
+  const {
+    archive: held,
+    recovered,
+    restored,
+  } = archiveForTurn(ship, archive, seed, choices.restore);
   const nextArchive = validateKept(held, choices.kept, keepCount(held, ship.bays));
   const {
     refit = null,
@@ -167,10 +182,10 @@ export function passGeneration(
 
   // The woken join before anything else happens: they teach, build, age and
   // can die this turn. Life support is judged once, here; a module finishing
-  // this turn adds its places from the next.
+  // this turn adds its places from the next, as does a room repaired this turn.
   const start = wakeSleepers(ship, wake);
   const woken = start.crew.slice(ship.crew.length);
-  const lifeSupport = lifeSupportCapacity(ship.bays);
+  const lifeSupport = lifeSupportCapacity(ship);
   const source: RngSource = { rng: toSeed(seed) };
   // Judged at the turn's start, like teaching: crew who die in the skip still
   // build, and modules finishing this turn work from the next one.
@@ -267,6 +282,10 @@ export function passGeneration(
       recoveredRecord: false,
       // The twenty years coast on toward the star; 0 is arrival.
       distance: Math.max(0, ship.distance - COAST_DISTANCE),
+      roomCondition: built.roomCondition,
+      // Unchanged: their repair is P4's.
+      systems: { ...ship.systems },
+      corrupted: ship.corrupted.filter((record) => record !== restored),
     },
     archive: nextArchive,
     woken: structuredClone(woken),
@@ -281,6 +300,7 @@ export function passGeneration(
     capacity,
     expedition,
     recovered,
+    restored,
     yearsBurned: fuel.years,
   };
 }
@@ -501,9 +521,15 @@ function validateRefit(ship: Ship, refit: RefitPlan | null): void {
 
   const reason = refitRefusal(ship, refit);
 
-  if (reason !== null) {
-    throw new Error(`can't refit ${refit.bayId} with the ${refit.module}: ${reason}`);
+  if (reason === null) {
+    return;
   }
+
+  if ("roomId" in refit) {
+    throw new Error(`can't repair the ${refit.roomId}: ${reason}`);
+  }
+
+  throw new Error(`can't refit ${refit.bayId} with the ${refit.module}: ${reason}`);
 }
 
 function validateExpedition(ship: Ship, expedition: TargetKind | null, seed: number): void {

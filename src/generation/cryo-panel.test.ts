@@ -1,6 +1,13 @@
 import { describe, expect, test } from "vitest";
 
-import { createShip, type Person, type Ship, type SkillKind, type SleeperId } from "../sim";
+import {
+  afterTheRay,
+  createShip,
+  type Person,
+  type Ship,
+  type SkillKind,
+  type SleeperId,
+} from "../sim";
 import { FULL_ARCHIVE, type ArchiveRecordId } from "./archive";
 import {
   birthControl,
@@ -89,6 +96,19 @@ describe("the Cryo bank section", () => {
         "A sleeper wakes before the years pass: they build, age and teach this turn's apprentices, if any are born. Each still frozen at the star: +20.",
       embryos: "Each embryo birth thaws one embryo; each still frozen at the star: +5.",
       lean: null,
+    });
+  });
+
+  test("after the ray: five awake of seven places, the rooms that give none named", () => {
+    const opening = afterTheRay(createShip(15), 15);
+
+    expect(cryoLines(opening, 0, 7, "embryos").lifeSupport).toBe(
+      "Life support: 5 of 7 places · rooms 7 · hydroponics and medbay offline",
+    );
+    expect(cryoLines(opening, 2, 7, "embryos")).toMatchObject({
+      lifeSupport:
+        "Life support: 7 of 7 places · 2 waking · rooms 7 · hydroponics and medbay offline",
+      full: "Life support is full: no one else can wake.",
     });
   });
 

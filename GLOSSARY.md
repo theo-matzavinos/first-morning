@@ -36,7 +36,7 @@ _Avoid_: retreat, abort
 **Generation turn**: The screen between watches where the player sets policy (curriculum, archive, who wakes from the cryo bank, the crew size births refill to and whether births thaw embryos or are natural), then about 20 years pass: crew age, die, are born and learn skills.
 _Avoid_: time skip (that's only the passing of time within it), interlude
 
-**Archive record**: One stored item in the ship AI's decaying memory: a technical manual for a skill, or a cultural or genealogical record. The player keeps a fixed number each generation turn. One that is lost can come back as a copy found on a derelict probe.
+**Archive record**: One stored item in the ship AI's decaying memory: a technical manual for a skill, or a cultural or genealogical record. The player keeps a fixed number each generation turn. One that is lost can come back as a copy found on a derelict probe. A corrupted record isn't held (see corrupted record).
 _Avoid_: file, memory
 
 **Curriculum**: The share of the next generation's training given to each skill during a generation turn.
@@ -57,12 +57,12 @@ _Avoid_: teacher (that's the role, not the rank), expert
 **Apprentice**: A person born during a generation turn, from an embryo or as a natural birth, who survives childhood and is trained in one skill by the turn's end, if the curriculum gave time to a skill that could be taught; otherwise untrained.
 _Avoid_: kid, student
 
-**Lost skill**: A skill nobody can be taught: no journeyman holds it and its manual is gone from the archive. It comes back only if a sleeper who holds it is woken, or an expedition brings a copy of its manual home and the archive keeps it.
+**Lost skill**: A skill nobody can be taught: no journeyman holds it and its manual is gone from the archive, or corrupted. It comes back only if a sleeper who holds it is woken, or its manual returns to the archive (an expedition brings a copy home, or its corrupted manual is restored) and the archive keeps it.
 _Avoid_: forgotten skill
 
 **Drone**: A craft that works from outside the hull: in a breach watch it patches the breach, one dispatched at a time; in an expedition watch it covers the EVA team, one at a time.
 
-**Run**: One voyage from a fresh ship: watches and generation turns in turn until a turn covers the last of the distance to the star (ten of each, coasting all the way) and it ends at the epilogue, fewer when a watch fails first and the ship goes quiet. Restart or New run begins a new run.
+**Run**: One voyage, opening after the ray: watches and generation turns in turn until a turn covers the last of the distance to the star (ten of each, coasting all the way) and it ends at the epilogue, fewer when a watch fails first and the ship goes quiet. Restart or New run begins a new run.
 _Avoid_: game, playthrough
 
 **Braking reserve**: The least fuel the ship must still hold after the last generation turn to land at the star (800). The deceleration check compares fuel against it and the landing grades above it: below the reserve the ship overshoots: it slows, but not enough, or with a dry tank not at all.
@@ -77,13 +77,13 @@ _Avoid_: rating, rank
 **Colony score**: What a landing with someone awake delivers to the new world, multiplied by the landing grade: 10 for each awake crew member, 30 for each skill (once per skill) that at least one living journeyman holds, 60 for each archive record kept, 20 for each sleeper and 5 for each embryo still in the cryo bank at the star, the total rounded once after the multiplier. Shown in the epilogue; an overshoot or an arrival with nobody awake to land founds no colony, whatever is still in the cryo bank.
 _Avoid_: points, high score
 
-**Years' burn**: The fuel a generation turn burns to keep the rooms and the built modules that draw power running for its twenty years. Fuel only: the years add no food or air.
+**Years' burn**: The fuel a generation turn burns over its twenty years: the rooms' standing charge (all seven, offline ones included) and the built modules that draw power. Fuel only: the years add no food or air.
 _Avoid_: upkeep, maintenance
 
-**Epilogue**: The screen after the last generation turn that tells how the voyage ended: arrived (the landing grade, who landed, the skills, archive and modules they kept, and, when someone awake is aboard to land, the colony score; an arrival with nobody awake to land founds no colony) or overshot (the star went by, no colony). Every ending says what was still in the cryo bank.
+**Epilogue**: The screen after the last generation turn that tells how the voyage ended: arrived (the landing grade, who landed, the skills, archive and modules they kept, and, when someone awake is aboard to land, the colony score; an arrival with nobody awake to land founds no colony) or overshot (the star went by, no colony). Every ending says what was still in the cryo bank and which records were still corrupted.
 _Avoid_: game over, victory screen
 
-**Feedstock**: Raw mass the ship can build with. Arrives only through expeditions; spent only on refits.
+**Feedstock**: Raw mass the ship can build with. The ray leaves 40 salvaged; more arrives only through expeditions. Spent on refits and room repairs.
 _Avoid_: materials, resources (resources is the wider set)
 
 **Bay**: An empty frame in the deck where one module can be built. The deck has three.
@@ -92,7 +92,7 @@ _Avoid_: slot, empty room
 **Module**: A buildable room fitted into a bay: hydroponics bay, air scrubber, school or archive vault.
 _Avoid_: building, structure
 
-**Refit**: Building a module into a bay. Planned in a generation turn, built by the crew over the following years.
+**Refit**: Building a module into a bay. Planned in a generation turn, built by the crew over the following years. It shares the crew's work with room repairs: one new job a turn, either a refit or a repair, in the turn screen's Work section.
 _Avoid_: construction, upgrade
 
 **Cryo bank**: The ship's frozen cargo: sleepers and embryos. It travels with the ship unchanged through watches; a generation turn wakes sleepers from it and thaws an embryo for each embryo birth. What is still in it at the star counts toward the colony score, if someone awake lands the ship.
@@ -104,10 +104,10 @@ _Avoid_: frozen crew, colonist
 **Embryo**: One unit of the cryo bank's embryo count. Every embryo birth thaws one and widens the gene pool; with none left, only natural births are possible.
 _Avoid_: egg, gamete
 
-**Life support capacity**: How many people can be awake after a generation turn's wakes and births: the rooms' places plus those of each built hydroponics bay and air scrubber. Judged from the bays as the turn starts; not a watch rule (a watch's air and power don't read it).
+**Life support capacity**: How many people can be awake after a generation turn's wakes and births: the online rooms' places plus those of each built hydroponics bay and air scrubber. An offline room, or one being repaired, gives none. Judged from the rooms and bays as the turn starts; not a watch rule (a watch's air and power don't read it).
 _Avoid_: population cap, beds
 
-**Refill target**: The crew size a generation turn's births refill to, set by the player each turn (10 by default; 0 or 1 for no births, since anyone who survives meets 1, and 2 for no natural births, since their two parents already meet it), never above life support capacity. Births stop at it or at capacity, and embryo births also when the embryos run out; a child who dies in childhood counts toward it.
+**Refill target**: The crew size a generation turn's births refill to, set by the player each turn (10 by default, or the life support capacity if lower, so 7 at the ray's opening; 0 or 1 for no births, since anyone who survives meets 1, and 2 for no natural births, since their two parents already meet it), never above life support capacity. Births stop at it or at capacity, and embryo births also when the embryos run out; a child who dies in childhood counts toward it.
 _Avoid_: population goal
 
 **Gene pool**: How varied the crew's lineage is, a meter from 0 to 100 that starts at 60. Each embryo birth widens it by 4, up to 100, and each natural birth narrows it by 4, down to 0. Below 40 it is narrow and each natural birth has a 1 in 2 chance to die in childhood; below 20 it is failing, 3 in 4. The pool at the start of a generation turn sets that turn's risk. Waking a sleeper doesn't move it.
@@ -118,3 +118,20 @@ _Avoid_: organic birth, pregnancy
 
 **Cryo vault**: Where the deck shows the cryo bank in a watch: a sealed fitting south of the bays with one pod per sleeper, dark once its sleeper is woken, and the embryo store. Like a module it is outside the room network; crew never enter it.
 _Avoid_: cryo room, cryo bay
+
+**The ray**: The cosmic-ray strike every run opens after, told on its own screen before the first watch. It leaves five of the crew awake (the rest aren't aboard; the cryo bank is untouched), three rooms offline, three archive records corrupted, the drive and navigation damaged, and 40 feedstock salvaged.
+_Avoid_: the accident, the disaster, the event
+
+**Offline room**: A room the ray put out of action. Unpowered all watch, it can't be switched on, and it's drawn dark and striped on the deck. It still holds air, and crew can cross it. Its life support places don't count until it is repaired.
+_Avoid_: broken room, damaged room, switched-off room (that's a room with a working switch turned off)
+
+**Room repair**: Bringing an offline room back online: 20 feedstock and half a module's work, planned in a generation turn as its one new job and built by the crew's engineers in the same queue as refits. While under way the room is repairing, and still unpowered. A room repaired in a turn is online from the next watch and counts for life support from the next turn.
+_Avoid_: fix, refit (that builds a module)
+
+**Corrupted record**: An archive record the ray made unreadable. It isn't held, so it isn't kept, doesn't decay, doesn't teach and doesn't score, and a derelict probe never finds one. It waits until restored.
+_Avoid_: damaged record, lost record (a lost one is gone from the archive)
+
+**Restore**: Bring one corrupted record back into the archive, at most one a generation turn, while the archive room works as the turn starts. It joins the held records as the turn starts, so it counts toward that turn's keep; a restored manual, if kept, teaches. A restored record not kept is lost.
+_Avoid_: recover (that's a probe's copy), repair (that's a room)
+
+**Damaged system**: The drive or navigation, which the ray damaged. P3 only marks them damaged; their repair and what they gate come later.

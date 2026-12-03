@@ -3,7 +3,14 @@ import { describe, expect, test } from "vitest";
 import { evenCurriculum } from "../generation/curriculum";
 import type { Archive } from "../generation/archive";
 import { passGeneration } from "../generation/turn";
-import { BRAKING_RESERVE, createShip, type Person, type Ship, type SkillKind } from "../sim";
+import {
+  afterTheRay,
+  BRAKING_RESERVE,
+  createShip,
+  type Person,
+  type Ship,
+  type SkillKind,
+} from "../sim";
 import { writeEpilogue } from "./epilogue";
 
 // People with one skill each at a level; ids and names from a fresh ship's.
@@ -313,6 +320,88 @@ describe("writeEpilogue", () => {
     expect(writeEpilogue(outcome.ship, outcome.archive, 6).paragraphs).toContain(
       "In the bays they left a school.",
     );
+  });
+});
+
+describe("records still corrupted", () => {
+  const corrupted: Ship["corrupted"] = ["manual:medicine", "earth-culture"];
+
+  test("arrived: the songs of Earth read as corrupted, not lost, and the ray's records are named", () => {
+    const paragraphs = writeEpilogue(shipWith(6240, { corrupted }), AGRICULTURE_ONLY, 6).paragraphs;
+
+    expect(paragraphs).toContain("The archive kept the agriculture manual.");
+    expect(paragraphs).toContain(
+      "The medicine manual and the songs of Earth were still corrupted from the ray.",
+    );
+    expect(paragraphs.join(" ")).not.toContain("lost the songs of Earth");
+  });
+
+  test("a dropped Earth culture is still lost while a manual stays corrupted", () => {
+    const paragraphs = writeEpilogue(
+      shipWith(6240, { corrupted: ["manual:history"] }),
+      AGRICULTURE_ONLY,
+      6,
+    ).paragraphs;
+
+    expect(paragraphs).toContain(
+      "The archive kept the agriculture manual and lost the songs of Earth.",
+    );
+    expect(paragraphs).toContain("The history manual was still corrupted from the ray.");
+  });
+
+  test("the songs of Earth alone are still plural", () => {
+    expect(
+      writeEpilogue(shipWith(6240, { corrupted: ["earth-culture"] }), AGRICULTURE_ONLY, 6)
+        .paragraphs,
+    ).toContain("The songs of Earth were still corrupted from the ray.");
+  });
+
+  test("every ending names them, the living overshoot and the empty arrival included", () => {
+    const line = "The medicine manual and the songs of Earth were still corrupted from the ray.";
+    const nobody = { corrupted, crew: [] };
+
+    expect(writeEpilogue(shipWith(160, { corrupted }), [], 6).paragraphs).toContain(line);
+    expect(writeEpilogue(shipWith(160, nobody), [], 6).paragraphs).toContain(line);
+    expect(writeEpilogue(shipWith(6240, nobody), [], 6).paragraphs).toContain(line);
+    expect(writeEpilogue(shipWith(6240, nobody), [], 6).paragraphs).toContain(
+      "The archive kept no manual it could read.",
+    );
+  });
+
+  test("a record restored and kept on the last turn scores at the landing", () => {
+    // Two held keep one; restoring a third on the last turn keeps two, and both score.
+    const opening = afterTheRay(createShip(4), 4);
+    const lastTurn: Ship = {
+      ...opening,
+      distance: 0.4,
+      roomCondition: { ...opening.roomCondition, archive: { status: "online" } },
+    };
+    const held: Archive = ["manual:medicine", "manual:agriculture"];
+    const outcome = passGeneration(
+      lastTurn,
+      held,
+      {
+        curriculum: evenCurriculum(),
+        kept: ["manual:medicine", "manual:history"],
+        restore: "manual:history",
+      },
+      4,
+    );
+    const landed = { ...outcome.ship, resources: { ...outcome.ship.resources, fuel: 6240 } };
+    const archiveTerm = writeEpilogue(landed, outcome.archive, 6).score?.terms.find(
+      (scored) => scored.kind === "archive",
+    );
+
+    expect(archiveTerm?.points).toBe(120);
+    expect(archiveTerm?.count).toBe(2);
+    expect(outcome.archive).toEqual(["manual:medicine", "manual:history"]);
+  });
+
+  test("the score counts only the held archive, never a corrupted record", () => {
+    const whole = writeEpilogue(shipWith(6240), AGRICULTURE_ONLY, 6).score;
+    const damaged = writeEpilogue(shipWith(6240, { corrupted }), AGRICULTURE_ONLY, 6).score;
+
+    expect(damaged).toEqual(whole);
   });
 });
 

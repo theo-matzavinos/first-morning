@@ -11,7 +11,7 @@ import type { BirthSource } from "./gene-pool";
 export const DEFAULT_CREW_TARGET = 10;
 
 export function defaultCrewTarget(ship: Ship): number {
-  return Math.min(DEFAULT_CREW_TARGET, lifeSupportCapacity(ship.bays));
+  return Math.min(DEFAULT_CREW_TARGET, lifeSupportCapacity(ship));
 }
 
 // Where a turn's births come from unless the player picks: embryos while the
@@ -65,7 +65,7 @@ export function wakeRefusal(ship: Ship, wake: readonly SleeperId[]): string | nu
     seen.add(id);
   }
 
-  const places = lifeSupportCapacity(ship.bays) - ship.crew.length;
+  const places = lifeSupportCapacity(ship) - ship.crew.length;
 
   // Waking nobody is always allowed, even for a crew already past the limit.
   if (wake.length > 0 && wake.length > places) {
@@ -112,7 +112,7 @@ export function wakeSleepers(ship: Ship, wake: readonly SleeperId[]): Ship {
 // Null when births can refill toward the target: a whole number from 0 (no
 // births) to life support capacity.
 export function crewTargetRefusal(ship: Ship, target: number): string | null {
-  const capacity = lifeSupportCapacity(ship.bays);
+  const capacity = lifeSupportCapacity(ship);
   const isInRange = Number.isInteger(target) && target >= 0 && target <= capacity;
 
   if (!isInRange) {

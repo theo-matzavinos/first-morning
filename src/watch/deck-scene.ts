@@ -13,6 +13,7 @@ import {
   breachStatus,
   canCoverTeam,
   canSwitchModule,
+  canSwitchRoom,
   DECK,
   DRONE_PHASE_TICKS,
   formatCryoBank,
@@ -31,6 +32,7 @@ import {
   type Drone,
   type DroneId,
   type ModuleKind,
+  type RoomId,
   type RoomLayout,
   type TargetKind,
   type Watch,
@@ -92,6 +94,10 @@ const POWERED_TINT = 0xffffff;
 const COLORS = {
   floorLit: 0x24414b,
   floorDark: 0x171c24,
+  // A room the ray left offline, or one being repaired: darker than switched
+  // off, with warm stripes unlike a bay's grey refit hatch.
+  floorOffline: 0x101217,
+  offlineHatch: 0x68544d,
   floorAirless: 0x5a2328,
   bayFloor: 0x12161c,
   bayEdge: 0x3a4a52,
@@ -268,6 +274,9 @@ export function createDeckScene(
     floorLayer.addChild(label);
   }
 
+  // The rooms with no power switch, as last drawn; constant within a watch.
+  const switchless = new Set<RoomId>();
+
   // A wall hides whatever stands behind it, a door included, so it takes the
   // click itself and hands it to the room that owns that point, as if the wall
   // were part of the room's box.
@@ -277,6 +286,18 @@ export function createDeckScene(
 
     drawBox(graphics, box, { top: COLORS.wallTop, south: COLORS.wallSouth, side: COLORS.wallSide });
     graphics.hitArea = new Polygon(box.outline);
+    // Like the floor, it promises a switch only where its room has one.
+    graphics.on("pointermove", (event: FederatedPointerEvent) => {
+      const at = event.getLocalPosition(floorLayer);
+      const room = roomAt(at.x, at.y);
+      let cursor = "pointer";
+
+      if (room !== undefined && switchless.has(room.id)) {
+        cursor = "default";
+      }
+
+      graphics.cursor = cursor;
+    });
     graphics.on("pointertap", (event: FederatedPointerEvent) => {
       const at = event.getLocalPosition(floorLayer);
       const room = roomAt(at.x, at.y);
@@ -438,10 +459,20 @@ export function createDeckScene(
   function drawRooms(current: Watch) {
     for (const { room, floor, quad } of rooms) {
       const isPowered = isRoomPowered(current, room.id);
+      const hasSwitch = canSwitchRoom(current, room.id);
+
+      if (hasSwitch) {
+        switchless.delete(room.id);
+      } else {
+        switchless.add(room.id);
+      }
+
       const pressure = Math.min(1, current.rooms[room.id].air / (room.width * room.height));
       let floorColor = COLORS.floorDark;
 
-      if (isPowered) {
+      if (!hasSwitch) {
+        floorColor = COLORS.floorOffline;
+      } else if (isPowered) {
         floorColor = COLORS.floorLit;
       }
 
@@ -450,6 +481,14 @@ export function createDeckScene(
         .poly(quad)
         .fill(mixColor(COLORS.floorAirless, floorColor, pressure))
         .stroke({ color: COLORS.edge, width: 1.5 });
+
+      // Its taps reach issue, which refuses them; the cursor doesn't promise one.
+      if (hasSwitch) {
+        floor.cursor = "pointer";
+      } else {
+        floor.cursor = "default";
+        hatch(floor, room, { color: COLORS.offlineHatch, width: 3 });
+      }
     }
   }
 
@@ -1026,8 +1065,13 @@ function bayLabel(text: string, at: { x: number; y: number }): Text {
   return label;
 }
 
-// Diagonal lines across a bay being built, one a tile apart.
-function hatch(graphics: Graphics, layout: BayLayout) {
+// Diagonal lines across a bay being built or a room out of order, one a tile
+// apart.
+function hatch(
+  graphics: Graphics,
+  layout: Pick<RoomLayout, "x" | "y" | "width" | "height">,
+  stroke = { color: COLORS.bayHatch, width: 1.5 },
+) {
   const { x, y, width, height: depth } = layout;
 
   for (let offset = 1 - depth; offset < width; offset += 1) {
@@ -1037,7 +1081,7 @@ function hatch(graphics: Graphics, layout: BayLayout) {
     graphics.moveTo(start.x, start.y).lineTo(end.x, end.y);
   }
 
-  graphics.stroke({ color: COLORS.bayHatch, width: 1.5 });
+  graphics.stroke(stroke);
 }
 
 function bayRect(bay: BayLayout): { x: number; y: number; width: number; depth: number } {

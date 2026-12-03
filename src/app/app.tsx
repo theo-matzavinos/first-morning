@@ -4,6 +4,7 @@ import { GenerationTurn } from "../generation";
 import { WatchView } from "../watch/watch-view";
 import {
   afterFail,
+  afterTheRayScreen,
   afterTurn,
   afterWatch,
   parseFeedstock,
@@ -13,8 +14,9 @@ import {
 } from "./flow";
 import { Epilogue } from "./epilogue";
 import { ShipWentQuiet } from "./ship-went-quiet";
+import { TheRay } from "./the-ray";
 
-// The run: watch, generation turn, next watch, until a turn reaches the star,
+// The run: the ray's opening, then watch, generation turn, next watch, until a turn reaches the star,
 // then the epilogue; or until the ship goes quiet. `?seed=<integer>` replays a
 // run's start; otherwise, and on every Restart or New run, the run seed is
 // random. Under `pnpm dev`, `?feedstock=<n>` starts every run,
@@ -25,6 +27,7 @@ export function App() {
     startRun(parseRunSeed(location.search) ?? randomSeed(), start),
   );
 
+  const ray = () => only(screen(), "ray");
   const watch = () => only(screen(), "watch");
   const turn = () => only(screen(), "turn");
   const quiet = () => only(screen(), "quiet");
@@ -34,6 +37,11 @@ export function App() {
   // from screen(), so it can't read a value Solid hasn't committed yet.
   return (
     <main class="app">
+      <Show when={ray()} keyed>
+        {(current) => (
+          <TheRay ship={current.ship} onBegin={() => setScreen(afterTheRayScreen(current))} />
+        )}
+      </Show>
       <Show when={watch()} keyed>
         {(current) => (
           <WatchView
@@ -97,9 +105,10 @@ function only<Kind extends Screen["kind"]>(
 // Only the dev server, whatever its NODE_ENV: it gives every module a hot
 // context, and a build sets import.meta.hot to undefined in every mode, so
 // NODE_ENV=development or --mode development can't ship the lever.
-function devFeedstock(): number {
+// Undefined leaves the ray's salvage.
+function devFeedstock(): number | undefined {
   if (import.meta.hot === undefined) {
-    return 0;
+    return undefined;
   }
 
   return parseFeedstock(location.search);

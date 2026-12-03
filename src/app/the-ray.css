@@ -1,0 +1,47 @@
+/* The run's opening, styled like the quiet screen. Placeholder look; colours
+   from theme.css. The screen scrolls itself, since .app hides overflow, so a
+   short or zoomed viewport still reaches the button. */
+.the-ray {
+  display: flex;
+  height: 100%;
+  overflow: auto;
+  padding: 32px 16px;
+}
+
+.ray-content {
+  max-width: 40rem;
+  margin: auto;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.ray-heading {
+  margin: 0 0 16px;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.ray-heading:focus {
+  outline: none;
+}
+
+.ray-account {
+  margin: 0 0 24px;
+  color: var(--text-dim);
+}
+
+.ray-begin {
+  padding: 8px 20px;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  background: var(--button);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.ray-begin:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}

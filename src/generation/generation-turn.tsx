@@ -11,7 +11,13 @@ import {
   type SleeperId,
   type TargetKind,
 } from "../sim";
-import { keepCount, type Archive, type ArchiveRecordId } from "./archive";
+import {
+  keepCount,
+  restoreRefusal,
+  skillReturn,
+  type Archive,
+  type ArchiveRecordId,
+} from "./archive";
 import { defaultBirthSource, defaultCrewTarget, wakeSleepers } from "./cryo";
 import {
   birthControl,
@@ -23,7 +29,7 @@ import {
   targetBearsChildren,
 } from "./cryo-panel";
 import { CURRICULUM_POINTS, evenCurriculum, teachablePoints, type Curriculum } from "./curriculum";
-import { expeditionOffers, recoverRecord } from "./expedition";
+import { archiveForTurn, expeditionOffers } from "./expedition";
 import { ExpeditionOffer, ExpeditionReport } from "./expedition-offer";
 import { FuelPanel, FuelReport } from "./fuel-panel";
 import { NATURAL_PARENTS, type BirthSource } from "./gene-pool";
@@ -46,6 +52,12 @@ export type GenerationTurnProps = {
   // deceleration check.
   number: number;
   onContinue: (next: { ship: Ship; archive: Archive }) => void;
+};
+
+type ArchiveDraft = {
+  restore: ArchiveRecordId | null;
+  chosen: readonly ArchiveRecordId[];
+  trimmed: ArchiveRecordId | null;
 };
 
 const SKILL_NAMES: Record<SkillKind, string> = {
@@ -71,19 +83,37 @@ const RECORD_NAMES: Record<ArchiveRecordId, string> = {
 // ship and archive back through onContinue.
 export function GenerationTurn(props: GenerationTurnProps) {
   const [curriculum, setCurriculum] = createSignal<Curriculum>(evenCurriculum());
-  const [chosen, setChosen] = createSignal<readonly ArchiveRecordId[]>([]);
+  // The restore and the kept records are one draft, so choosing or un-choosing
+  // a restore and the keep it moves change in one write. `chosen` is in the
+  // order the records were checked; `trimmed` names an original un-choosing a
+  // restore had to uncheck.
+  const [archiveDraft, setArchiveDraft] = createSignal<ArchiveDraft>({
+    restore: null,
+    chosen: [],
+    trimmed: null,
+  });
   const [outcome, setOutcome] = createSignal<TurnOutcome | null>(null);
   const [refit, setRefit] = createSignal<RefitPlan | null>(null);
   const [expedition, setExpedition] = createSignal<TargetKind | null>(null);
   const [wake, setWake] = createSignal<readonly SleeperId[]>([]);
   const [crewTarget, setCrewTarget] = createSignal(defaultCrewTarget(props.ship));
   const [birthSource, setBirthSource] = createSignal<BirthSource>(defaultBirthSource(props.ship));
-  // The archive this turn holds, a recovered record back in it: the same pure
-  // call passGeneration makes. Props never change, so once is enough.
-  const arrival = recoverRecord(props.ship, props.archive, props.seed);
-  const held = arrival.archive;
+  // The archive this turn holds, a recovered record back in it, and the chosen
+  // restore: the same pure call passGeneration makes.
+  const arrival = archiveForTurn(props.ship, props.archive, props.seed);
+  const held = createMemo(() => heldWith(archiveDraft().restore));
+
+  // The held list with this restore: archiveForTurn again, so it can't drift
+  // from passGeneration's. Only called with a restore the screen offers.
+  function heldWith(restore: ArchiveRecordId | null): Archive {
+    return archiveForTurn(props.ship, props.archive, props.seed, restore).archive;
+  }
+
+  // Restorable only while the archive room works; every corrupted record
+  // shares the reason.
+  const restoreReason = restoreRefusalFor(props.ship);
   const isLastTurn = reachesStar(props.ship);
-  const capacity = lifeSupportCapacity(props.ship.bays);
+  const capacity = lifeSupportCapacity(props.ship);
   let offers = expeditionOffers(props.seed);
 
   if (isLastTurn) {
@@ -108,26 +138,26 @@ export function GenerationTurn(props: GenerationTurnProps) {
   // Modules built as the turn starts; one finishing in it works from the next.
   const hasSchool = createMemo(() => hasModule(props.ship.bays, "school"));
   const hasVault = createMemo(() => hasModule(props.ship.bays, "archive-vault"));
-  const toKeep = createMemo(() => keepCount(held, props.ship.bays));
+  const toKeep = createMemo(() => keepCount(held(), props.ship.bays));
   const vaultNote = createMemo(() => {
     if (!hasVault()) {
       return null;
     }
 
-    if (toKeep() > Math.ceil(held.length / 2)) {
+    if (toKeep() > Math.ceil(held().length / 2)) {
       return "+1 for the archive vault";
     }
 
     return "the archive vault has nothing more to keep";
   });
   // With no more records than room to keep them, nothing is chosen: all stay.
-  const isForced = createMemo(() => held.length <= toKeep());
+  const isForced = createMemo(() => held().length <= toKeep());
   const kept = createMemo(() => {
     if (isForced()) {
-      return held;
+      return held();
     }
 
-    return chosen();
+    return archiveDraft().chosen;
   });
   const teaching = createMemo(() => teachingSources(start().crew, kept()));
   const assigned = createMemo(() => {
@@ -150,13 +180,49 @@ export function GenerationTurn(props: GenerationTurnProps) {
       return { lost: [], stillLost: [], restored: [] };
     }
 
+    // Before the restore, so a restored manual that is kept shows as bringing
+    // its skill back.
     return skillChanges(
-      { crew: props.ship.crew, archive: held },
+      { crew: props.ship.crew, archive: arrival.archive },
       { crew: result.ship.crew, archive: result.archive },
     );
   });
   const lostThisTurn = () => skills().lost;
   const stillLost = () => skills().stillLost;
+  // A skill back in reach is credited to whoever can teach it at the turn's
+  // end: a living woken sleeper, a kept restored manual, both, or a journeyman
+  // trained this turn.
+  const restoredBy = createMemo(() => {
+    const result = outcome();
+    const bySleeper: SkillKind[] = [];
+    const byManual: SkillKind[] = [];
+    const byBoth: SkillKind[] = [];
+    const byTrained: SkillKind[] = [];
+
+    if (result === null) {
+      return { bySleeper, byManual, byBoth, byTrained };
+    }
+
+    for (const skill of skills().restored) {
+      const source = skillReturn(
+        skill,
+        { crew: result.ship.crew, archive: result.archive },
+        result.woken,
+      );
+
+      if (source === "both") {
+        byBoth.push(skill);
+      } else if (source === "sleeper") {
+        bySleeper.push(skill);
+      } else if (source === "manual") {
+        byManual.push(skill);
+      } else {
+        byTrained.push(skill);
+      }
+    }
+
+    return { bySleeper, byManual, byBoth, byTrained };
+  });
   const restored = () => skills().restored;
   const missing = createMemo(() => {
     if (noApprenticesReason() === null && unassigned() > 0) {
@@ -198,19 +264,71 @@ export function GenerationTurn(props: GenerationTurnProps) {
     });
   }
 
+  // Checked against the draft the updater is given, not the rendered list: a
+  // checkbox event from before a restore changed can arrive in the same task.
   function toggleRecord(record: ArchiveRecordId, isKept: boolean): void {
-    setChosen((current) => {
-      if (isKept) {
-        const isFull = current.length >= toKeep();
+    setArchiveDraft((current) => {
+      const pendingHeld = heldWith(current.restore);
+      const limit = keepCount(pendingHeld, props.ship.bays);
+      const isChoice = pendingHeld.includes(record) && pendingHeld.length > limit;
 
-        if (isFull || current.includes(record)) {
-          return current;
-        }
-
-        return [...current, record];
+      if (!isChoice) {
+        return current;
       }
 
-      return current.filter((other) => other !== record);
+      if (!isKept) {
+        return {
+          ...current,
+          chosen: current.chosen.filter((other) => other !== record),
+          trimmed: null,
+        };
+      }
+
+      const isFull = current.chosen.length >= limit;
+
+      if (isFull || current.chosen.includes(record)) {
+        return current;
+      }
+
+      return { ...current, chosen: [...current.chosen, record], trimmed: null };
+    });
+  }
+
+  // A restore changes the held list and its keep count. Records kept by force
+  // before stay checked when it becomes a choice; un-choosing drops the
+  // restored record, and if fewer may be kept than are checked, the most
+  // recently checked original is unchecked and named.
+  function chooseRestore(restore: ArchiveRecordId | null): void {
+    if (restoreReason !== null) {
+      return;
+    }
+
+    setArchiveDraft((current) => {
+      const before = heldWith(current.restore);
+      const wasForced = before.length <= keepCount(before, props.ship.bays);
+      const after = heldWith(restore);
+      const limit = keepCount(after, props.ship.bays);
+      let checked: readonly ArchiveRecordId[] = current.chosen;
+
+      if (wasForced) {
+        checked = before;
+      }
+
+      const chosen: ArchiveRecordId[] = [];
+
+      for (const record of checked) {
+        if (after.includes(record)) {
+          chosen.push(record);
+        }
+      }
+
+      let trimmed: ArchiveRecordId | null = null;
+
+      while (chosen.length > limit) {
+        trimmed = chosen.pop() ?? null;
+      }
+
+      return { restore, chosen, trimmed };
     });
   }
 
@@ -251,6 +369,7 @@ export function GenerationTurn(props: GenerationTurnProps) {
         {
           curriculum: noApprenticesReason() === null ? curriculum() : evenCurriculum(),
           kept: kept(),
+          restore: archiveDraft().restore,
           refit: refit(),
           expedition: expedition(),
           wake: wake(),
@@ -410,15 +529,15 @@ export function GenerationTurn(props: GenerationTurnProps) {
 
             <fieldset class="turn-archive">
               <legend>
-                Archive · keep {toKeep()} of {held.length}
+                Archive · keep {toKeep()} of {held().length}
                 <Show when={vaultNote()}>{(note) => <> · {note()}</>}</Show>
                 <Show when={arrival.recovered}>
                   {(record) => <> · Recovered from a derelict probe: {RECORD_NAMES[record()]}</>}
                 </Show>
               </legend>
-              <Show when={held.length > 0} fallback={<p>The archive is empty.</p>}>
+              <Show when={held().length > 0} fallback={<p>The archive is empty.</p>}>
                 <ul>
-                  <For each={held}>
+                  <For each={held()}>
                     {(record) => (
                       <li>
                         <label>
@@ -431,25 +550,79 @@ export function GenerationTurn(props: GenerationTurnProps) {
                             onChange={(event) => toggleRecord(record, event.currentTarget.checked)}
                           />{" "}
                           {RECORD_NAMES[record]}
+                          <Show when={archiveDraft().restore === record}>
+                            {" "}
+                            · restored this turn
+                          </Show>
                         </label>
                       </li>
                     )}
                   </For>
                 </ul>
               </Show>
+              <p class="turn-note" role="status">
+                <Show when={archiveDraft().trimmed}>
+                  {(record) => (
+                    <>
+                      Unchecked the {RECORD_NAMES[record()]}: keep {toKeep()} of {held().length}{" "}
+                      now.
+                    </>
+                  )}
+                </Show>
+              </p>
               <Show
                 when={isLastTurn}
                 fallback={
                   <p class="turn-note">
-                    The rest of the archive's cells die this turn. What is not kept is lost, unless
-                    an expedition finds a copy.
+                    The rest of the archive's cells die this turn. A record above that is not kept
+                    is lost, a restored one included, unless an expedition finds a copy.
                   </p>
                 }
               >
                 <p class="turn-note">
-                  The rest of the archive's cells die this turn. What is not kept is lost: no
-                  expedition is left to find a copy.
+                  The rest of the archive's cells die this turn. A record above that is not kept is
+                  lost, a restored one included: no expedition is left to find a copy.
                 </p>
+              </Show>
+              <Show when={props.ship.corrupted.length > 0}>
+                <fieldset
+                  class="turn-restore"
+                  aria-describedby="turn-restore-note"
+                  disabled={restoreReason !== null}
+                >
+                  <legend>Corrupted by the ray · restore one this turn</legend>
+                  <ul>
+                    <li>
+                      <label>
+                        <input
+                          type="radio"
+                          name="turn-restore"
+                          checked={archiveDraft().restore === null}
+                          onChange={() => chooseRestore(null)}
+                        />{" "}
+                        Restore none
+                      </label>
+                    </li>
+                    <For each={props.ship.corrupted}>
+                      {(record) => (
+                        <li>
+                          <label>
+                            <input
+                              type="radio"
+                              name="turn-restore"
+                              checked={archiveDraft().restore === record}
+                              onChange={() => chooseRestore(record)}
+                            />{" "}
+                            {RECORD_NAMES[record]}
+                          </label>
+                        </li>
+                      )}
+                    </For>
+                  </ul>
+                  <p id="turn-restore-note" class="turn-note">
+                    {restoreNote(props.ship, restoreReason, isLastTurn)}
+                  </p>
+                </fieldset>
               </Show>
             </fieldset>
 
@@ -549,8 +722,23 @@ export function GenerationTurn(props: GenerationTurnProps) {
             <Show when={stillLost().length > 0}>
               <p>Still lost: {stillLost().join(", ")}.</p>
             </Show>
-            <Show when={restored().length > 0}>
-              <p>Restored by a woken sleeper: {restored().join(", ")}.</p>
+            <Show when={restoredBy().bySleeper.length > 0}>
+              <p>Restored by a woken sleeper: {restoredBy().bySleeper.join(", ")}.</p>
+            </Show>
+            <Show when={restoredBy().byManual.length > 0}>
+              <p>Teachable again from a restored manual: {restoredBy().byManual.join(", ")}.</p>
+            </Show>
+            <Show when={restoredBy().byBoth.length > 0}>
+              <p>
+                Teachable again, by a woken sleeper and from a restored manual:{" "}
+                {restoredBy().byBoth.join(", ")}.
+              </p>
+            </Show>
+            <Show when={restoredBy().byTrained.length > 0}>
+              <p>
+                Teachable again by a journeyman trained this turn:{" "}
+                {restoredBy().byTrained.join(", ")}.
+              </p>
             </Show>
             <Show
               when={
@@ -561,6 +749,9 @@ export function GenerationTurn(props: GenerationTurnProps) {
             </Show>
 
             <h2>Archive</h2>
+            <Show when={result().restored}>
+              {(record) => <p>The archive restored the {RECORD_NAMES[record()]}.</p>}
+            </Show>
             <Show when={result().recovered}>
               {(record) => (
                 <p>
@@ -581,17 +772,14 @@ export function GenerationTurn(props: GenerationTurnProps) {
                 .
               </p>
             </Show>
-            <p>
-              <Show
-                when={result().archive.includes("earth-culture")}
-                fallback="Nobody aboard remembers Earth's music now."
-              >
-                The archive still holds Earth's songs.
-              </Show>
-            </p>
+            <p>{cultureLine(result().archive, result().ship.corrupted, isLastTurn)}</p>
 
             <FuelReport yearsBurned={result().yearsBurned} fuel={result().ship.resources.fuel} />
-            <RefitReport refits={result().refits} capacity={result().capacity} />
+            <RefitReport
+              refits={result().refits}
+              capacity={result().capacity}
+              isLastTurn={isLastTurn}
+            />
             <ExpeditionReport expedition={result().expedition} />
 
             <h2>The crew now ({result().ship.crew.length})</h2>
@@ -618,6 +806,51 @@ export function GenerationTurn(props: GenerationTurnProps) {
       </Show>
     </div>
   );
+}
+
+// Why no corrupted record can be restored this turn, or null; the reason is
+// the archive room's, so it is the same for each.
+function restoreRefusalFor(ship: Ship): string | null {
+  const [first] = ship.corrupted;
+
+  if (first === undefined) {
+    return null;
+  }
+
+  return restoreRefusal(ship, first);
+}
+
+// What would let the archive restore a record: a repair to plan, or one under
+// way to finish.
+// The note under the restore choices: what a restore does, or why none can be
+// chosen and when one can. The last turn has no later turn to restore in.
+export function restoreNote(ship: Ship, reason: string | null, isLastTurn: boolean): string {
+  let rest =
+    "The rest stay corrupted, outside the archive's decay: they can't teach, and nothing more is lost.";
+
+  if (isLastTurn) {
+    rest = "The rest reach the star corrupted.";
+  }
+
+  if (reason === null) {
+    return `A restored record joins the archive now and counts toward this turn's keep; a restored manual teaches if kept. ${rest}`;
+  }
+
+  if (isLastTurn) {
+    return `${capitalise(reason)}, and no turn is left to restore a record: the corrupted records reach the star unreadable.`;
+  }
+
+  let hint = "repair it to restore a record";
+
+  if (ship.roomCondition.archive.status === "repairing") {
+    hint = "a record can be restored once its repair is done";
+  }
+
+  return `${capitalise(reason)}: ${hint}. Until then corrupted records wait outside the archive's decay: they can't teach, and nothing more is lost.`;
+}
+
+function capitalise(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 function ariaBoolean(value: boolean): "true" | "false" {
@@ -774,4 +1007,28 @@ export function turnLede(
   }
 
   return "Twenty years will pass before the next watch. Decide what this generation learns, and what the ship remembers.";
+}
+
+// Earth culture after the turn: held, still corrupted (restorable while a turn
+// is left), or gone.
+export function cultureLine(
+  archive: Archive,
+  corrupted: readonly ArchiveRecordId[],
+  isLastTurn: boolean,
+): string {
+  if (archive.includes("earth-culture")) {
+    return "The archive still holds Earth's songs.";
+  }
+
+  const isCorrupted = corrupted.includes("earth-culture");
+
+  if (isCorrupted && isLastTurn) {
+    return "Earth's songs are still corrupted from the ray.";
+  }
+
+  if (isCorrupted) {
+    return "Earth's songs are still corrupted from the ray; the archive can restore them.";
+  }
+
+  return "Nobody aboard remembers Earth's music now.";
 }

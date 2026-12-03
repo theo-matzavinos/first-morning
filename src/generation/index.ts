@@ -1,6 +1,15 @@
 // The generation turn: pure rules and the Solid screen between watches.
 
-export { FULL_ARCHIVE, keepCount, type Archive, type ArchiveRecordId } from "./archive";
+export {
+  FULL_ARCHIVE,
+  keepCount,
+  openingArchive,
+  restoreRefusal,
+  skillReturn,
+  type Archive,
+  type ArchiveRecordId,
+  type SkillReturn,
+} from "./archive";
 export {
   birthSourceRefusal,
   crewTargetRefusal,
@@ -11,7 +20,14 @@ export {
   wakeSleepers,
 } from "./cryo";
 export { CURRICULUM_POINTS, evenCurriculum, type Curriculum } from "./curriculum";
-export { expeditionOffers, expeditionRefusal, recoverRecord, type Recovery } from "./expedition";
+export {
+  archiveForTurn,
+  expeditionOffers,
+  expeditionRefusal,
+  recoverRecord,
+  type Recovery,
+  type TurnArchive,
+} from "./expedition";
 export { fuelAfterTurn, YEARS_FUEL_PER_DRAW, yearsBurn } from "./fuel";
 export {
   childhoodDeathOdds,

@@ -1,6 +1,6 @@
 import { For, onSettled, Show } from "solid-js";
 
-import { isTeachable, teachingSources, type Archive } from "../generation";
+import { isTeachable, teachingSources, type Archive, type ArchiveRecordId } from "../generation";
 import { formatFuel, formatShortfall } from "../generation/fuel-panel";
 import { YEARS_PER_TURN } from "../generation/turn";
 import {
@@ -83,6 +83,15 @@ const COUNT_WORDS = [
   "fifteen",
   "sixteen",
 ];
+
+const CORRUPTED_PHRASES: Record<ArchiveRecordId, string> = {
+  "manual:engineering": "the engineering manual",
+  "manual:medicine": "the medicine manual",
+  "manual:agriculture": "the agriculture manual",
+  "manual:history": "the history manual",
+  "manual:doctrine": "the doctrine manual",
+  "earth-culture": "the songs of Earth",
+};
 
 const MODULE_PHRASES: Record<ModuleKind, string> = {
   "hydroponics-bay": "a hydroponics bay",
@@ -198,7 +207,7 @@ function arrival(
       paragraphs: [
         turned,
         "No one was left aboard to land.",
-        archiveSentence(archive),
+        ...archiveSentences(ship, archive),
         baysSentence(ship, false),
         cargoSentence(ship, "unlanded"),
         "It circles the star still.",
@@ -215,7 +224,7 @@ function arrival(
       turned,
       `They landed ${COUNT_WORDS[survivors] ?? String(survivors)}. ${LANDINGS[grade]}`,
       skillsSentence(ship, archive),
-      archiveSentence(archive),
+      ...archiveSentences(ship, archive),
       baysSentence(ship, true),
       cargoSentence(ship, "landed"),
       "The lander came down on the first morning.",
@@ -240,7 +249,7 @@ function overshoot(ship: Ship, archive: Archive, survivors: number, year: number
       paragraphs: [
         turned,
         "No one was left aboard to see it pass.",
-        archiveSentence(archive),
+        ...archiveSentences(ship, archive),
         baysSentence(ship, false),
         cargoSentence(ship, "lost"),
         "The ship went on into the dark.",
@@ -259,6 +268,7 @@ function overshoot(ship: Ship, archive: Archive, survivors: number, year: number
       turned,
       `${watchers} aboard watched the star grow bright and fall behind.`,
       carriedSentence(ship, archive),
+      ...corruptedSentences(ship),
       cargoSentence(ship, "lost"),
       "The ship went on, quiet, carrying them.",
     ],
@@ -401,7 +411,13 @@ function cargoSentence(ship: Ship, fate: "landed" | "unlanded" | "lost"): string
   return `${frozen}, and never reached a world.`;
 }
 
-function archiveSentence(archive: Archive): string {
+// What the archive kept, then what the ray left corrupted. A corrupted Earth
+// culture wasn't lost: the archive still had it, unreadable.
+function archiveSentences(ship: Ship, archive: Archive): string[] {
+  return [archiveSentence(archive, ship.corrupted), ...corruptedSentences(ship)];
+}
+
+function archiveSentence(archive: Archive, corrupted: readonly ArchiveRecordId[]): string {
   const manuals: SkillKind[] = [];
 
   for (const skill of SKILLS) {
@@ -411,13 +427,18 @@ function archiveSentence(archive: Archive): string {
   }
 
   const hasCulture = archive.includes("earth-culture");
+  const isCultureCorrupted = corrupted.includes("earth-culture");
 
-  if (manuals.length === 0 && !hasCulture) {
-    return "The archive kept nothing: no manual, and no songs of Earth.";
+  if (manuals.length === 0 && hasCulture) {
+    return "The archive kept the songs of Earth and no manual.";
+  }
+
+  if (manuals.length === 0 && isCultureCorrupted) {
+    return "The archive kept no manual it could read.";
   }
 
   if (manuals.length === 0) {
-    return "The archive kept the songs of Earth and no manual.";
+    return "The archive kept nothing: no manual, and no songs of Earth.";
   }
 
   const kept = `the ${list(manuals)} ${plural(manuals.length, "manual", "manuals")}`;
@@ -426,7 +447,33 @@ function archiveSentence(archive: Archive): string {
     return `The archive kept ${kept} and the songs of Earth.`;
   }
 
+  if (isCultureCorrupted) {
+    return `The archive kept ${kept}.`;
+  }
+
   return `The archive kept ${kept} and lost the songs of Earth.`;
+}
+
+// The records the ray corrupted and no turn restored; none once all are.
+function corruptedSentences(ship: Ship): string[] {
+  const records: string[] = [];
+
+  for (const record of ship.corrupted) {
+    records.push(CORRUPTED_PHRASES[record]);
+  }
+
+  if (records.length === 0) {
+    return [];
+  }
+
+  // "The songs of Earth" are plural on their own.
+  let verb = "was";
+
+  if (records.length > 1 || ship.corrupted.includes("earth-culture")) {
+    verb = "were";
+  }
+
+  return [`${capitalise(list(records))} ${verb} still corrupted from the ray.`];
 }
 
 // With no one left the line speaks of the ship's fittings, not of who left them.

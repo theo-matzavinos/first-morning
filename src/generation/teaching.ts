@@ -3,8 +3,8 @@ import type { Archive } from "./archive";
 
 // Only journeymen teach their skill; a manual teaches it slowly. A skill with
 // neither is lost: nobody can be taught it again, unless a sleeper who holds it
-// is woken, or an expedition brings a copy of its manual home and the archive
-// keeps it.
+// is woken, or its manual returns to the archive (an expedition brings a copy
+// home, or the corrupted one is restored) and the archive keeps it.
 
 export const JOURNEYMAN = 0.5;
 
@@ -57,7 +57,8 @@ export type SkillChanges = {
   lost: SkillKind[];
   // Unteachable before and after.
   stillLost: SkillKind[];
-  // Unteachable before, teachable after: a woken journeyman brought it back.
+  // Unteachable before, teachable after: a woken journeyman or a kept manual
+  // (recovered or restored) brought it back; skillReturn says which.
   restored: SkillKind[];
 };
 

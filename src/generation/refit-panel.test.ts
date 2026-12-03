@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 
-import { refitNote } from "./refit-panel";
+import { afterTheRay, createShip, type Ship } from "../sim";
+import { moduleJobRefusal, refitNote } from "./refit-panel";
 
 describe("what a refit option changes for later turns", () => {
   test("a capacity module names the fuel and the life support places it adds to every later turn", () => {
@@ -20,5 +21,36 @@ describe("what a refit option changes for later turns", () => {
   test("the last turn shows no note: no turn follows", () => {
     expect(refitNote("hydroponics-bay", true)).toBeNull();
     expect(refitNote("air-scrubber", true)).toBeNull();
+  });
+});
+
+describe("why a module can't be this turn's job", () => {
+  function fullBays(feedstock: number): Ship {
+    const opening = afterTheRay(createShip(1), 1);
+
+    return {
+      ...opening,
+      resources: { ...opening.resources, feedstock },
+      bays: {
+        "bay-1": { status: "built", module: "air-scrubber" },
+        "bay-2": { status: "built", module: "hydroponics-bay" },
+        "bay-3": { status: "refitting", module: "archive-vault", progress: 0.5 },
+      },
+    };
+  }
+
+  test("with every bay in use, an unplaced module names the bays, not the feedstock", () => {
+    expect(moduleJobRefusal(fullBays(20), "school")).toBe("every bay is in use");
+  });
+
+  test("a module already built or under way says so, even with every bay in use", () => {
+    expect(moduleJobRefusal(fullBays(20), "air-scrubber")).toBe("already built");
+    expect(moduleJobRefusal(fullBays(20), "archive-vault")).toBe("already under way");
+  });
+
+  test("with a bay free, feedstock is the reason", () => {
+    const ship = afterTheRay(createShip(1), 1);
+
+    expect(moduleJobRefusal(ship, "school")).toBe("needs 60 feedstock");
   });
 });

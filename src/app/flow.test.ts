@@ -1,11 +1,12 @@
 import { describe, expect, test } from "vitest";
 
-import { FULL_ARCHIVE, keepCount, type Archive } from "../generation/archive";
+import { FULL_ARCHIVE, keepCount, openingArchive, type Archive } from "../generation/archive";
 import { evenCurriculum } from "../generation/curriculum";
 import { expeditionOffers } from "../generation/expedition";
 import { yearsBurn } from "../generation/fuel";
 import { passGeneration, type TurnChoices } from "../generation/turn";
 import {
+  afterTheRay,
   BRAKING_RESERVE,
   canCoverTeam,
   canEndWatch,
@@ -19,6 +20,7 @@ import {
   step,
   type Failure,
   type Ship,
+  RAY,
   type Watch,
 } from "../sim";
 import {
@@ -27,6 +29,7 @@ import {
   afterWatch,
   parseFeedstock,
   parseRunSeed,
+  afterTheRayScreen,
   startRun,
   turnSeed,
   watchSeed,
@@ -36,6 +39,11 @@ import {
 } from "./flow";
 import { breachOf } from "../sim/testing";
 import { writeEpilogue } from "./epilogue";
+
+// Watch 1 of a run, past the ray's opening.
+function firstWatch(seed: number): WatchScreen {
+  return afterTheRayScreen(startRun(seed));
+}
 
 // Plays a watch to its breach, seals it and ends it, like a player closing the
 // breached room's doors.
@@ -67,7 +75,7 @@ function nextWatch(turn: TurnScreen, next: { ship: Ship; archive: Archive }): Wa
 }
 
 // Turn 1 of run 5; what it hands over is up to each test.
-const TURN_1: TurnScreen = afterWatch(startRun(5), createShip(5));
+const TURN_1: TurnScreen = afterWatch(firstWatch(5), createShip(5));
 
 function failureOf(watch: Watch): Failure {
   if (watch.failure === null) {
@@ -100,7 +108,7 @@ function stepUntil(watch: Watch, isDone: (current: Watch) => boolean): Watch {
 describe("the full loop with an expedition", () => {
   test("offer, choice charged, expedition watch, launch, a covered hit, recall, haul spent next turn", () => {
     // Run 11's first turn offers a debris field (the recorded browser route).
-    let watchScreen = startRun(11);
+    let watchScreen = firstWatch(11);
     const turn1 = afterWatch(watchScreen, sealAndEnd(watchScreen));
 
     expect(expeditionOffers(turn1.seed)).toContain("debris-field");
@@ -163,39 +171,56 @@ describe("the full loop with an expedition", () => {
 });
 
 describe("startRun", () => {
-  test("starts watch 1 on a fresh ship with the full archive", () => {
+  test("opens on the ray: the damaged ship and its archive, before watch 1", () => {
     const screen = startRun(42);
+    const ship = afterTheRay(createShip(42), 42);
 
-    expect(screen.kind).toBe("watch");
+    expect(screen.kind).toBe("ray");
     expect(screen.runSeed).toBe(42);
-    expect(screen.number).toBe(1);
-    expect(screen.ship).toEqual(createShip(42));
-    expect(screen.archive).toBe(FULL_ARCHIVE);
-    expect(screen.seed).toBe(watchSeed(42, 1));
+    expect(screen.ship).toEqual(ship);
+    expect(screen.archive).toEqual(openingArchive(ship));
+  });
+
+  test("taking the first watch starts watch 1 on the opening ship and archive", () => {
+    const opening = startRun(42);
+    const watch = afterTheRayScreen(opening);
+
+    expect(watch).toEqual({
+      kind: "watch",
+      runSeed: 42,
+      number: 1,
+      ship: opening.ship,
+      archive: opening.archive,
+      seed: watchSeed(42, 1),
+    });
+    expect(watch.ship).toBe(opening.ship);
   });
 
   test("normalises the run seed to 32 bits", () => {
     expect(startRun(-1).runSeed).toBe(2 ** 32 - 1);
   });
 
-  test("can start with feedstock; the rest of the ship and the seeds are as without it", () => {
+  test("can start with feedstock; the rest of the ship is as without it", () => {
     const plain = startRun(42);
     const stocked = startRun(42, { feedstock: 200 });
 
-    expect(plain.ship.resources.feedstock).toBe(0);
+    expect(plain.ship.resources.feedstock).toBe(RAY.salvage);
     expect(startRun(42, {}).ship).toEqual(plain.ship);
+    expect(startRun(42, { feedstock: undefined }).ship).toEqual(plain.ship);
+    expect(startRun(42, { feedstock: 0 }).ship.resources.feedstock).toBe(0);
     expect(stocked.ship.resources.feedstock).toBe(200);
-    expect({ ...stocked.ship, resources: { ...stocked.ship.resources, feedstock: 0 } }).toEqual(
-      plain.ship,
-    );
-    expect(stocked.seed).toBe(plain.seed);
+    expect({
+      ...stocked.ship,
+      resources: { ...stocked.ship.resources, feedstock: RAY.salvage },
+    }).toEqual(plain.ship);
+    expect(stocked.archive).toEqual(plain.archive);
     expect(stocked.runSeed).toBe(plain.runSeed);
   });
 });
 
 describe("transitions", () => {
   test("a watch hands its ended ship and archive to the turn of the same number", () => {
-    const watch = startRun(7);
+    const watch = firstWatch(7);
     const ended = sealAndEnd(watch);
     const turn = afterWatch(watch, ended);
 
@@ -212,7 +237,7 @@ describe("transitions", () => {
   });
 
   test("a turn hands its ship and archive to the next watch", () => {
-    const turn = afterWatch(startRun(7), sealAndEnd(startRun(7)));
+    const turn = afterWatch(firstWatch(7), sealAndEnd(firstWatch(7)));
     const next = { ship: createShip(99), archive: ["earth-culture"] as Archive };
     const watch = nextWatch(turn, next);
 
@@ -225,16 +250,9 @@ describe("transitions", () => {
   });
 
   test("resources and crew pass through a real turn into the next watch, less the years' fuel", () => {
-    const turn = afterWatch(startRun(3), sealAndEnd(startRun(3)));
-    const outcome = passGeneration(
-      turn.ship,
-      turn.archive,
-      {
-        curriculum: evenCurriculum(),
-        kept: ["manual:engineering", "manual:medicine", "earth-culture"],
-      },
-      turn.seed,
-    );
+    const turn = afterWatch(firstWatch(3), sealAndEnd(firstWatch(3)));
+    const choices = keepFirst(turn);
+    const outcome = passGeneration(turn.ship, turn.archive, choices, turn.seed);
     const watch = nextWatch(turn, outcome);
     const started = startWatch(watch.ship, watch.seed);
 
@@ -244,13 +262,26 @@ describe("transitions", () => {
       fuel: turn.ship.resources.fuel - yearsBurn(turn.ship.bays),
     });
     expect(started.crew.map((member) => member.id)).toEqual(outcome.ship.crew.map((p) => p.id));
-    expect(watch.archive).toEqual(["manual:engineering", "manual:medicine", "earth-culture"]);
+    expect(watch.archive).toEqual(choices.kept);
 
     // The next watch's end hands the reduced archive on, not a fresh one.
     const secondTurn = afterWatch(watch, sealAndEnd(watch));
 
     expect(secondTurn.number).toBe(2);
     expect(secondTurn.archive).toBe(outcome.archive);
+  });
+
+  test("the ray's damage passes through a watch and a turn into the next watch", () => {
+    const opening = startRun(3);
+    const watch1 = afterTheRayScreen(opening);
+    const turn = afterWatch(watch1, sealAndEnd(watch1));
+    const outcome = passGeneration(turn.ship, turn.archive, keepFirst(turn), turn.seed);
+    const watch2 = startWatch(nextWatch(turn, outcome).ship, watchSeed(3, 2));
+
+    expect(watch2.systems).toEqual({ drive: "damaged", navigation: "damaged" });
+    expect(watch2.roomCondition).toEqual(opening.ship.roomCondition);
+    expect(watch2.corrupted).toEqual(opening.ship.corrupted);
+    expect(watch2.rooms.hydroponics.powered).toBe(false);
   });
 
   test("a failed watch becomes the quiet screen with its number and run seed", () => {
@@ -265,7 +296,7 @@ describe("transitions", () => {
   });
 
   test("the quiet screen names the watch that failed, first or later", () => {
-    const watch1 = startRun(9);
+    const watch1 = firstWatch(9);
     const watch3 = nextWatch(
       afterWatch(nextWatch(afterWatch(watch1, watch1.ship), watch1), watch1.ship),
       watch1,
@@ -335,7 +366,7 @@ describe("the voyage", () => {
   });
 
   test("a short last leg: 0.5 ly from watch 6 is two played turns, and the year follows the turn", () => {
-    const fresh = startRun(5);
+    const fresh = firstWatch(5);
     let screen: Screen = {
       ...fresh,
       number: 6,
@@ -397,7 +428,7 @@ describe("the voyage", () => {
   );
 
   test("a played run from a fresh ship reaches the epilogue after ten watches and ten turns", () => {
-    let screen: Screen = startRun(5);
+    let screen: Screen = firstWatch(5);
     const watches: number[] = [];
     let last: Ship | null = null;
 
@@ -474,8 +505,8 @@ describe("fail routes across a turn", () => {
 });
 
 describe("seeds", () => {
-  test("run 1 follows the replay schedule: ship 1, watch n 1000n + 2, turn n 1000n + 3", () => {
-    const watch1 = startRun(1);
+  test("run 1 follows the replay schedule: ship 1 after the ray, watch n 1000n + 2, turn n 1000n + 3", () => {
+    const watch1 = firstWatch(1);
     const turn1 = afterWatch(watch1, watch1.ship);
     const watch2 = nextWatch(turn1, { ship: watch1.ship, archive: watch1.archive });
     const turn2 = afterWatch(watch2, watch2.ship);
@@ -487,17 +518,17 @@ describe("seeds", () => {
     expect([watch1.number, turn1.number, watch2.number, turn2.number, watch3.number]).toEqual([
       1, 1, 2, 2, 3,
     ]);
-    expect(watch1.ship).toEqual(createShip(1));
+    expect(watch1.ship).toEqual(afterTheRay(createShip(1), 1));
   });
 
   test("seeds wrap to 32 bits", () => {
-    expect(startRun(2 ** 32 - 1).seed).toBe(1000);
+    expect(firstWatch(2 ** 32 - 1).seed).toBe(1000);
   });
 
   test.each([0, 1, 2 ** 31, 2 ** 32 - 1])(
     "ship, watch and turn seeds of run %i never coincide",
     (runSeed) => {
-      const seeds = new Set<number>([startRun(runSeed).runSeed]);
+      const seeds = new Set<number>([firstWatch(runSeed).runSeed]);
 
       for (let number = 1; number <= 50; number += 1) {
         seeds.add(watchSeed(runSeed, number));
@@ -526,19 +557,19 @@ describe("parseRunSeed", () => {
 });
 
 describe("parseFeedstock", () => {
-  test.each([
-    ["", 0],
-    ["?feedstock=", 0],
+  test.each<[string, number | undefined]>([
+    ["", undefined],
+    ["?feedstock=", undefined],
     ["?feedstock=200", 200],
     ["?feedstock=0", 0],
     ["?feedstock=007", 7],
     ["?seed=5&feedstock=40", 40],
-    ["?feedstock=40air", 0],
-    ["?feedstock=-5", 0],
-    ["?feedstock=1e3", 0],
-    ["?feedstock=1.5", 0],
-    ["?feedstock=%2040", 0],
-    ["?feedstock=9007199254740992", 0],
+    ["?feedstock=40air", undefined],
+    ["?feedstock=-5", undefined],
+    ["?feedstock=1e3", undefined],
+    ["?feedstock=1.5", undefined],
+    ["?feedstock=%2040", undefined],
+    ["?feedstock=9007199254740992", undefined],
     ["?feedstock=9007199254740991", 9007199254740991],
   ])("%s -> %s", (search, expected) => {
     expect(parseFeedstock(search)).toBe(expected);

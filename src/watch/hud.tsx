@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
 
 import {
   BAY_IDS,
@@ -7,12 +7,14 @@ import {
   canDispatchDrone,
   canEndWatch,
   canSwitchModule,
+  canSwitchRoom,
   DECK,
   EVA_TEAM_MAX,
   formatCryoBank,
   formatDistance,
   isModulePowered,
   isOutside,
+  REPAIR_WORK,
   TICKS_PER_SECOND,
   turnsToStar,
   type Bay,
@@ -21,6 +23,8 @@ import {
   type CrewId,
   type CrewMember,
   type Drone,
+  type RoomCondition,
+  type RoomId,
   type Watch,
 } from "../sim";
 import { EvaPanel, expeditionAnnouncement, hitsAnnounced } from "./eva-panel";
@@ -55,7 +59,15 @@ const ROOMS = Object.values(DECK.rooms);
 // expedition watch shows its target and EVA team where a breach watch shows
 // the breach.
 export function WatchHud(props: HudProps) {
+  let titleHeading: HTMLHeadingElement | undefined;
   const isPlayable = () => props.ready && props.phase === "running";
+
+  // The screen before (the ray's opening, a turn) unmounts with the button
+  // that was focused; the watch heading takes focus while the deck loads.
+  onSettled(() => {
+    titleHeading?.focus();
+  });
+
   // Who the player has picked for the EVA team, in pick order: UI state until
   // Launch sends it.
   const [picks, setPicks] = createSignal<readonly CrewId[]>([]);
@@ -77,6 +89,13 @@ export function WatchHud(props: HudProps) {
 
       return [...current, crewId];
     });
+  }
+
+  // An aria-disabled button still fires; only a switch the room has is sent.
+  function toggleRoomPower(roomId: RoomId): void {
+    if (canSwitchRoom(props.watch, roomId)) {
+      props.onCommand({ type: "toggleRoomPower", roomId });
+    }
   }
 
   // The hits the live region had shown before the sortie ended. Updating it
@@ -144,7 +163,9 @@ export function WatchHud(props: HudProps) {
         {liveLine()}
       </p>
 
-      <h1 class="hud-title">First Morning</h1>
+      <h1 class="hud-title" tabindex="-1" ref={(element) => (titleHeading = element)}>
+        First Morning
+      </h1>
       <p class="hud-line">
         Watch {props.number} · {voyageLine(props.watch.distance)} · {clock(props.watch.tick)} · Seed{" "}
         {props.watch.seed}
@@ -275,21 +296,31 @@ export function WatchHud(props: HudProps) {
             </button>
           )}
         </For>
-        {ROOMS.map((room) => (
-          <button
-            type="button"
-            aria-pressed={pressed(props.watch.rooms[room.id].powered)}
-            aria-labelledby={`power-${room.id}`}
-            aria-describedby={`power-${room.id}-state`}
-            disabled={!isPlayable()}
-            onClick={() => props.onCommand({ type: "toggleRoomPower", roomId: room.id })}
-          >
-            <span id={`power-${room.id}`}>{title(room.id)} power</span>
-            <span id={`power-${room.id}-state`}>
-              {switchState(props.watch.rooms[room.id].powered)}
-            </span>
-          </button>
-        ))}
+        {ROOMS.map((room) => {
+          // Out of order: still a tab stop (aria-disabled, not disabled) so a
+          // keyboard user hears why it won't switch; issue refuses it anyway.
+          const hasSwitch = () => canSwitchRoom(props.watch, room.id);
+
+          return (
+            <button
+              type="button"
+              aria-pressed={roomPressed(hasSwitch(), props.watch.rooms[room.id].powered)}
+              aria-labelledby={`power-${room.id}`}
+              aria-describedby={`power-${room.id}-state`}
+              aria-disabled={ariaDisabled(!hasSwitch())}
+              disabled={!isPlayable()}
+              onClick={() => toggleRoomPower(room.id)}
+            >
+              <span id={`power-${room.id}`}>{title(room.id)} power</span>
+              <span id={`power-${room.id}-state`}>
+                {roomSwitchState(
+                  props.watch.roomCondition[room.id],
+                  props.watch.rooms[room.id].powered,
+                )}
+              </span>
+            </button>
+          );
+        })}
         <Show when={props.watch.breach !== null}>
           <button
             type="button"
@@ -453,6 +484,50 @@ function doorState(isOpen: boolean): string {
   }
 
   return "Closed";
+}
+
+// Only a room with a switch is a toggle; without one, its state text says why.
+function roomPressed(hasSwitch: boolean, isOn: boolean): "true" | "false" | undefined {
+  if (!hasSwitch) {
+    return undefined;
+  }
+
+  return pressed(isOn);
+}
+
+function ariaDisabled(isDisabled: boolean): "true" | undefined {
+  if (isDisabled) {
+    return "true";
+  }
+
+  return undefined;
+}
+
+// An online room's switch position, or why an out-of-order room has none.
+function roomSwitchState(condition: RoomCondition, isOn: boolean): string {
+  if (condition.status === "offline") {
+    return "Offline · repair in a generation turn";
+  }
+
+  if (condition.status === "repairing") {
+    return `Repairing · ${repairShare(condition.progress)}`;
+  }
+
+  return switchState(isOn);
+}
+
+function repairShare(progress: number): string {
+  const share = progress / REPAIR_WORK;
+
+  if (share === 0) {
+    return "not started";
+  }
+
+  if (share === 0.5) {
+    return "half done";
+  }
+
+  return `${Math.round(share * 100)}% done`;
 }
 
 function switchState(isOn: boolean): string {

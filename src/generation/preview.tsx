@@ -2,6 +2,7 @@ import { render } from "@solidjs/web";
 import { createSignal, onSettled, Show } from "solid-js";
 import "../app/theme.css";
 import {
+  afterTheRay,
   COAST_DISTANCE,
   createShip,
   GENE_POOL_MAX,
@@ -17,7 +18,7 @@ import {
   type Ship,
 } from "../sim";
 import { toSeed } from "../sim/rng";
-import { FULL_ARCHIVE, GenerationTurn, type Archive } from ".";
+import { GenerationTurn, openingArchive, type Archive } from ".";
 
 // Dev-only page: plays real watches headlessly to a sealed end and mounts a
 // generation turn between them, turn after turn, until the turn that reaches
@@ -156,7 +157,9 @@ function Preview() {
   }
 
   onSettled(() => {
-    begin(1, createShip(runSeed), FULL_ARCHIVE);
+    const opening = afterTheRay(createShip(runSeed), runSeed);
+
+    begin(1, opening, openingArchive(opening));
   });
 
   return (

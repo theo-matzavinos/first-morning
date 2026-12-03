@@ -1,11 +1,21 @@
-import { FULL_ARCHIVE, type Archive } from "../generation/archive";
-import { createShip, type Failure, type Ship } from "../sim";
+import { openingArchive, type Archive } from "../generation/archive";
+import { afterTheRay, createShip, type Failure, type Ship } from "../sim";
 import { toSeed } from "../sim/rng";
 
-// The run's flow: a watch, then a generation turn, then the next watch, until
-// a turn covers the last of the distance to the star, then the epilogue; a
-// failed watch ends it early, quiet. Pure, so the app holds one Screen and
-// every transition builds the next one from the screen it leaves.
+// The run's flow: the ray's opening, then a watch, then a generation turn, then
+// the next watch, until a turn covers the last of the distance to the star,
+// then the epilogue; a failed watch ends it early, quiet. Pure, so the app
+// holds one Screen and every transition builds the next one from the screen it
+// leaves.
+
+// Before the first watch: what the ray did, read before anything ticks.
+export type RayScreen = {
+  kind: "ray";
+  runSeed: number;
+  // The ship and archive the first watch starts with.
+  ship: Ship;
+  archive: Archive;
+};
 
 export type WatchScreen = {
   kind: "watch";
@@ -47,7 +57,7 @@ export type EpilogueScreen = {
   archive: Archive;
 };
 
-export type Screen = WatchScreen | TurnScreen | QuietScreen | EpilogueScreen;
+export type Screen = RayScreen | WatchScreen | TurnScreen | QuietScreen | EpilogueScreen;
 
 // Each use gets its own stream, as in src/generation/preview.tsx: the ship takes
 // the run seed itself, watch n and turn n offsets 1 and 2 past 1000 n. With
@@ -81,35 +91,44 @@ export function parseRunSeed(search: string): number | null {
 }
 
 // The feedstock a run starts with from `?feedstock=`: a whole nonnegative
-// number written in digits only, else 0. A dev lever to try refits without
-// playing an expedition first; the app reads it only under `pnpm dev`.
-export function parseFeedstock(search: string): number {
+// number written in digits only (0 included), else undefined, which keeps the
+// ray's salvage. A dev lever to try refits without playing an expedition
+// first; the app reads it only under `pnpm dev`.
+export function parseFeedstock(search: string): number | undefined {
   const requested = new URLSearchParams(search).get("feedstock") ?? "";
   const feedstock = Number(requested);
   const isDigits = /^\d+$/.test(requested);
 
   if (!isDigits || !Number.isSafeInteger(feedstock)) {
-    return 0;
+    return undefined;
   }
 
   return feedstock;
 }
 
-// `feedstock` replaces the ship's starting feedstock (0).
-export function startRun(
-  seed: number,
-  { feedstock = 0 }: { feedstock?: number } = {},
-): WatchScreen {
+// Every run opens after the ray (src/sim/ray.ts). `feedstock`, when given,
+// replaces the salvage the ray leaves.
+export function startRun(seed: number, { feedstock }: { feedstock?: number } = {}): RayScreen {
   const runSeed = toSeed(seed);
-  const ship = createShip(runSeed);
+  const damaged = afterTheRay(createShip(runSeed), runSeed);
+  let ship = damaged;
 
+  if (feedstock !== undefined) {
+    ship = { ...damaged, resources: { ...damaged.resources, feedstock } };
+  }
+
+  return { kind: "ray", runSeed, ship, archive: openingArchive(ship) };
+}
+
+// The first watch, on the ship the ray left.
+export function afterTheRayScreen(opening: RayScreen): WatchScreen {
   return {
     kind: "watch",
-    runSeed,
+    runSeed: opening.runSeed,
     number: 1,
-    ship: { ...ship, resources: { ...ship.resources, feedstock } },
-    archive: FULL_ARCHIVE,
-    seed: watchSeed(runSeed, 1),
+    ship: opening.ship,
+    archive: opening.archive,
+    seed: watchSeed(opening.runSeed, 1),
   };
 }
 
