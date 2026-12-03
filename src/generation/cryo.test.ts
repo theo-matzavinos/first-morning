@@ -36,7 +36,14 @@ function choices(extra: Partial<TurnChoices> = {}): TurnChoices {
 }
 
 function person(id: number, age: number): Person {
-  return { id: `crew-${id}`, name: `P${id}`, age, skill: null };
+  return {
+    id: `crew-${id}`,
+    name: `P${id}`,
+    age,
+    skill: null,
+    origin: "shipborn",
+    integrated: true,
+  };
 }
 
 function sleeperWith(ship: Ship, kind: SkillKind): SleeperId {
@@ -141,9 +148,24 @@ describe("waking sleepers", () => {
     const [second, fourth] = [ship.cryo.sleepers[1], ship.cryo.sleepers[3]];
 
     expect(backward).toEqual(forward);
+    // Woken from the bank: earthborn, not yet integrated.
     expect(forward.woken).toEqual([
-      { id: "crew-11", name: second?.name, age: second?.age, skill: second?.skill },
-      { id: "crew-12", name: fourth?.name, age: fourth?.age, skill: fourth?.skill },
+      {
+        id: "crew-11",
+        name: second?.name,
+        age: second?.age,
+        skill: second?.skill,
+        origin: "earthborn",
+        integrated: false,
+      },
+      {
+        id: "crew-12",
+        name: fourth?.name,
+        age: fourth?.age,
+        skill: fourth?.skill,
+        origin: "earthborn",
+        integrated: false,
+      },
     ]);
     expect(forward.ship.cryo.sleepers.map((sleeper) => sleeper.id)).toEqual([
       "sleeper-1",
@@ -226,6 +248,39 @@ describe("waking sleepers", () => {
 });
 
 describe("births", () => {
+  test("the crew the ship sets out with and every birth are shipborn and integrated", () => {
+    const ship = createShip(4);
+    const embryo = passGeneration(ship, FULL_ARCHIVE, choices({ crewTarget: 10 }), 2);
+    const natural = passGeneration(
+      ship,
+      FULL_ARCHIVE,
+      choices({ crewTarget: 10, birthSource: "natural" }),
+      2,
+    );
+    // A failing pool, so some natural births die in childhood.
+    const failing = passGeneration(
+      { ...ship, genePool: 10 },
+      FULL_ARCHIVE,
+      choices({ crewTarget: 10, birthSource: "natural" }),
+      2,
+    );
+    const everyone = [
+      ...ship.crew,
+      ...embryo.born,
+      ...natural.born,
+      ...failing.born,
+      ...failing.diedYoung,
+    ];
+
+    expect(embryo.born.length).toBeGreaterThan(0);
+    expect(natural.born.length).toBeGreaterThan(0);
+    expect(failing.diedYoung.length).toBeGreaterThan(0);
+
+    for (const member of everyone) {
+      expect(member).toMatchObject({ origin: "shipborn", integrated: true });
+    }
+  });
+
   test("stop at the refill target", () => {
     const ship = { ...createShip(15), crew: [person(1, 20), person(2, 20), person(3, 20)] };
     const seed = findSeed(

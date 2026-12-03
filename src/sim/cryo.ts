@@ -34,6 +34,9 @@ export const STARTING_EMBRYOS = 40;
 
 // What each still frozen at the star adds to the colony score: a sleeper is a
 // trained adult, an embryo a child the colony still has to raise.
+// The colony score's crew term (src/app/colony-score.ts), kept beside the
+// cargo weights a wake trades it against.
+export const CREW_POINTS = 10;
 export const SLEEPER_POINTS = 20;
 export const EMBRYO_POINTS = 5;
 

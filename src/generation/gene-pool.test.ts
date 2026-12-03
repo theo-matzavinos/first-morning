@@ -55,7 +55,14 @@ describe("births and the gene pool", () => {
   }
 
   function person(id: number, age: number): Person {
-    return { id: `crew-${id}`, name: `P${id}`, age, skill: null };
+    return {
+      id: `crew-${id}`,
+      name: `P${id}`,
+      age,
+      skill: null,
+      origin: "shipborn",
+      integrated: true,
+    };
   }
 
   // Ten young adults, so the years rarely take anyone, and the given pool.

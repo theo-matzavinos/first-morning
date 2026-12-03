@@ -14,7 +14,14 @@ function choices(extra: Partial<TurnChoices> = {}): TurnChoices {
 }
 
 function person(id: number, age: number): Person {
-  return { id: `crew-${id}`, name: `P${id}`, age, skill: null };
+  return {
+    id: `crew-${id}`,
+    name: `P${id}`,
+    age,
+    skill: null,
+    origin: "shipborn",
+    integrated: true,
+  };
 }
 
 function findSeed(run: (seed: number) => TurnOutcome, isWanted: (outcome: TurnOutcome) => boolean) {

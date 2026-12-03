@@ -868,7 +868,14 @@ describe("between watches", () => {
     expect(ship.crew.map((person) => person.id)).not.toContain(memberAt(withDeath, 9).id);
     expect(ship.nextCrewNumber).toBe(11);
 
-    ship.crew.push({ id: "crew-11", name: "Child", age: 0, skill: null });
+    ship.crew.push({
+      id: "crew-11",
+      name: "Child",
+      age: 0,
+      skill: null,
+      origin: "shipborn",
+      integrated: true,
+    });
     ship.nextCrewNumber = 12;
 
     const next = startWatch(ship, 8);
@@ -880,6 +887,34 @@ describe("between watches", () => {
 
     expect(after.crew.map((person) => person.id)).toContain("crew-11");
     expect(after.nextCrewNumber).toBe(12);
+  });
+
+  test("earthborn and integration marks survive a watch", () => {
+    const ship = endWatch(seal(atBreach()));
+    const [first, second] = ship.crew;
+
+    if (first === undefined || second === undefined) {
+      throw new Error("need two crew");
+    }
+
+    first.origin = "earthborn";
+    first.integrated = false;
+    second.origin = "earthborn";
+    second.integrated = true;
+
+    const after = endWatch(seal(atBreachOf(startWatch(ship, 8))));
+
+    expect(after.crew.find((person) => person.id === first.id)).toMatchObject({
+      origin: "earthborn",
+      integrated: false,
+    });
+    expect(after.crew.find((person) => person.id === second.id)).toMatchObject({
+      origin: "earthborn",
+      integrated: true,
+    });
+    expect(after.crew.filter((person) => person.origin === "shipborn")).toHaveLength(
+      ship.crew.length - 2,
+    );
   });
 
   test("ships and watches never share objects", () => {

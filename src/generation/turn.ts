@@ -20,10 +20,11 @@ import {
   defaultCrewTarget,
   wakeSleepers,
 } from "./cryo";
-import { apportion, CURRICULUM_POINTS, type Curriculum } from "./curriculum";
+import { apportion, CURRICULUM_POINTS, teachablePoints, type Curriculum } from "./curriculum";
 import { archiveForTurn, expeditionRefusal } from "./expedition";
 import { turnFuel } from "./fuel";
 import { childhoodDeathOdds, genePoolAfter, NATURAL_PARENTS, type BirthSource } from "./gene-pool";
+import { integrationFor } from "./integration";
 import { SHIPBORN_NAMES } from "./names";
 import {
   buildCapacity,
@@ -47,6 +48,8 @@ const MANUAL_ONLY_RATE = 0.3;
 const CHILDHOOD_SALT = 0x31c48df5;
 // With a school built, an apprentice taught from a manual alone learns this much.
 const SCHOOL_MANUAL_ONLY_RATE = 0.7;
+// The schism roll's own stream: P7 prototype-2's salt.
+const SCHISM_SALT = 0x7f4a7c15;
 
 export type TurnChoices = {
   curriculum: Curriculum;
@@ -91,6 +94,26 @@ export type BirthStop =
   | "parents"
   | "embryos";
 
+// The turn's integration (integration.ts), judged at its start. Everyone as
+// the turn started, so an earthborn integrated this turn who dies in it is
+// here and in `died`.
+export type TurnIntegration = {
+  // The integrated doctrine journeymen as the turn started, who could take
+  // earthborn in, whether or not anyone was waiting.
+  integrators: Person[];
+  // Earthborn taken into the ship's doctrine this turn.
+  integrated: Person[];
+  // Earthborn left over: each took curriculum hours and raised the schism odds.
+  unintegrated: Person[];
+  // Curriculum hours the left over took.
+  hours: number;
+  // Apprentices those hours left untrained; 0 when no hour was on a skill
+  // anyone could teach, since nobody could be trained anyway.
+  untrained: number;
+  // The left over kept apart this turn: they taught no one and did no work.
+  schism: boolean;
+};
+
 export type TurnOutcome = {
   ship: Ship;
   archive: Archive;
@@ -112,6 +135,7 @@ export type TurnOutcome = {
   teaching: Record<SkillKind, Teaching>;
   // Records dropped this turn.
   forgotten: ArchiveRecordId[];
+  integration: TurnIntegration;
   // Every job under way this turn, the one just planned included: room repairs
   // ({ roomId }) in deck order, then bay refits ({ bayId, module }) in bay
   // order. The crew's work went to them in a different order: least work left
@@ -180,19 +204,42 @@ export function passGeneration(
   validateCrewTarget(ship, crewTarget);
   validateBirthSource(ship, birthSource);
 
-  // The woken join before anything else happens: they teach, build, age and
-  // can die this turn. Life support is judged once, here; a module finishing
-  // this turn adds its places from the next, as does a room repaired this turn.
+  // The woken join before anything else happens: they age and can die this
+  // turn, and teach and build unless a schism keeps them apart. Life support
+  // is judged once, here; a module finishing this turn adds its places from
+  // the next, as does a room repaired this turn.
   const start = wakeSleepers(ship, wake);
   const woken = start.crew.slice(ship.crew.length);
   const lifeSupport = lifeSupportCapacity(ship);
   const source: RngSource = { rng: toSeed(seed) };
+  // Integration is judged as the turn starts, like teaching. A schism is rolled
+  // only while someone is left over, from its own stream.
+  const integration = integrationFor(start.crew);
+  let isSchism = false;
+
+  if (integration.unintegrated.length > 0) {
+    const roll = nextFloat({ rng: toSeed(seed ^ SCHISM_SALT) });
+
+    isSchism = roll < integration.schismOdds;
+  }
+
+  // Who teaches and works this turn: everyone, unless a schism keeps the left
+  // over apart.
+  let contributors = start.crew;
+
+  if (isSchism) {
+    const apart = new Set(integration.unintegrated.map((person) => person.id));
+
+    contributors = start.crew.filter((person) => !apart.has(person.id));
+  }
+
+  const integratedIds = new Set(integration.integrating.map((person) => person.id));
   // Judged at the turn's start, like teaching: crew who die in the skip still
   // build, and modules finishing this turn work from the next one.
-  const teaching = teachingSources(start.crew, nextArchive);
+  const teaching = teachingSources(contributors, nextArchive);
   // The expedition first, then the years, from the bays as the turn starts.
   const fuel = turnFuel(ship, expedition);
-  const capacity = buildCapacity(start.crew);
+  const capacity = buildCapacity(contributors);
   const built = buildRefits(ship, refit, capacity);
   let manualOnlyRate = MANUAL_ONLY_RATE;
 
@@ -212,7 +259,11 @@ export function passGeneration(
         ageAtDeath: person.age + nextInt(source, 1, YEARS_PER_TURN),
       });
     } else {
-      survivors.push({ ...structuredClone(person), age: person.age + YEARS_PER_TURN });
+      survivors.push({
+        ...structuredClone(person),
+        age: person.age + YEARS_PER_TURN,
+        integrated: person.integrated || integratedIds.has(person.id),
+      });
     }
   }
 
@@ -252,7 +303,14 @@ export function passGeneration(
     lacksParents: isNatural && !hasParents,
   });
 
-  teach(source, born, choices.curriculum, teaching, manualOnlyRate);
+  const untrained = teach(
+    source,
+    born,
+    choices.curriculum,
+    teaching,
+    manualOnlyRate,
+    integration.hours,
+  );
 
   const forgotten: ArchiveRecordId[] = [];
 
@@ -296,6 +354,14 @@ export function passGeneration(
     birthStop,
     teaching,
     forgotten,
+    integration: {
+      integrators: structuredClone(integration.integrators),
+      integrated: structuredClone(integration.integrating),
+      unintegrated: structuredClone(integration.unintegrated),
+      hours: integration.hours,
+      untrained,
+      schism: isSchism,
+    },
     refits: built.refits,
     capacity,
     expedition,
@@ -339,6 +405,8 @@ function bear(
       name,
       age: nextInt(source, 16, YEARS_PER_TURN),
       skill: null,
+      origin: "shipborn",
+      integrated: true,
     });
   }
 
@@ -381,20 +449,58 @@ function surviveChildhood(
 }
 
 // Deals the curriculum's apprentice slots to the newborns in a seeded order.
+// Integration's hours come off the top: that share of the cohort, by largest
+// remainder over the curriculum's hours (a half decided by one draw), grows up
+// untrained, and the rest are apportioned as usual; trained and untrained slots
+// are shuffled together (P7 prototype-2's sequence). With no such hours, no
+// one born or no hour on a skill anyone can teach, it deals exactly as before
+// integration existed. Returns how many the hours left untrained.
 function teach(
   source: RngSource,
   born: Person[],
   curriculum: Curriculum,
   teaching: Record<SkillKind, Teaching>,
   manualOnlyRate: number,
-): void {
-  const counts = apportion(born.length, curriculum, teaching, source);
-  const slots: SkillKind[] = [];
+  integrationHours: number,
+): number {
+  const isCosting =
+    integrationHours > 0 && born.length > 0 && teachablePoints(curriculum, teaching) > 0;
+  let untrained = 0;
+
+  if (isCosting) {
+    const weighted = born.length * integrationHours;
+    const remainder = weighted % CURRICULUM_POINTS;
+    const half = CURRICULUM_POINTS / 2;
+
+    untrained = Math.floor(weighted / CURRICULUM_POINTS);
+
+    // Only an exact half draws, from the main stream.
+    if (remainder > half) {
+      untrained += 1;
+    } else if (remainder === half) {
+      const roll = nextFloat(source);
+
+      if (roll < 0.5) {
+        untrained += 1;
+      }
+    }
+
+    if (untrained === born.length) {
+      return untrained;
+    }
+  }
+
+  const counts = apportion(born.length - untrained, curriculum, teaching, source);
+  const slots: (SkillKind | null)[] = [];
 
   for (const skill of SKILLS) {
     for (let slot = 0; slot < counts[skill]; slot += 1) {
       slots.push(skill);
     }
+  }
+
+  for (let slot = 0; slot < untrained; slot += 1) {
+    slots.push(null);
   }
 
   for (let index = slots.length - 1; index > 0; index -= 1) {
@@ -411,7 +517,7 @@ function teach(
   for (const [index, person] of born.entries()) {
     const skill = slots[index];
 
-    if (skill === undefined) {
+    if (skill === undefined || skill === null) {
       continue;
     }
 
@@ -423,6 +529,8 @@ function teach(
 
     person.skill = { kind: skill, level };
   }
+
+  return untrained;
 }
 
 // The kept records must be ones still held, without repeats, and exactly as

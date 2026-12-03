@@ -7,6 +7,7 @@ export { issue, type Command } from "./commands";
 export {
   EMBRYO_POINTS,
   formatCryoBank,
+  CREW_POINTS,
   SLEEPER_POINTS,
   STARTING_EMBRYOS,
   STARTING_SLEEPERS,
@@ -85,6 +86,7 @@ export {
   createShip,
   SKILLS,
   type CrewId,
+  type Origin,
   type Person,
   type Resources,
   type Ship,

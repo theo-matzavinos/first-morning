@@ -71,7 +71,14 @@ function findSeed(run: (seed: number) => TurnOutcome, isWanted: (outcome: TurnOu
 }
 
 function person(id: number, age: number): Person {
-  return { id: `crew-${id}`, name: `P${id}`, age, skill: null };
+  return {
+    id: `crew-${id}`,
+    name: `P${id}`,
+    age,
+    skill: null,
+    origin: "shipborn",
+    integrated: true,
+  };
 }
 
 describe("wakeable sleepers", () => {
@@ -93,7 +100,7 @@ describe("the Cryo bank section", () => {
       lifeSupport: "Life support: 10 of 11 places · rooms 11",
       full: null,
       sleepers:
-        "A sleeper wakes before the years pass: they build, age and teach this turn's apprentices, if any are born. Each still frozen at the star: +20.",
+        "A sleeper wakes before the years pass and ages this turn. They wake earthborn. An engineer can build, and a sleeper can teach their skill where the curriculum gives it hours; during a schism, anyone left unintegrated does neither (see Integration). Each still frozen at the star: +20.",
       embryos: "Each embryo birth thaws one embryo; each still frozen at the star: +5.",
       lean: null,
     });

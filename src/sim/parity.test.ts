@@ -60,6 +60,9 @@ function oldShape(value: Watch | Ship): unknown {
   if (Array.isArray(copy["crew"])) {
     for (const member of copy["crew"] as Record<string, unknown>[]) {
       delete member["eva"];
+      // P7's keys.
+      delete member["origin"];
+      delete member["integrated"];
     }
   }
 
