@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import {
+  afterTheRay,
   canLaunchEva,
   createShip,
   EXPEDITION_FUEL_COST,
@@ -14,7 +15,7 @@ import {
   type SkillKind,
   type SleeperId,
 } from "../sim";
-import { FULL_ARCHIVE, keepCount, type ArchiveRecordId } from "./archive";
+import { FULL_ARCHIVE, keepCount, openingArchive, type ArchiveRecordId } from "./archive";
 import {
   crewTargetRefusal,
   DEFAULT_CREW_TARGET,
@@ -86,7 +87,40 @@ describe("waking sleepers", () => {
 
     expect(DEFAULT_CREW_TARGET).toBe(10);
     expect(defaultCrewTarget(ship)).toBe(10);
-    expect(lifeSupportCapacity(ship.bays)).toBe(11);
+    expect(lifeSupportCapacity(ship)).toBe(11);
+  });
+
+  test("after the ray: seven places for five awake, so two wake and a third is refused", () => {
+    const opening = afterTheRay(createShip(15), 15);
+    const archive = openingArchive(opening);
+    const turn = (extra: Partial<TurnChoices>) =>
+      passGeneration(
+        opening,
+        archive,
+        {
+          curriculum: evenCurriculum(),
+          kept: archive.slice(0, keepCount(archive, opening.bays)),
+          ...extra,
+        },
+        3,
+      );
+
+    expect(lifeSupportCapacity(opening)).toBe(7);
+    expect(defaultCrewTarget(opening)).toBe(7);
+    expect(wakeRefusal(opening, ["sleeper-1", "sleeper-2"])).toBeNull();
+    expect(wakeRefusal(opening, ["sleeper-1", "sleeper-2", "sleeper-3"])).toBe(
+      "life support has 2 places free",
+    );
+    expect(crewTargetRefusal(opening, 7)).toBeNull();
+    expect(crewTargetRefusal(opening, 8)).toBe(
+      "the crew target must be a whole number from 0 to 7",
+    );
+
+    expect(turn({ wake: ["sleeper-1", "sleeper-2"], crewTarget: 7 }).woken).toHaveLength(2);
+    expect(() => turn({ wake: ["sleeper-1", "sleeper-2", "sleeper-3"] })).toThrow(
+      "life support has 2 places free",
+    );
+    expect(() => turn({ crewTarget: 8 })).toThrow("from 0 to 7");
   });
 
   test("the woken join with fresh crew ids in bank order, whatever order they're chosen in", () => {
@@ -444,7 +478,7 @@ describe("handoffs", () => {
       seed + 1,
     );
 
-    expect(lifeSupportCapacity(outcome.ship.bays)).toBe(14);
+    expect(lifeSupportCapacity(outcome.ship)).toBe(14);
     expect(crewTargetRefusal(outcome.ship, 15)).not.toBeNull();
     expect(next.yearsBurned).toBe(yearsBurn(ship.bays) + 120);
     expect(next.ship.crew).toHaveLength(14);

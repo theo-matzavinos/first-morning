@@ -3,6 +3,7 @@ import { describe, expect, test } from "vitest";
 import { EAT_FOOD_PER_SECOND, EAT_WATER_PER_SECOND } from "./crew";
 import { DOOR_IDS, ROOM_IDS, SIDE_ROOM_IDS } from "./deck";
 import {
+  afterTheRay,
   breachStatus,
   canDispatchDrone,
   canEndWatch,
@@ -14,6 +15,7 @@ import {
   endWatch,
   isBreachResolved,
   issue,
+  powerDraw,
   startWatch,
   step,
   TICKS_PER_SECOND,
@@ -627,6 +629,112 @@ describe("deck", () => {
       Object.assign(SKILLS, { 0: "doctrine" });
     }).toThrow();
     expect(DRONE_PHASE_TICKS.patching).toBe(100);
+  });
+});
+
+describe("offline rooms", () => {
+  // Run 2's opening ship: hydroponics, the medbay and the archive offline.
+  const opening = afterTheRay(createShip(2), 2);
+
+  test("an offline room starts unpowered though its switch is on; the rest as the switches say", () => {
+    const ship = { ...opening, roomPower: { ...opening.roomPower, galley: false } };
+    const watch = startWatch(ship, 2);
+
+    expect(ship.roomPower.hydroponics).toBe(true);
+
+    for (const roomId of ROOM_IDS) {
+      const isOffline = opening.roomCondition[roomId].status !== "online";
+
+      expect(watch.rooms[roomId].powered).toBe(!isOffline && ship.roomPower[roomId]);
+    }
+  });
+
+  test("its switch refuses: the same watch comes back", () => {
+    const watch = startWatch(opening, 2);
+
+    expect(issue(watch, { type: "toggleRoomPower", roomId: "hydroponics" })).toBe(watch);
+    expect(issue(watch, { type: "toggleRoomPower", roomId: "galley" })).not.toBe(watch);
+  });
+
+  test("it draws no power", () => {
+    const damaged = startWatch(opening, 2);
+    const whole = startWatch({ ...opening, roomCondition: createShip(2).roomCondition }, 2);
+    let offlineDraw = 0;
+
+    for (const roomId of ROOM_IDS) {
+      if (opening.roomCondition[roomId].status !== "online") {
+        offlineDraw += DECK.rooms[roomId].powerDraw;
+      }
+    }
+
+    expect(offlineDraw).toBeGreaterThan(0);
+    expect(powerDraw(damaged)).toBe(powerDraw(whole) - offlineDraw);
+  });
+
+  test("endWatch hands back the rooms' condition, the systems and the corrupted records", () => {
+    const sealed = seal(runFor(atBreachOf(startWatch(opening, 2)), 5 * TICKS_PER_SECOND));
+    const ended = endWatch(sealed);
+
+    expect(ended.roomCondition).toEqual(opening.roomCondition);
+    expect(ended.systems).toEqual(opening.systems);
+    expect(ended.corrupted).toEqual(opening.corrupted);
+
+    const expedition = endWatch(startWatch({ ...opening, expedition: "comet" }, 2));
+
+    expect(expedition.roomCondition).toEqual(opening.roomCondition);
+    expect(expedition.systems).toEqual(opening.systems);
+    expect(expedition.corrupted).toEqual(opening.corrupted);
+  });
+
+  test("a breach in an offline room vents with someone inside, and stays unpowered once patched", () => {
+    // Watch seed 2 on run 2's opening ship breaches the medbay, which is offline.
+    const pending = startWatch(opening, 2);
+    const startTick = breachOf(pending).startTick;
+    const justBefore = runUntil(pending, (current) => current.tick === startTick - 1);
+    const occupied = edit(justBefore, (draft) => {
+      const [member] = draft.crew;
+
+      if (member === undefined) {
+        throw new Error("the opening has crew");
+      }
+
+      const { x, y, width, height } = DECK.rooms.medbay;
+
+      member.roomId = "medbay";
+      member.x = x + width / 2;
+      member.y = y + height / 2;
+      member.route = [];
+      member.target = null;
+    });
+    // Shut in before the breach opens, so the occupant can't walk out.
+    const breached = step(seal(occupied));
+
+    expect(breachOf(breached).roomId).toBe("medbay");
+    expect(breachStatus(breached)).toBe("sealed");
+
+    const sealed = breached;
+    const vented = runFor(sealed, 5 * TICKS_PER_SECOND);
+
+    expect(pressureOf(vented, "medbay")).toBeLessThan(pressureOf(breached, "medbay"));
+    expect(vented.crew[0]?.roomId).toBe("medbay");
+    expect(vented.crew[0]?.ticksWithoutAir).toBeGreaterThan(0);
+
+    let watch = runFor(issue(vented, { type: "dispatchDrone" }), 250);
+
+    expect(breachStatus(watch)).toBe("patched");
+
+    // Sealed, patched and unpowered: no vent drains the medbay and nothing tops
+    // it back up.
+    const afterPatch = pressureOf(watch, "medbay");
+    const patchTick = watch.tick;
+
+    for (let count = 0; count < 30 * TICKS_PER_SECOND; count += 1) {
+      watch = step(watch);
+      expect(watch.rooms.medbay.powered).toBe(false);
+      expect(pressureOf(watch, "medbay")).toBe(afterPatch);
+    }
+
+    expect(watch.tick).toBe(patchTick + 30 * TICKS_PER_SECOND);
   });
 });
 

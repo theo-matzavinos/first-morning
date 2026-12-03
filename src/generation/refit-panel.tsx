@@ -2,11 +2,14 @@ import { createMemo, createSignal, flush, For, Show, untrack } from "solid-js";
 
 import {
   BAY_IDS,
+  DECK,
   MODULE_KINDS,
   MODULES,
+  ROOM_IDS,
   type Bay,
   type BayId,
   type ModuleKind,
+  type RoomId,
   type Ship,
 } from "../sim";
 import { moduleYearsBurn } from "./fuel";
@@ -14,13 +17,16 @@ import {
   buildCapacity,
   countEngineers,
   moduleRefusal,
+  REPAIR,
+  repairRefusal,
   type RefitPlan,
   type RefitProgress,
 } from "./refit";
 
-// The refit part of the generation turn: the bays, the crew's pace and one
-// optional plan in the choose phase, and what the crew built in the outcome.
-// The turn screen owns the plan and passes it to passGeneration.
+// The work part of the generation turn: the bays and rooms under way, the
+// crew's pace and one optional new job (a module or a room repair) in the
+// choose phase, and what the crew built in the outcome. The turn screen owns
+// the plan and passes it to passGeneration.
 
 export const MODULE_NAMES: Record<ModuleKind, string> = {
   "hydroponics-bay": "hydroponics bay",
@@ -37,8 +43,42 @@ const BAY_NAMES: Record<BayId, string> = {
 
 const BAY_NUMBERS: Record<BayId, string> = { "bay-1": "bay 1", "bay-2": "bay 2", "bay-3": "bay 3" };
 
+export const ROOM_NAMES: Record<RoomId, string> = {
+  quarters: "the quarters",
+  galley: "the galley",
+  hydroponics: "hydroponics",
+  reactor: "the reactor",
+  medbay: "the medbay",
+  archive: "the archive",
+  corridor: "the corridor",
+};
+
 // Nobody aboard knows engineering, so a planned refit spends its feedstock and
 // waits: the panel's warning and each module's described-by pace line.
+// Why a module can't be this turn's job, or null. A module already built or
+// under way says so; otherwise full bays come before feedstock, since more
+// feedstock wouldn't make room for it.
+export function moduleJobRefusal(ship: Ship, module: ModuleKind): string | null {
+  let isPlaced = false;
+  let hasEmptyBay = false;
+
+  for (const bayId of BAY_IDS) {
+    const bay = ship.bays[bayId];
+
+    if (bay.status === "empty") {
+      hasEmptyBay = true;
+    } else if (bay.module === module) {
+      isPlaced = true;
+    }
+  }
+
+  if (!isPlaced && !hasEmptyBay) {
+    return "every bay is in use";
+  }
+
+  return moduleRefusal(ship, module);
+}
+
 export function refitsStall(ship: Ship): boolean {
   return buildCapacity(ship.crew) === 0;
 }
@@ -58,9 +98,11 @@ type RefitPanelProps = {
 
 export function RefitPanel(props: RefitPanelProps) {
   const emptyBays: BayId[] = [];
+  const offlineRooms: RoomId[] = [];
+  const repairing: { roomId: RoomId; progress: number }[] = [];
 
-  // Bays and feedstock are fixed for the turn; only the crew follows the wake
-  // choice, so these are read once.
+  // Bays, rooms and feedstock are fixed for the turn; only the crew follows
+  // the wake choice, so these are read once.
   const incoming = untrack(() => props.ship);
 
   for (const bayId of BAY_IDS) {
@@ -69,14 +111,26 @@ export function RefitPanel(props: RefitPanelProps) {
     }
   }
 
+  for (const roomId of ROOM_IDS) {
+    const condition = incoming.roomCondition[roomId];
+
+    if (condition.status === "offline") {
+      offlineRooms.push(roomId);
+    } else if (condition.status === "repairing") {
+      repairing.push({ roomId, progress: condition.progress });
+    }
+  }
+
   // The bay a module goes into while no module is chosen; kept when one is.
   const [preferredBay, setPreferredBay] = createSignal<BayId | undefined>(emptyBays[0]);
   const hasEmptyBay = emptyBays.length > 0;
   const hasFeedstock = incoming.resources.feedstock > 0;
+  const isDriveOrNavigationDamaged =
+    incoming.systems.drive === "damaged" || incoming.systems.navigation === "damaged";
   // The crew can change while the panel is up (a sleeper woken or left asleep),
   // so these follow it.
   const canBuild = createMemo(() => !refitsStall(props.ship));
-  // With nobody to build, each module choice is described by the pace line.
+  // With nobody to build, each job choice is described by the pace line.
   const stallNote = createMemo(() => {
     if (canBuild()) {
       return undefined;
@@ -85,9 +139,31 @@ export function RefitPanel(props: RefitPanelProps) {
     return "turn-refit-pace";
   });
 
+  function chosenModule(): ModuleKind | undefined {
+    const plan = props.plan;
+
+    if (plan !== null && "module" in plan) {
+      return plan.module;
+    }
+
+    return undefined;
+  }
+
+  function chosenRoom(): RoomId | undefined {
+    const plan = props.plan;
+
+    if (plan !== null && "roomId" in plan) {
+      return plan.roomId;
+    }
+
+    return undefined;
+  }
+
   function chosenBay(): BayId | undefined {
-    if (props.plan !== null) {
-      return props.plan.bayId;
+    const plan = props.plan;
+
+    if (plan !== null && "bayId" in plan) {
+      return plan.bayId;
     }
 
     return preferredBay();
@@ -112,25 +188,29 @@ export function RefitPanel(props: RefitPanelProps) {
     flush();
     setPreferredBay(bayId);
 
-    const plan = props.plan;
+    const module = chosenModule();
 
-    if (plan === null) {
-      props.onPlan(null);
-
-      return;
+    // The bay goes with a module; a repair or no job stays as it is.
+    if (module !== undefined) {
+      props.onPlan({ bayId, module });
     }
-
-    props.onPlan({ bayId, module: plan.module });
   }
 
   return (
     <section class="turn-refit" aria-labelledby="turn-refit-heading">
-      <h2 id="turn-refit-heading">Refit · {props.ship.resources.feedstock} feedstock</h2>
+      <h2 id="turn-refit-heading">Work · {props.ship.resources.feedstock} feedstock</h2>
       <ul class="turn-bays">
         <For each={BAY_IDS}>
           {(bayId) => (
             <li>
               {BAY_NAMES[bayId]}: {describeBay(props.ship.bays[bayId])}
+            </li>
+          )}
+        </For>
+        <For each={repairing}>
+          {({ roomId, progress }) => (
+            <li>
+              {capitalise(ROOM_NAMES[roomId])}: repair {share(progress / REPAIR.work)} done
             </li>
           )}
         </For>
@@ -141,37 +221,64 @@ export function RefitPanel(props: RefitPanelProps) {
       <Show when={!hasFeedstock}>
         <p class="turn-note">No feedstock yet: expeditions bring it in.</p>
       </Show>
-      <Show when={!hasEmptyBay}>
-        <p class="turn-note">Every bay is in use.</p>
+      <Show when={isDriveOrNavigationDamaged}>
+        <p class="turn-note">{describeSystems(incoming)}</p>
       </Show>
 
       <div class="turn-refit-choices">
         <fieldset>
-          <legend>Module</legend>
+          <legend>Start one job</legend>
           <ul>
             <li>
               <label>
                 <input
                   type="radio"
-                  name="refit-module"
+                  name="refit-job"
                   checked={props.plan === null}
                   onChange={() => chooseModule(null)}
                 />{" "}
-                No refit
+                No new job
               </label>
             </li>
-            <For each={MODULE_KINDS}>
-              {(module) => {
-                const reason = moduleRefusal(incoming, module);
-                const isOffered = reason === null && hasEmptyBay;
+            <For each={offlineRooms}>
+              {(roomId) => {
+                const reason = repairRefusal(incoming, roomId);
+                const isOffered = reason === null;
 
                 return (
                   <li>
                     <label class={{ "is-refused": !isOffered }}>
                       <input
                         type="radio"
-                        name="refit-module"
-                        checked={props.plan?.module === module}
+                        name="refit-job"
+                        checked={chosenRoom() === roomId}
+                        disabled={!isOffered}
+                        aria-describedby={stallNote()}
+                        onChange={() => props.onPlan({ roomId })}
+                      />{" "}
+                      Repair {ROOM_NAMES[roomId]} · {REPAIR.feedstockCost} feedstock ·{" "}
+                      {workAmount(REPAIR.work)}
+                      <Show when={repairNote(roomId, props.isLastTurn)}>
+                        {(note) => <> · {note()}</>}
+                      </Show>
+                      <Show when={reason}>{(text) => <> · {text()}</>}</Show>
+                    </label>
+                  </li>
+                );
+              }}
+            </For>
+            <For each={MODULE_KINDS}>
+              {(module) => {
+                const reason = moduleJobRefusal(incoming, module);
+                const isOffered = reason === null;
+
+                return (
+                  <li>
+                    <label class={{ "is-refused": !isOffered }}>
+                      <input
+                        type="radio"
+                        name="refit-job"
+                        checked={chosenModule() === module}
                         disabled={!isOffered}
                         aria-describedby={stallNote()}
                         onChange={() => chooseModule(module)}
@@ -189,9 +296,10 @@ export function RefitPanel(props: RefitPanelProps) {
           </ul>
         </fieldset>
 
-        <Show when={hasEmptyBay}>
+        {/* Only a module goes into a bay; the preferred bay is kept meanwhile. */}
+        <Show when={hasEmptyBay && chosenModule() !== undefined}>
           <fieldset>
-            <legend>Into</legend>
+            <legend>Module into</legend>
             <ul>
               <For each={emptyBays}>
                 {(bayId) => (
@@ -214,11 +322,12 @@ export function RefitPanel(props: RefitPanelProps) {
       </div>
       <p class="turn-warning" role="status">
         <Show when={props.plan !== null && !canBuild()}>
-          If you let twenty years pass, this refit spends its feedstock and waits for an engineer.
+          If you let twenty years pass, this job spends its feedstock and waits for an engineer.
         </Show>
       </p>
       <p class="turn-note">
-        The feedstock is spent when the years pass. The crew build the refit nearest done first.
+        The feedstock is spent when the years pass. The crew work first on the job with the least
+        work left; a room repair goes first on a tie.
       </p>
     </section>
   );
@@ -228,15 +337,17 @@ type RefitReportProps = {
   refits: readonly RefitProgress[];
   // What the crew could build this turn (TurnOutcome.capacity).
   capacity: number;
+  // The turn that reaches the star: no later turn gains what was finished.
+  isLastTurn: boolean;
 };
 
 export function RefitReport(props: RefitReportProps) {
   return (
     <Show when={props.refits.length > 0}>
-      <h2>Refits</h2>
+      <h2>Work</h2>
       <ul>
         <For each={props.refits}>
-          {(refit) => <li>{describeProgress(refit, props.capacity)}</li>}
+          {(refit) => <li>{describeProgress(refit, props.capacity, props.isLastTurn)}</li>}
         </For>
       </ul>
     </Show>
@@ -260,7 +371,7 @@ export function describePace(ship: Ship): string {
   const capacity = buildCapacity(ship.crew);
 
   if (capacity === 0) {
-    return "Nobody aboard knows engineering: refits stall.";
+    return "Nobody aboard knows engineering: work stalls.";
   }
 
   const parts: string[] = [];
@@ -275,14 +386,77 @@ export function describePace(ship: Ship): string {
     parts.push(`${engineers.others} other ${plural(engineers.others, "engineer", "engineers")}`);
   }
 
-  return `${parts.join(" and ")}: ${capacity} of a refit a turn.`;
+  return `${parts.join(" and ")}: ${workAmount(capacity)} a turn.`;
 }
 
-function describeProgress(refit: RefitProgress, capacity: number): string {
+// Work in a module's measure (a module is 1).
+function workAmount(work: number): string {
+  if (work === 1) {
+    return "a module's work";
+  }
+
+  if (work === 0.5) {
+    return "half a module's work";
+  }
+
+  if (work === 0.25) {
+    return "a quarter of a module's work";
+  }
+
+  return `${work} modules' work`;
+}
+
+function describeSystems(ship: Ship): string {
+  const damaged: string[] = [];
+
+  if (ship.systems.drive === "damaged") {
+    damaged.push("drive");
+  }
+
+  if (ship.systems.navigation === "damaged") {
+    damaged.push("navigation");
+  }
+
+  if (damaged.length === 2) {
+    return "The drive and navigation are damaged too; they can't be repaired yet.";
+  }
+
+  return `The ${damaged.join("")} is damaged too; it can't be repaired yet.`;
+}
+
+// What a repair gives every later turn, shown where it is chosen. None on the
+// last turn, since no turn follows.
+export function repairNote(roomId: RoomId, isLastTurn: boolean): string | null {
+  if (isLastTurn) {
+    return null;
+  }
+
+  if (roomId === "archive") {
+    return "lets the archive restore one corrupted record a turn, from the turn after it is repaired";
+  }
+
+  const places = DECK.rooms[roomId].lifeSupport;
+
+  if (places === 0) {
+    return null;
+  }
+
+  return `+${places} life support places, from the turn after it is repaired`;
+}
+
+export function describeProgress(
+  refit: RefitProgress,
+  capacity: number,
+  isLastTurn = false,
+): string {
+  if ("roomId" in refit) {
+    return describeRepair(refit, refit.roomId, capacity, isLastTurn);
+  }
+
   const module = MODULE_NAMES[refit.module];
   const where = BAY_NUMBERS[refit.bayId];
 
-  if (refit.progress >= 1) {
+  if (refit.progress >= refit.work) {
     return `The crew finished the ${module} in ${where}.`;
   }
 
@@ -291,10 +465,56 @@ function describeProgress(refit: RefitProgress, capacity: number): string {
   }
 
   if (capacity > 0) {
-    return `The ${module} in ${where} waited: the crew spent the years on another refit.`;
+    return `The ${module} in ${where} waited: the crew spent the years on other work.`;
   }
 
   return `The ${module} refit in ${where} stalled: there were no engineers aboard when the turn began.`;
+}
+
+function describeRepair(
+  refit: RefitProgress,
+  roomId: RoomId,
+  capacity: number,
+  isLastTurn: boolean,
+): string {
+  const room = ROOM_NAMES[roomId];
+
+  if (refit.progress >= refit.work) {
+    const places = DECK.rooms[roomId].lifeSupport;
+
+    if (isLastTurn) {
+      return `The crew repaired ${room}.`;
+    }
+
+    if (roomId === "archive") {
+      return "The crew repaired the archive: from the next turn it can restore one corrupted record a turn.";
+    }
+
+    if (places > 0) {
+      return `The crew repaired ${room}: +${places} life support places from the next turn.`;
+    }
+
+    return `The crew repaired ${room}.`;
+  }
+
+  if (refit.gained > 0) {
+    return `The repair of ${room} is ${share(refit.progress / refit.work)} done.`;
+  }
+
+  if (capacity > 0) {
+    return `The repair of ${room} waited: the crew spent the years on other work.`;
+  }
+
+  return `The repair of ${room} stalled: there were no engineers aboard when the turn began.`;
+}
+
+// A share of a job done, in words where it is a plain fraction.
+function share(fraction: number): string {
+  if (fraction === 0.5) {
+    return "half";
+  }
+
+  return percent(fraction);
 }
 
 function percent(progress: number): string {

@@ -1,10 +1,12 @@
 import { AIR_RESERVE_CAPACITY } from "./air";
+import type { ArchiveRecordId } from "./archive-records";
 import { eachBay, type Bay, type BayId } from "./bays";
 import { createCryoBank, type CryoBank } from "./cryo";
 import { eachDoor, eachRoom, type DoorId, type RoomId } from "./deck";
 import type { TargetKind } from "./expedition";
 import { GENE_POOL_START } from "./gene-pool";
 import { nextFloat, nextInt, pick, toSeed, type RngSource } from "./rng";
+import { onlineRooms, type RoomCondition, type SystemCondition, type SystemId } from "./rooms";
 import { VOYAGE_DISTANCE } from "./voyage";
 
 // The design doc's curriculum subjects; slice 4 teaches the same list.
@@ -49,6 +51,14 @@ export type Ship = {
   // How varied the crew's lineage is, 0 to 100 (gene-pool.ts): only createShip
   // and a generation turn's births write it.
   genePool: number;
+  // What the ray broke (rooms.ts, ray.ts). Rooms are repaired in a generation
+  // turn; a watch only reads them.
+  roomCondition: Record<RoomId, RoomCondition>;
+  // Only the ray writes these so far.
+  systems: Record<SystemId, SystemCondition>;
+  // Archive records the ray corrupted, in archive order: never held, so they
+  // don't decay, teach or score until a generation turn restores one.
+  corrupted: ArchiveRecordId[];
   // The next person gets `crew-${nextCrewNumber}`; ids are never reused.
   nextCrewNumber: number;
   resources: Resources;
@@ -126,6 +136,9 @@ export function createShip(seed: number): Ship {
     crew,
     cryo,
     genePool: GENE_POOL_START,
+    roomCondition: onlineRooms(),
+    systems: { drive: "working", navigation: "working" },
+    corrupted: [],
     nextCrewNumber: STARTING_CREW + 1,
     resources: {
       fuel: 10_000,

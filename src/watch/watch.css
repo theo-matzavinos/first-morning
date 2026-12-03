@@ -43,6 +43,11 @@
   letter-spacing: 0.04em;
 }
 
+/* It takes focus on mount only to hold the keyboard's place. */
+.hud-title:focus {
+  outline: none;
+}
+
 .hud-heading {
   margin: 16px 0 6px;
   font-size: 14px;
@@ -121,6 +126,14 @@
 
 .hud button:disabled {
   opacity: 0.45;
+  cursor: default;
+}
+
+/* A room out of order: inert but focusable, and its reason must stay legible,
+   so it dims through colour, not opacity. */
+.hud button[aria-disabled="true"] {
+  border-color: var(--line);
+  color: var(--text-dim);
   cursor: default;
 }
 

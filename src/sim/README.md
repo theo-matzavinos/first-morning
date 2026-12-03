@@ -15,7 +15,8 @@ import {
   TICKS_PER_SECOND,
 } from "../sim";
 
-const ship = createShip(seed); // 10 crew, full tanks, every door open, every room powered
+const ship = createShip(seed); // undamaged: 10 crew, full tanks, every door open, every room powered and online
+// A run opens on afterTheRay(createShip(seed), seed) instead (# The ray).
 let watch = startWatch(ship, seed); // one breach at a seeded room and time (30–90 s in), or an expedition if ship.expedition is set
 
 watch = issue(watch, { type: "toggleDoor", doorId: "galley-hydroponics" }); // a click: applies now, also while paused
@@ -32,7 +33,29 @@ if (canEndWatch(watch)) {
 - `watch.failure` is `air-out` (the air reserve is empty) or `crew-dead`; a failed watch no longer changes.
 - `DECK` holds the fixed layout in deck tile coordinates: room rectangles and door points.
 - A `Ship` carries living crew (stable `crew-<n>` ids from `nextCrewNumber`), resources, room power, door settings, a sealed but unpatched breach, its bays and their power switches, the target chosen for the next watch (`expedition`), whether a probe's record came home (`recoveredRecord`) into the next watch, and the cryo bank (`cryo`: five seeded sleepers, `sleeper-1` to `sleeper-5`, and 40 embryos; src/sim/cryo.ts), rolled after the crew so the crew's draws are unchanged. A watch copies the bank as `watch.cryo`, never changes it, and `endWatch` hands it back; the generation turn wakes sleepers and thaws embryos (src/generation/README.md # The cryo bank). The deck draws it as the cryo vault south of the bays, outside the room network like a module (docs/adr/0002): no door, air, power or breach.
-- Resources are fuel, food, water, the air reserve and feedstock. Feedstock starts at 0; only EVA crew landing a haul change it in a watch (refits spend it in the turn).
+- Resources are fuel, food, water, the air reserve and feedstock. Feedstock starts at 0 on an undamaged ship and at the ray's 40 salvaged in a run; only EVA crew landing a haul change it in a watch (refits and room repairs spend it in the turn).
+
+## The ray
+
+```ts
+import { afterTheRay, canSwitchRoom, createShip, RAY, REPAIR_WORK, startWatch } from "../sim";
+
+const ship = afterTheRay(createShip(seed), seed); // what startRun opens every run on
+ship.crew.length; // 5: the first five rolled (crew-1 to crew-5); the cryo bank is createShip's
+ship.resources.feedstock; // 40 salvaged
+ship.roomCondition.medbay; // { status: "offline" }; hydroponics and archive too, the rest { status: "online" }
+ship.systems; // { drive: "damaged", navigation: "damaged" }: only marked; their repair and effects come later
+ship.corrupted; // three of ARCHIVE_RECORDS, in archive order, from a stream salted off the seed
+
+const watch = startWatch(ship, watchSeed);
+watch.rooms.medbay.powered; // false, whatever ship.roomPower says
+canSwitchRoom(watch, "medbay"); // false: toggleRoomPower returns the same watch
+```
+
+- `RAY` holds the numbers (5 awake, the three offline rooms, 40 salvage, 3 corrupted). The corrupted records come from their own stream, so the opening crew and bank are the undamaged ship's first rolls and every watch and turn seed is unchanged. The draws within them still differ: five crew draw fewer placements and needs in a watch, and the years roll fewer deaths and lessons.
+- `RoomCondition` (src/sim/rooms.ts) is `online`, `offline` or `repairing` with `progress` (work done, up to `REPAIR_WORK`, 0.5). A room that isn't online is unpowered all watch, as if switched off for good: it holds and passes air, crew cross and flee through it, it can be breached and patched, but it gets no life-support top-up, serves no work, meal or sleep, and the hydroponics room grows nothing. A watch copies `roomCondition`, `systems` and `corrupted` and never changes them; `endWatch` hands them back. The generation turn repairs rooms (src/generation/README.md # Refits) and restores records (docs/adr/0008-corrupted-records-wait-outside-the-archive.md).
+- `ArchiveRecordId` and `ARCHIVE_RECORDS` live here (src/sim/archive-records.ts), since the ship carries the corrupted ones; the held archive is the generation turn's.
+- `parity.test.ts` strips the three keys, so breach watches on an undamaged ship replay as before.
 
 ## The voyage
 
@@ -142,7 +165,7 @@ isModulePowered(watch, "bay-1"); // switchable, switched on, and the reactor has
 ```
 
 - `createShip` gives three empty bays. The generation turn owns `Ship.bays`: `passGeneration` plans refits, advances their progress from 0 to 1 and finishes them (src/generation/README.md). A watch copies it as `watch.bays`, never changes it, and `endWatch` hands it back.
-- `lifeSupportCapacity(bays)`: how many can be awake, for the generation turn's wakes and births: the rooms' 11 places plus 3 for a built hydroponics bay and 2 for a built air scrubber, whatever their switches say. The watch's air and power rules don't read it.
+- `lifeSupportCapacity(ship)` (its `bays` and `roomCondition`): how many can be awake, for the generation turn's wakes and births: the online rooms' places (11 with every room online, 7 at the ray's opening) plus 3 for a built hydroponics bay and 2 for a built air scrubber, whatever their switches say. An offline or repairing room gives none; `lifeSupportParts(ship).offline` names the ones that would. The watch's air and power rules don't read it.
 - Modules are sealed fittings, not rooms in the watch (docs/adr/0002): no door, no air, no breach, and crew never enter a bay. `DECK`, `RoomId` and `DoorId` are unchanged; EVA crew leave through the airlock, not a bay.
 - While it is switched on and the reactor has fuel, a built hydroponics bay turns up to 0.05 water a second (what the hydroponics room leaves) into as much food and a built air scrubber refills the air reserve 0.3 a second, up to its 1 200 capacity, before the reserve's leak. Both burn fuel for their draw, which `powerDraw` includes. The school and archive vault draw nothing and do nothing in the watch; their effects belong to the generation turn. Empty and refitting bays do nothing.
 - A built hydroponics bay or air scrubber has a power switch, held like a room's: `ship.modulePower` starts on, `startWatch` copies it to `watch.modulePower`, `toggleModulePower` flips it at once (also while paused or out of fuel), `endWatch` hands back the latest, and the generation turn switches every module back on. An empty or refitting bay, a school and an archive vault have no switch: the command returns the same watch. The reactor room's power button still switches only the reactor room.

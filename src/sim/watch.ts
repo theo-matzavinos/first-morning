@@ -1,4 +1,5 @@
 import type { Bay, BayId } from "./bays";
+import type { ArchiveRecordId } from "./archive-records";
 import { isBreachResolved } from "./breach";
 import { clone } from "./clone";
 import type { CryoBank } from "./cryo";
@@ -8,6 +9,7 @@ import { dockedDrones, type Drone } from "./drones";
 import { isOutside, startExpedition, type Eva, type Expedition } from "./expedition";
 import { checkFailure } from "./failure";
 import { nextFloat, nextInt, pick, toSeed, type RngSource } from "./rng";
+import { isOnline, type RoomCondition, type SystemCondition, type SystemId } from "./rooms";
 import type { Person, Resources, Ship } from "./ship";
 import { TICKS_PER_SECOND } from "./step";
 
@@ -73,6 +75,12 @@ export type Watch = {
   cryo: CryoBank;
   // Copied from the Ship and handed back unchanged: only births move it.
   genePool: number;
+  // Copied from the Ship and handed back unchanged: an offline or repairing
+  // room stays unpowered all watch (rooms.ts); only a generation turn repairs.
+  roomCondition: Record<RoomId, RoomCondition>;
+  // Carried for the generation turn; nothing in a watch reads them.
+  systems: Record<SystemId, SystemCondition>;
+  corrupted: ArchiveRecordId[];
   failure: Failure | null;
 };
 
@@ -89,7 +97,7 @@ export function startWatch(ship: Ship, seed: number): Watch {
   const normalisedSeed = toSeed(seed);
   const source: RngSource = { rng: normalisedSeed };
   const rooms = eachRoom((roomId) => ({
-    powered: carried.roomPower[roomId],
+    powered: carried.roomPower[roomId] && isOnline(carried.roomCondition[roomId]),
     air: roomArea(roomId),
   }));
 
@@ -164,6 +172,9 @@ export function startWatch(ship: Ship, seed: number): Watch {
     distance: carried.distance,
     cryo: carried.cryo,
     genePool: carried.genePool,
+    roomCondition: carried.roomCondition,
+    systems: carried.systems,
+    corrupted: carried.corrupted,
     failure: null,
   };
 
@@ -226,5 +237,8 @@ export function endWatch(watch: Watch): Ship {
     distance: watch.distance,
     cryo: watch.cryo,
     genePool: watch.genePool,
+    roomCondition: watch.roomCondition,
+    systems: watch.systems,
+    corrupted: watch.corrupted,
   });
 }

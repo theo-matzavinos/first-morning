@@ -558,7 +558,7 @@ describe("passGeneration", () => {
 
     expect(outcome.capacity).toBe(0.5);
     expect(outcome.refits).toEqual([
-      { bayId: "bay-2", module: "school", progress: 1, gained: 0.5 },
+      { bayId: "bay-2", module: "school", progress: 1, work: 1, gained: 0.5 },
     ]);
     expect(outcome.ship.bays).toEqual({
       "bay-1": { status: "built", module: "air-scrubber" },

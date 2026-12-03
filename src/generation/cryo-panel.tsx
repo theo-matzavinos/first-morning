@@ -47,7 +47,7 @@ type CryoPanelProps = {
 // never is.
 export function CryoPanel(props: CryoPanelProps) {
   const lines = () => cryoLines(props.ship, props.wake.length, props.crewTarget, props.birthSource);
-  const capacity = () => lifeSupportParts(props.ship.bays).total;
+  const capacity = () => lifeSupportParts(props.ship).total;
   const isApproach = () => birthControl(props.ship) === "approach";
   const sources = () =>
     birthSourceLines(props.ship, props.crewTarget, props.ship.crew.length + props.wake.length);
@@ -354,7 +354,7 @@ export function canWake(ship: Ship): boolean {
 // How many sleepers can wake into this crew: those banked, up to the places
 // life support has free.
 export function wakeableCount(ship: Ship): number {
-  const places = lifeSupportParts(ship.bays).total - ship.crew.length;
+  const places = lifeSupportParts(ship).total - ship.crew.length;
 
   return Math.max(0, Math.min(ship.cryo.sleepers.length, places));
 }
@@ -389,9 +389,20 @@ export function cryoLines(
   crewTarget: number,
   source: BirthSource,
 ): CryoLines {
-  const parts = lifeSupportParts(ship.bays);
+  const parts = lifeSupportParts(ship);
   const awake = ship.crew.length + waking;
   const sources = [`rooms ${parts.rooms}`];
+  const offline: string[] = [];
+
+  for (const { room } of parts.offline) {
+    offline.push(room);
+  }
+
+  // Rooms out of order give no places until repaired, so say which.
+  if (offline.length > 0) {
+    sources.push(`${andList(offline)} offline`);
+  }
+
   let counts = `Life support: ${awake} of ${parts.total} places`;
 
   for (const { module, places } of parts.modules) {
@@ -586,4 +597,12 @@ function ariaBoolean(value: boolean): "true" | "false" {
   }
 
   return "false";
+}
+
+function andList(items: readonly string[]): string {
+  if (items.length <= 1) {
+    return items.join("");
+  }
+
+  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }

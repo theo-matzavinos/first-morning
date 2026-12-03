@@ -1,5 +1,6 @@
 // The watch simulation: pure TypeScript, no DOM, seeded and deterministic.
 
+export { ARCHIVE_RECORDS, type ArchiveRecordId } from "./archive-records";
 export { BAY_IDS, BAYS, eachBay, type Bay, type BayId, type BayLayout } from "./bays";
 export { breachStatus, isBreachResolved, type BreachStatus } from "./breach";
 export { issue, type Command } from "./commands";
@@ -13,7 +14,15 @@ export {
   type Sleeper,
   type SleeperId,
 } from "./cryo";
-export { DECK, doorsOf, type DoorId, type DoorLayout, type RoomId, type RoomLayout } from "./deck";
+export {
+  DECK,
+  doorsOf,
+  ROOM_IDS,
+  type DoorId,
+  type DoorLayout,
+  type RoomId,
+  type RoomLayout,
+} from "./deck";
 export {
   canCoverTeam,
   canDispatchDrone,
@@ -47,7 +56,12 @@ export {
   type TargetSpec,
 } from "./expedition";
 export { GENE_POOL_MAX, GENE_POOL_START } from "./gene-pool";
-export { lifeSupportCapacity, lifeSupportParts, type LifeSupportParts } from "./life-support";
+export {
+  lifeSupportCapacity,
+  lifeSupportParts,
+  type LifeSupportParts,
+  type LifeSupportSource,
+} from "./life-support";
 export {
   canSwitchModule,
   isModulePowered,
@@ -57,6 +71,16 @@ export {
   type ModuleSpec,
 } from "./modules";
 export { isRoomPowered, powerDraw } from "./power";
+export { afterTheRay, RAY } from "./ray";
+export {
+  canSwitchRoom,
+  isOnline,
+  onlineRooms,
+  REPAIR_WORK,
+  type RoomCondition,
+  type SystemCondition,
+  type SystemId,
+} from "./rooms";
 export {
   createShip,
   SKILLS,

@@ -1,9 +1,33 @@
 import { describe, expect, test } from "vitest";
 
-import { createShip, type Person, type Ship, type Skill } from "../sim";
-import { FULL_ARCHIVE, keepCount, type Archive, type ArchiveRecordId } from "./archive";
+import {
+  afterTheRay,
+  createShip,
+  lifeSupportCapacity,
+  startWatch,
+  type Person,
+  type RoomId,
+  type Ship,
+  type Skill,
+} from "../sim";
+import {
+  FULL_ARCHIVE,
+  keepCount,
+  openingArchive,
+  type Archive,
+  type ArchiveRecordId,
+} from "./archive";
+import { crewTargetRefusal } from "./cryo";
 import { evenCurriculum, type Curriculum } from "./curriculum";
-import { buildCapacity, buildRefits, countEngineers, moduleRefusal, refitRefusal } from "./refit";
+import {
+  buildCapacity,
+  buildRefits,
+  countEngineers,
+  moduleRefusal,
+  refitRefusal,
+  REPAIR,
+} from "./refit";
+import { describeProgress } from "./refit-panel";
 import { passGeneration, type TurnChoices } from "./turn";
 
 const KEEP_THREE: ArchiveRecordId[] = ["manual:engineering", "manual:medicine", "earth-culture"];
@@ -79,7 +103,7 @@ describe("planning a refit", () => {
       progress: 0.5,
     });
     expect(outcome.refits).toEqual([
-      { bayId: "bay-2", module: "air-scrubber", progress: 0.5, gained: 0.5 },
+      { bayId: "bay-2", module: "air-scrubber", progress: 0.5, work: 1, gained: 0.5 },
     ]);
     expect(outcome.capacity).toBe(0.5);
 
@@ -160,7 +184,7 @@ describe("building over the turn", () => {
 
     expect(outcome.ship.bays["bay-1"]).toEqual({ status: "built", module: "hydroponics-bay" });
     expect(outcome.refits).toEqual([
-      { bayId: "bay-1", module: "hydroponics-bay", progress: 1, gained: 1 },
+      { bayId: "bay-1", module: "hydroponics-bay", progress: 1, work: 1, gained: 1 },
     ]);
   });
 
@@ -174,7 +198,9 @@ describe("building over the turn", () => {
     );
 
     expect(first.capacity).toBe(0);
-    expect(first.refits).toEqual([{ bayId: "bay-1", module: "school", progress: 0, gained: 0 }]);
+    expect(first.refits).toEqual([
+      { bayId: "bay-1", module: "school", progress: 0, work: 1, gained: 0 },
+    ]);
     expect(first.ship.resources.feedstock).toBe(140);
 
     const stalled = { ...first.ship, crew: start.crew };
@@ -215,7 +241,9 @@ describe("building over the turn", () => {
     );
 
     expect(second.capacity).toBe(0);
-    expect(second.refits).toEqual([{ bayId: "bay-1", module: "school", progress: 0.5, gained: 0 }]);
+    expect(second.refits).toEqual([
+      { bayId: "bay-1", module: "school", progress: 0.5, work: 1, gained: 0 },
+    ]);
   });
 
   test("the refit nearest done gets the work first; equal progress goes in bay order", () => {
@@ -228,9 +256,9 @@ describe("building over the turn", () => {
 
     // 0.25 finishes the scrubber; the new school in bay 1 beats the vault at 0.
     expect(queued.refits).toEqual([
-      { bayId: "bay-1", module: "school", progress: 0.5, gained: 0.5 },
-      { bayId: "bay-2", module: "air-scrubber", progress: 1, gained: 0.25 },
-      { bayId: "bay-3", module: "archive-vault", progress: 0, gained: 0 },
+      { bayId: "bay-1", module: "school", progress: 0.5, work: 1, gained: 0.5 },
+      { bayId: "bay-2", module: "air-scrubber", progress: 1, work: 1, gained: 0.25 },
+      { bayId: "bay-3", module: "archive-vault", progress: 0, work: 1, gained: 0 },
     ]);
     expect(queued.bays["bay-2"]).toEqual({ status: "built", module: "air-scrubber" });
     expect(queued.feedstock).toBe(140);
@@ -275,9 +303,184 @@ describe("building over the turn", () => {
 
     expect(outcome.capacity).toBe(0.5);
     expect(outcome.refits).toEqual([
-      { bayId: "bay-1", module: "school", progress: 0, gained: 0 },
-      { bayId: "bay-2", module: "air-scrubber", progress: 1, gained: 0.5 },
+      { bayId: "bay-1", module: "school", progress: 0, work: 1, gained: 0 },
+      { bayId: "bay-2", module: "air-scrubber", progress: 1, work: 1, gained: 0.5 },
     ]);
+  });
+});
+
+// The rooms the ray leaves offline, on the test ship.
+function afterRay(
+  base: Ship,
+  rooms: readonly RoomId[] = ["hydroponics", "medbay", "archive"],
+): Ship {
+  const roomCondition = { ...base.roomCondition };
+
+  for (const roomId of rooms) {
+    roomCondition[roomId] = { status: "offline" };
+  }
+
+  return { ...base, roomCondition };
+}
+
+describe("room repairs", () => {
+  test("20 feedstock and half a module's work", () => {
+    expect(REPAIR).toEqual({ feedstockCost: 20, work: 0.5 });
+  });
+
+  test("only an offline room, with 20 feedstock; full bays don't matter", () => {
+    const full: Partial<Ship["bays"]> = {
+      "bay-1": { status: "built", module: "school" },
+      "bay-2": { status: "refitting", module: "air-scrubber", progress: 0.25 },
+      "bay-3": { status: "built", module: "archive-vault" },
+    };
+    const damaged = afterRay(ship({ feedstock: 20, bays: full }));
+    const repairing: Ship = {
+      ...damaged,
+      roomCondition: { ...damaged.roomCondition, medbay: { status: "repairing", progress: 0 } },
+    };
+
+    expect(refitRefusal(damaged, { roomId: "medbay" })).toBeNull();
+    expect(refitRefusal(damaged, { roomId: "galley" })).toBe("the galley isn't offline");
+    expect(refitRefusal(repairing, { roomId: "medbay" })).toBe("the medbay isn't offline");
+    expect(refitRefusal(afterRay(ship({ feedstock: 19 })), { roomId: "medbay" })).toBe(
+      "needs 20 feedstock",
+    );
+    expect(() =>
+      passGeneration(
+        afterRay(ship({ feedstock: 19 })),
+        FULL_ARCHIVE,
+        choices({ roomId: "medbay" }),
+        1,
+      ),
+    ).toThrow("can't repair the medbay: needs 20 feedstock");
+  });
+
+  test("one journeyman repairs a room in the turn it is planned, charged once; it is online from the next watch", () => {
+    const damaged = afterRay(ship({ feedstock: 40 }));
+    const outcome = passGeneration(damaged, FULL_ARCHIVE, choices({ roomId: "medbay" }), 1);
+
+    expect(outcome.capacity).toBe(0.5);
+    expect(outcome.refits).toEqual([{ roomId: "medbay", progress: 0.5, work: 0.5, gained: 0.5 }]);
+    expect(outcome.ship.resources.feedstock).toBe(20);
+    expect(outcome.ship.roomCondition.medbay).toEqual({ status: "online" });
+    expect(outcome.ship.roomCondition.hydroponics).toEqual({ status: "offline" });
+
+    const watch = startWatch(outcome.ship, 7);
+
+    expect(watch.rooms.medbay.powered).toBe(true);
+    expect(watch.rooms.hydroponics.powered).toBe(false);
+
+    const next = passGeneration(outcome.ship, FULL_ARCHIVE, choices(null), 2);
+
+    expect(next.ship.resources.feedstock).toBe(20);
+    expect(next.refits).toEqual([]);
+  });
+
+  test("the repaired room's places count from the next turn, not the one it is repaired in", () => {
+    const damaged = afterRay(ship({ feedstock: 40 }));
+    const plan = choices({ roomId: "medbay" });
+
+    expect(lifeSupportCapacity(damaged)).toBe(7);
+    expect(() => passGeneration(damaged, FULL_ARCHIVE, { ...plan, crewTarget: 8 }, 1)).toThrow(
+      "from 0 to 7",
+    );
+
+    const outcome = passGeneration(damaged, FULL_ARCHIVE, { ...plan, crewTarget: 7 }, 1);
+
+    expect(outcome.ship.roomCondition.medbay).toEqual({ status: "online" });
+    expect(lifeSupportCapacity(outcome.ship)).toBe(9);
+    expect(crewTargetRefusal(outcome.ship, 8)).toBeNull();
+    expect(() =>
+      passGeneration(
+        outcome.ship,
+        outcome.archive,
+        {
+          ...choices(null, outcome.archive.slice(0, keepCount(outcome.archive, outcome.ship.bays))),
+          crewTarget: 8,
+        },
+        2,
+      ),
+    ).not.toThrow();
+  });
+
+  test("a fresh repair ties a half-built module and goes first; a module with less left beats it", () => {
+    const halfBuilt = afterRay(
+      ship({ bays: { "bay-2": { status: "refitting", module: "air-scrubber", progress: 0.5 } } }),
+    );
+    const tie = buildRefits(halfBuilt, { roomId: "medbay" }, 0.5);
+
+    expect(tie.refits).toEqual([
+      { roomId: "medbay", progress: 0.5, work: 0.5, gained: 0.5 },
+      { bayId: "bay-2", module: "air-scrubber", progress: 0.5, work: 1, gained: 0 },
+    ]);
+    expect(tie.roomCondition.medbay).toEqual({ status: "online" });
+    expect(describeProgress(tie.refits[0]!, 0.5)).toBe(
+      "The crew repaired the medbay: +2 life support places from the next turn.",
+    );
+    // On the turn that reaches the star no later turn gains the places.
+    expect(describeProgress(tie.refits[0]!, 0.5, true)).toBe("The crew repaired the medbay.");
+
+    const nearlyBuilt = afterRay(
+      ship({ bays: { "bay-2": { status: "refitting", module: "air-scrubber", progress: 0.75 } } }),
+    );
+    const behind = buildRefits(nearlyBuilt, { roomId: "medbay" }, 0.5);
+
+    expect(behind.refits).toEqual([
+      { roomId: "medbay", progress: 0.25, work: 0.5, gained: 0.25 },
+      { bayId: "bay-2", module: "air-scrubber", progress: 1, work: 1, gained: 0.25 },
+    ]);
+    expect(behind.roomCondition.medbay).toEqual({ status: "repairing", progress: 0.25 });
+    expect(describeProgress(behind.refits[0]!, 0.5)).toBe("The repair of the medbay is half done.");
+  });
+
+  test("a paid repair with no engineer waits, then resumes once the engineering sleeper wakes", () => {
+    const opening = afterTheRay(createShip(1), 1);
+    const engineer = opening.cryo.sleepers.find((sleeper) => sleeper.skill.kind === "engineering");
+
+    if (engineer === undefined) {
+      throw new Error("the bank always holds an engineer");
+    }
+
+    const noEngineers: Ship = {
+      ...opening,
+      crew: opening.crew.map((member) => ({ ...member, skill: null })),
+    };
+    const archive = openingArchive(opening);
+    // No births, so the next turn has a place for the sleeper.
+    const stalled = passGeneration(
+      noEngineers,
+      archive,
+      {
+        ...choices({ roomId: "hydroponics" }, archive.slice(0, keepCount(archive, opening.bays))),
+        crewTarget: 0,
+      },
+      1,
+    );
+
+    expect(stalled.capacity).toBe(0);
+    expect(stalled.ship.resources.feedstock).toBe(opening.resources.feedstock - 20);
+    expect(stalled.ship.roomCondition.hydroponics).toEqual({ status: "repairing", progress: 0 });
+    expect(describeProgress(stalled.refits[0]!, 0)).toBe(
+      "The repair of hydroponics stalled: there were no engineers aboard when the turn began.",
+    );
+    expect(startWatch(stalled.ship, 7).rooms.hydroponics.powered).toBe(false);
+
+    const held = stalled.archive;
+    const resumed = passGeneration(
+      stalled.ship,
+      held,
+      { ...choices(null, held.slice(0, keepCount(held, stalled.ship.bays))), wake: [engineer.id] },
+      2,
+    );
+
+    // The bank's engineer is a journeyman: half a module's work, the whole repair.
+    expect(resumed.capacity).toBe(0.5);
+    expect(resumed.refits).toEqual([
+      { roomId: "hydroponics", progress: 0.5, work: 0.5, gained: 0.5 },
+    ]);
+    expect(resumed.ship.roomCondition.hydroponics).toEqual({ status: "online" });
+    expect(resumed.ship.resources.feedstock).toBe(stalled.ship.resources.feedstock);
   });
 });
 
