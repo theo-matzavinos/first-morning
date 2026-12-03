@@ -2,8 +2,10 @@
 
 export { FULL_ARCHIVE, keepCount, type Archive, type ArchiveRecordId } from "./archive";
 export {
+  birthSourceRefusal,
   crewTargetRefusal,
   DEFAULT_CREW_TARGET,
+  defaultBirthSource,
   defaultCrewTarget,
   wakeRefusal,
   wakeSleepers,
@@ -11,6 +13,18 @@ export {
 export { CURRICULUM_POINTS, evenCurriculum, type Curriculum } from "./curriculum";
 export { expeditionOffers, expeditionRefusal, recoverRecord, type Recovery } from "./expedition";
 export { fuelAfterTurn, YEARS_FUEL_PER_DRAW, yearsBurn } from "./fuel";
+export {
+  childhoodDeathOdds,
+  GENE_POOL_FAILING,
+  GENE_POOL_NARROW,
+  GENE_POOL_STEP,
+  genePoolAfter,
+  genePoolTier,
+  NATURAL_PARENTS,
+  naturalBirthsKeepingHealthy,
+  type BirthSource,
+  type GenePoolTier,
+} from "./gene-pool";
 export { GenerationTurn } from "./generation-turn";
 export {
   buildCapacity,

@@ -5,13 +5,16 @@ import { FULL_ARCHIVE, type ArchiveRecordId } from "./archive";
 import {
   birthControl,
   birthsLine,
+  birthSourceLines,
   cryoLines,
   noApprenticesReason,
+  stepperNote,
+  wakeableCount,
   wakeBox,
   wokenLines,
 } from "./cryo-panel";
 import { evenCurriculum, type Curriculum } from "./curriculum";
-import { turnLede } from "./generation-turn";
+import { noDeathsLine, turnLede } from "./generation-turn";
 import { describePace, refitsStall } from "./refit-panel";
 import { wakeSleepers } from "./cryo";
 import { skillChanges } from "./teaching";
@@ -64,14 +67,27 @@ function person(id: number, age: number): Person {
   return { id: `crew-${id}`, name: `P${id}`, age, skill: null };
 }
 
+describe("wakeable sleepers", () => {
+  test("counts the banked sleepers, up to life support's free places", () => {
+    const fresh = createShip(15);
+    const lone = { ...fresh, crew: fresh.crew.slice(0, 1) };
+    const full = wakeSleepers(fresh, [fresh.cryo.sleepers[0]?.id ?? "sleeper-1"]);
+
+    expect(wakeableCount(fresh)).toBe(1);
+    expect(wakeableCount(lone)).toBe(fresh.cryo.sleepers.length);
+    expect(wakeableCount(full)).toBe(0);
+    expect(wakeableCount({ ...lone, cryo: { ...lone.cryo, sleepers: [] } })).toBe(0);
+  });
+});
+
 describe("the Cryo bank section", () => {
   test("a first turn: ten awake of eleven, the rooms' places, forty embryos", () => {
-    expect(cryoLines(createShip(15), 0, 10)).toEqual({
+    expect(cryoLines(createShip(15), 0, 10, "embryos")).toEqual({
       lifeSupport: "Life support: 10 of 11 places · rooms 11",
       full: null,
       sleepers:
         "A sleeper wakes before the years pass: they build, age and teach this turn's apprentices, if any are born. Each still frozen at the star: +20.",
-      embryos: "Each birth thaws an embryo · 40 left · each still frozen at the star: +5.",
+      embryos: "Each embryo birth thaws one embryo; each still frozen at the star: +5.",
       lean: null,
     });
   });
@@ -87,25 +103,31 @@ describe("the Cryo bank section", () => {
       },
     };
 
-    expect(cryoLines(fresh, 1, 10)).toMatchObject({
+    expect(cryoLines(fresh, 1, 10, "embryos")).toMatchObject({
       lifeSupport: "Life support: 11 of 11 places · 1 waking · rooms 11",
       full: "Life support is full: no one else can wake.",
     });
-    expect(cryoLines(ship, 2, 10)).toMatchObject({
+    expect(cryoLines(ship, 2, 10, "embryos")).toMatchObject({
       lifeSupport: "Life support: 12 of 14 places · 2 waking · rooms 11 · hydroponics bay +3",
       full: null,
     });
   });
 
-  test("a lean target warns, from seven down; an empty bank says no one can be born", () => {
+  test("a lean target warns, from seven down; the embryo line follows the source", () => {
     const fresh = createShip(15);
     const empty = { ...fresh, cryo: { ...fresh.cryo, embryos: 0 } };
 
-    expect(cryoLines(fresh, 0, 8).lean).toBeNull();
-    expect(cryoLines(fresh, 0, 7).lean).toBe(
+    expect(cryoLines(fresh, 0, 8, "embryos").lean).toBeNull();
+    expect(cryoLines(fresh, 0, 7, "embryos").lean).toBe(
       "A smaller crew keeps more embryos frozen, but one bad watch or turn can leave nobody awake.",
     );
-    expect(cryoLines(empty, 0, 10).embryos).toBe("The embryo bank is empty: no one can be born.");
+    expect(cryoLines(fresh, 0, 7, "natural").lean).toBe(
+      "With a smaller crew, one bad watch or turn can leave nobody awake.",
+    );
+    expect(cryoLines(fresh, 0, 10, "natural").embryos).toBe(
+      "Natural births thaw no embryos; each still frozen at the star: +5.",
+    );
+    expect(cryoLines(empty, 0, 10, "natural").embryos).toBe("No embryos will count at the star.");
   });
 
   test("waking or leaving asleep the only engineer flips the refit pace and stall", () => {
@@ -126,7 +148,7 @@ describe("the Cryo bank section", () => {
   });
 
   test("a staged wake's checkbox stays enabled at full life support, so it can be undone", () => {
-    const full = cryoLines(createShip(15), 1, 10).full;
+    const full = cryoLines(createShip(15), 1, 10, "embryos").full;
 
     expect(full).not.toBeNull();
     expect(wakeBox(true, full)).toEqual({ disabled: false, describedBy: undefined });
@@ -143,56 +165,128 @@ describe("what the turn asks for", () => {
   const fullCrew = wakeSleepers(fresh, [fresh.cryo.sleepers[0]?.id ?? "sleeper-1"]);
   const noSleepers = { ...fresh, cryo: { ...fresh.cryo, sleepers: [] } };
 
-  test("births: a refill stepper only when embryos can be thawed", () => {
+  test("births: a refill stepper except on the approach, an empty bank included", () => {
     expect(birthControl(fresh)).toBe("refill");
     expect(birthControl(approach)).toBe("approach");
-    expect(birthControl(empty)).toBe("empty");
+    expect(birthControl(empty)).toBe("refill");
     expect(birthControl({ ...empty, distance: 0.4 })).toBe("approach");
   });
 
   test("the curriculum gives way when no apprentices can come", () => {
-    expect(noApprenticesReason(fresh, 10)).toBeNull();
-    expect(noApprenticesReason(fresh, 0)).toBe(
+    expect(noApprenticesReason(fresh, 10, "embryos", 10)).toBeNull();
+    expect(noApprenticesReason(fresh, 0, "embryos", 10)).toBe(
       "The refill target is 0, so no one is born and there is no one to teach.",
     );
-    expect(noApprenticesReason(fresh, 1)).toBe(
+    expect(noApprenticesReason(fresh, 1, "natural", 10)).toBe(
       "Anyone who survives already meets a refill target of 1, so no one is born and there is no one to teach.",
     );
-    expect(noApprenticesReason(fresh, 2)).toBeNull();
-    expect(noApprenticesReason(approach, 10)).toBe(
+    expect(noApprenticesReason(fresh, 2, "embryos", 10)).toBeNull();
+    expect(noApprenticesReason(fresh, 2, "natural", 10)).toBe(
+      "Natural births need 2 adults, who already meet a refill target of 2, so no one is born and there is no one to teach.",
+    );
+    expect(noApprenticesReason(fresh, 3, "natural", 2)).toBeNull();
+    expect(noApprenticesReason(fresh, 10, "natural", 1)).toBe(
+      "Natural births need 2 adults, so no one is born and there is no one to teach.",
+    );
+    expect(noApprenticesReason(fresh, 10, "embryos", 1)).toBeNull();
+    expect(noApprenticesReason(approach, 10, "natural", 1)).toBe(
       "No one is born on the approach, so there is no one to teach.",
     );
-    expect(noApprenticesReason(empty, 10)).toBe(
-      "The embryo bank is empty, so no one is born and there is no one to teach.",
+    // An empty bank still brings natural births.
+    expect(noApprenticesReason(empty, 10, "natural", 10)).toBeNull();
+  });
+
+  test("each source option says what it costs and risks this turn", () => {
+    const narrow = { ...fresh, genePool: 32 };
+    const failing = { ...fresh, genePool: 12 };
+
+    expect(birthSourceLines(fresh, 10, 10)).toEqual({
+      embryos: "Thaw embryos · 40 left · +4 each, up to 100 · always healthy",
+      natural: "Natural births · no embryo · −4 each, down to 0 · healthy this turn",
+      embryoRefusal: null,
+      parents: "2 adults must survive the years for natural births.",
+    });
+    // At the bounds the pool can't move further; the risk still shows.
+    expect(birthSourceLines({ ...fresh, genePool: 100 }, 10, 10).embryos).toBe(
+      "Thaw embryos · 40 left · always healthy · the pool is already at 100",
+    );
+    expect(birthSourceLines({ ...fresh, genePool: 0 }, 10, 10).natural).toBe(
+      "Natural births · no embryo · the pool is already at 0 · 3 in 4 die in childhood this turn",
+    );
+    expect(birthSourceLines(narrow, 10, 10).natural).toBe(
+      "Natural births · no embryo · −4 each, down to 0 · 1 in 2 die in childhood this turn",
+    );
+    expect(birthSourceLines(failing, 10, 10).natural).toBe(
+      "Natural births · no embryo · −4 each, down to 0 · 3 in 4 die in childhood this turn",
+    );
+    expect(birthSourceLines(fresh, 10, 2).parents).toBe(
+      "Every adult awake must survive the years for natural births.",
+    );
+    // No natural births at target 2 or with one awake; no births at all at 1.
+    expect(birthSourceLines(fresh, 2, 10)).toMatchObject({
+      embryos: "Thaw embryos · 40 left · +4 each, up to 100 · always healthy",
+      natural: "Natural births · no embryo · no natural births this turn",
+      parents: null,
+    });
+    expect(birthSourceLines(fresh, 10, 1).natural).toBe(
+      "Natural births · no embryo · no natural births this turn",
+    );
+    expect(birthSourceLines(fresh, 1, 10).embryos).toBe(
+      "Thaw embryos · 40 left · no embryo births this turn",
+    );
+    expect(birthSourceLines(empty, 10, 10)).toMatchObject({
+      embryos: "Thaw embryos · 0 left · no embryo births this turn",
+      embryoRefusal: "The embryo bank is empty.",
+    });
+    // On the approach the whole fieldset is disabled; nothing is refused.
+    expect(birthSourceLines({ ...empty, distance: 0.4 }, 10, 10)).toMatchObject({
+      embryos: "Thaw embryos · 0 left · no embryo births this turn",
+      natural: "Natural births · no embryo · no natural births this turn",
+      embryoRefusal: null,
+      parents: null,
+    });
+  });
+
+  test("the stepper's note names the targets that bring no births from the source", () => {
+    expect(stepperNote("embryos")).toBe(
+      "0 or 1: no births, since anyone who survives meets 1. Nobody is put back to sleep.",
+    );
+    expect(stepperNote("natural")).toBe(
+      "0 to 2: no natural births, since the 2 adults they need already meet it. Nobody is put back to sleep.",
     );
   });
 
   test("the lede asks only for the decisions this turn has", () => {
-    expect(turnLede(fresh, 10)).toBe(
+    expect(turnLede(fresh, 10, "embryos", 10)).toBe(
       "Twenty years will pass before the next watch. Decide what this generation learns, and what the ship remembers.",
     );
-    expect(turnLede(approach, 10)).toBe(
+    expect(turnLede(approach, 10, "embryos", 10)).toBe(
       "Twenty years to the star. Then the ship turns and brakes, if the fuel holds. Decide who wakes for the landing, and what the ship remembers.",
     );
-    expect(turnLede({ ...fullCrew, distance: 0.4 }, 10)).toBe(
+    expect(turnLede({ ...fullCrew, distance: 0.4 }, 10, "embryos", 11)).toBe(
       "Twenty years to the star. Then the ship turns and brakes, if the fuel holds. Decide what the ship remembers.",
     );
-    expect(turnLede({ ...noSleepers, distance: 0.4 }, 10)).toBe(
+    expect(turnLede({ ...noSleepers, distance: 0.4 }, 10, "embryos", 10)).toBe(
       "Twenty years to the star. Then the ship turns and brakes, if the fuel holds. Decide what the ship remembers.",
     );
-    expect(turnLede(empty, 10)).toBe(
-      "Twenty years will pass before the next watch. No one can be born: decide who wakes, and what the ship remembers.",
+    expect(turnLede(empty, 10, "natural", 10)).toBe(
+      "Twenty years will pass before the next watch. Decide what this generation learns, and what the ship remembers.",
     );
-    expect(turnLede({ ...fullCrew, cryo: { ...fullCrew.cryo, embryos: 0 } }, 10)).toBe(
-      "Twenty years will pass before the next watch. No one can be born: decide what the ship remembers.",
+    expect(turnLede(fresh, 10, "natural", 1)).toBe(
+      "Twenty years will pass before the next watch. Natural births need 2 adults, so no one is born: decide who wakes, and what the ship remembers.",
     );
-    expect(turnLede(fresh, 0)).toBe(
+    expect(
+      turnLede({ ...fullCrew, cryo: { ...fullCrew.cryo, embryos: 0 } }, 2, "natural", 11),
+    ).toBe(
+      "Twenty years will pass before the next watch. At a refill target of 2 no one is born: decide what the ship remembers.",
+    );
+    expect(turnLede(fresh, 0, "embryos", 10)).toBe(
       "Twenty years will pass before the next watch. At a refill target of 0 no one is born: decide who wakes, and what the ship remembers.",
     );
-    expect(turnLede(fresh, 1)).toBe(
+    expect(turnLede(fresh, 1, "embryos", 10)).toBe(
       "Twenty years will pass before the next watch. At a refill target of 1 no one is born: decide who wakes, and what the ship remembers.",
     );
-    expect(turnLede(fresh, 2)).toBe(
+    expect(turnLede(fresh, 2, "embryos", 10)).toBe(
       "Twenty years will pass before the next watch. Decide what this generation learns, and what the ship remembers.",
     );
   });
@@ -256,10 +350,12 @@ describe("the births line", () => {
     expect(birthsLine(approach)).toBe(
       "No children are born on the approach: 40 embryos stay frozen.",
     );
-    expect(birthsLine(empty)).toBe("No births: the embryo bank is empty.");
+    // An empty bank turns to natural births, which a lone survivor can't have.
+    expect(empty.birthSource).toBe("natural");
+    expect(birthsLine(empty)).toBe("No births: natural births need 2 adults to survive the years.");
 
-    // A healthy crew at the target with an empty bank: the screen showed no
-    // target, so the report doesn't credit one.
+    // A healthy crew at the target with an empty bank: natural births would
+    // have refilled it, so the target is the reason.
     const emptyFull = { ...ship, cryo: { ...ship.cryo, embryos: 0 } };
     const atTarget = passGeneration(
       emptyFull,
@@ -272,9 +368,64 @@ describe("the births line", () => {
     );
 
     expect(atTarget.ship.crew.length).toBe(10);
-    expect(atTarget.birthStop).toBe("embryos");
-    expect(birthsLine(atTarget)).toBe("No births: the embryo bank is empty.");
+    expect(atTarget.birthStop).toBe("target");
+    expect(birthsLine(atTarget)).toBe("No births: the crew already meets the refill target.");
     expect(birthsLine(dead)).toBe("No births: nobody was left to raise them.");
+  });
+
+  test("natural births say how many joined and that the refill counts those who died young", () => {
+    const young: Person[] = [];
+
+    for (let id = 1; id <= 6; id += 1) {
+      young.push(person(id, 20));
+    }
+
+    const natural = choices({ birthSource: "natural" });
+    const run = (genePool: number) => (seed: number) =>
+      passGeneration({ ...ship, crew: young, genePool }, FULL_ARCHIVE, natural, seed);
+    const healthy = run(60)(findSeed(run(60), (outcome) => outcome.died.length === 0));
+    const oneLost = run(32)(
+      findSeed(run(32), (outcome) => outcome.died.length === 0 && outcome.diedYoung.length === 1),
+    );
+    const someLost = run(32)(
+      findSeed(run(32), (outcome) => outcome.died.length === 0 && outcome.diedYoung.length === 3),
+    );
+
+    expect(birthsLine(healthy)).toBe(
+      "4 natural births, 4 joined the crew; no embryos thawed, 40 left: the crew reached the refill target.",
+    );
+    expect(birthsLine(oneLost)).toBe(
+      "4 natural births, 3 joined the crew; the refill counts the child who died in childhood: births stopped at the refill target.",
+    );
+    expect(birthsLine(someLost)).toBe(
+      "4 natural births, 1 joined the crew; the refill counts the 3 who died in childhood: births stopped at the refill target.",
+    );
+  });
+
+  test("natural births that fill life support with children lost say births stopped at the limit", () => {
+    const eight: Person[] = [];
+
+    for (let id = 1; id <= 8; id += 1) {
+      eight.push(person(id, 20));
+    }
+
+    const run = (seed: number) =>
+      passGeneration(
+        { ...ship, crew: eight, genePool: 12 },
+        FULL_ARCHIVE,
+        choices({ birthSource: "natural", crewTarget: 11 }),
+        seed,
+      );
+    const allLost = run(
+      findSeed(run, (outcome) => outcome.died.length === 0 && outcome.born.length === 0),
+    );
+
+    expect(allLost.birthStop).toBe("capacity");
+    expect(allLost.ship.crew).toHaveLength(8);
+    expect(birthsLine(allLost)).toBe(
+      "3 natural births, 0 joined the crew; the refill counts the 3 who died in childhood: births stopped at the life support limit.",
+    );
+    expect(noDeathsLine(allLost)).toBe("No one in the crew died.");
   });
 });
 

@@ -56,6 +56,7 @@ The screen focuses its own headings; whatever replaces it owns focus there. The 
 
 ```ts
 import {
+  defaultBirthSource,
   defaultCrewTarget,
   evenCurriculum,
   expeditionOffers,
@@ -96,27 +97,33 @@ const wake = wakeRefusal(ship, ["sleeper-3"]) === null ? (["sleeper-3"] as const
 // capacity; omitted is defaultCrewTarget(ship): 10, or the capacity if lower.
 // crewTargetRefusal gives null or the allowed range; passGeneration throws it.
 const crewTarget = defaultCrewTarget(ship);
+// Optional. Where this turn's births come from: "embryos" or "natural"; omitted is
+// defaultBirthSource(ship): embryos while the bank has any, else natural.
+// birthSourceRefusal gives null or why not ("the embryo bank is empty"); on the
+// approach any source is accepted and does nothing. passGeneration throws it.
+const birthSource = defaultBirthSource(ship);
 
 const outcome = passGeneration(
   ship,
   archive,
-  { curriculum: evenCurriculum(), kept, refit, expedition, wake, crewTarget },
+  { curriculum: evenCurriculum(), kept, refit, expedition, wake, crewTarget, birthSource },
   seed,
 );
-// { ship, archive, died: { person, ageAtDeath }[], born, teaching, forgotten,
-//   refits: { bayId, module, progress, gained }[], capacity, expedition, recovered,
-//   yearsBurned, woken: Person[],
-//   birthStop: "approach" | "zero" | "nobody" | "capacity" | "target" | "embryos" }
+// { ship, archive, died: { person, ageAtDeath }[], born, diedYoung: Person[],
+//   birthSource, teaching, forgotten, refits: { bayId, module, progress, gained }[],
+//   capacity, expedition, recovered, yearsBurned, woken: Person[],
+//   birthStop: "approach" | "zero" | "nobody" | "capacity" | "target" | "parents" | "embryos" }
 ```
 
 ## The cryo bank
 
-The ship carries frozen cargo in `ship.cryo` (src/sim/cryo.ts): five sleepers, earthborn journeymen with one skill each, and 40 embryos. What is still banked at the star scores in the colony when someone awake lands it (20 a sleeper, 5 an embryo, under the landing grade; a ship that arrives with nobody awake founds no colony); every person woken or born comes out of it (docs/adr/0006).
+The ship carries frozen cargo in `ship.cryo` (src/sim/cryo.ts): five sleepers, earthborn journeymen with one skill each, and 40 embryos. What is still banked at the star scores in the colony when someone awake lands it (20 a sleeper, 5 an embryo, under the landing grade; a ship that arrives with nobody awake founds no colony); every person woken, and every embryo birth, comes out of it (docs/adr/0006); natural births thaw nothing (docs/adr/0007).
 
 - **Life support capacity.** `lifeSupportCapacity(ship.bays)` in src/sim: the rooms' 11 places, plus 3 for a built hydroponics bay and 2 for a built air scrubber. It's judged once, from the bays as the turn starts, and caps who can be awake after wakes and births; a module finishing this turn adds its places from the next, and a module's power switch doesn't matter (it counts what is built, like the years' burn). Watch air and power don't read it.
 - **Wakes.** `wakeSleepers(ship, wake)` moves the chosen sleepers into the crew as the turn starts, in bank order whatever order they were chosen in, each with a fresh crew id from `nextCrewNumber`. They count for teaching and build capacity, age and roll their death like everyone else. A pod, once emptied, stays empty. The screen previews the same call, so its crew list, curriculum, teaching sources and refit pace show the woken.
-- **Births.** After the deaths each newborn thaws one embryo, and births stop at the first of: the refill target, life support capacity and an empty bank; with nobody left alive, none. `birthStop` says which; a bank empty from the turn's start is the reason ahead of the target or capacity, since the screen offered no target. The turn that reaches the star thaws none, so its embryos stay banked for the score.
-- **The screen.** The Cryo bank section lists the sleepers to wake, the places taken and where they come from, and a "Refill the crew to" stepper that starts at `defaultCrewTarget` each turn. While life support is full every unchecked Wake box is disabled and points to the reason; a checked one stays enabled so the wake can be undone (`wakeBox`). The stepper shows only when a target changes anything (`birthControl`): on the last turn it gives way to a note that no children are born on the approach, and with the embryo bank empty to a note that no one can be born. With no apprentices coming (the last turn, an empty bank, a target of 0 or 1, which anyone who survives already meets) the curriculum gives way to the reason (`noApprenticesReason`) and the turn passes an even one; the lede asks only for the decisions left (`turnLede`). The outcome's Woken section says what became of each woken sleeper, and a line says how many embryos the births thawed and why they stopped.
+- **Births.** After the deaths births refill the crew from the turn's one source. Each embryo birth thaws one embryo; natural births thaw none but need two survivors. Births stop at the first of: the refill target, life support capacity and, for embryo births, an empty bank; with nobody left alive, none. `birthStop` says which: too few parents for natural births is the reason ahead of the target or capacity, since none were possible. Embryo births can't be chosen with an empty bank (`birthSourceRefusal`). The turn that reaches the star has no births, so its embryos stay banked for the score.
+- **The gene pool.** `ship.genePool`, 0 to 100 from 60 (src/sim/gene-pool.ts), moves only in a generation turn: +4 for each embryo birth, −4 for each natural birth, clamped (`genePoolAfter`, src/generation/gene-pool.ts). Below 40 (narrow) each natural birth has a 1 in 2 chance to die in childhood, below 20 (failing) 3 in 4 (`childhoodDeathOdds`), judged from the pool as the turn starts; embryo births are always healthy. Every birth, a child who dies young included, takes a crew id, moves the pool and counts toward the refill target; the children who die are `diedYoung`, untrained and not crew. The childhood rolls use their own stream, after every birth's name, age and id, so an embryo-only turn draws exactly what it did before natural births existed. A watch carries the pool unchanged; waking a sleeper doesn't move it (docs/adr/0007).
+- **The screen.** The Cryo bank section lists the sleepers to wake, the places taken and where they come from, and a "Refill the crew to" stepper that starts at `defaultCrewTarget` each turn. While life support is full every unchecked Wake box is disabled and points to the reason; a checked one stays enabled so the wake can be undone (`wakeBox`). The stepper shows except on the last turn (`birthControl`), where it gives way to a note that no children are born on the approach; its note says which targets bring no births from the chosen source (`stepperNote`). Under it a Births radio picks the source, each option saying what a birth costs, does to the pool and risks this turn (`birthSourceLines`): Thaw embryos is disabled, with its reason, when the bank is empty; Natural births never is, and with fewer than two awake (staged wakes counted) says no one is born. The radios are disabled on the approach. With no apprentices coming (the last turn, a target of 0 or 1, which anyone who survives already meets, natural births at a target of 2 or with fewer than two awake) the curriculum gives way to the reason (`noApprenticesReason`) and the turn passes an even one; the lede asks only for the decisions left (`turnLede`). The Gene pool section beside it shows the meter with its 40 mark, the value and tier, what this turn's choice does to it, and the standing rule (`genePoolLines`). The outcome's Woken section says what became of each woken sleeper; a line says how many were born, how many embryos they thawed or how many joined the crew, and why births stopped; and the gene pool lines name any child who died young and how the pool moved (`genePoolReportLines`).
 
 ## Refits
 
@@ -170,8 +177,8 @@ outcome.yearsBurned; // what the years actually burned: 560, or 200 in the 700 c
 3. Judged at the turn's start, with the woken: who can teach (journeymen, level ≥ 0.5, alive now, and the kept manuals; a skill with neither is lost), the build capacity, and whether a school or vault is built.
 4. Fuel: a chosen target's 500, then the years' burn, from the bays as the turn started (# Fuel). The planned refit's feedstock is charged and its bay starts at 0; the capacity builds the refits under way (# Refits).
 5. Deaths, by the age each person would reach at the turn's end (`deathOdds`: under 50 5%, 50s 15%, 60s 30%, 70s 60%, 80+ 90%).
-6. Births, if anyone survived and the turn doesn't reach the star: each thaws an embryo, refilling the crew up to the refill target, life support capacity or the bank's last embryo, whichever comes first. Newborns take ids from `nextCrewNumber` (after the woken) and are 16–20 at the turn's end.
-7. The newborns are the apprentices, split across teachable skills by the curriculum (whole people, largest remainder, seeded ties). Taught by journeymen they reach 0.5–0.9; from a manual alone, 0.3× that (0.7× with a school). With no hour on a teachable skill they stay untrained.
+6. Births, if anyone survived and the turn doesn't reach the star, from the chosen source: embryo births thaw one embryo each; natural births need two survivors and thaw none. They refill the crew up to the refill target or life support capacity, and embryo births also stop at the bank's last embryo, whichever comes first. Newborns take ids from `nextCrewNumber` (after the woken) and are 16–20 at the turn's end. Below a gene pool of 40, as the turn started, each natural birth then rolls for childhood death; the gene pool moves by every birth (# The cryo bank).
+7. The newborns who survive childhood are the apprentices, split across teachable skills by the curriculum (whole people, largest remainder, seeded ties). Taught by journeymen they reach 0.5–0.9; from a manual alone, 0.3× that (0.7× with a school). With no hour on a teachable skill they stay untrained.
 8. Survivors are 20 years older. A sealed but unpatched breach that `endWatch` carried is repaired during the turn (no drone involved), every door opens and every room's and module's power is switched on; resources carry over unchanged but for the feedstock a refit spent and the fuel the expedition and the years burned, so with no fuel left nothing is actually powered.
 
-`preview.html` is a dev-only page (`pnpm dev`, then `/src/generation/preview.html?seed=1`) that plays real watches headlessly to a sealed end and runs a turn between them, until a turn reaches the star, then names the deceleration check's result (the landing grade, or an overshoot). An offered target can be chosen there and its fuel is charged, but the preview ends that expedition watch at tick zero with nobody launched, so the EVA itself needs the main app. The build ignores it.
+`preview.html` is a dev-only page (`pnpm dev`, then `/src/generation/preview.html?seed=1`) that plays real watches headlessly to a sealed end and runs a turn between them (the first turn can be staged with `pool`, `embryos`, `awake`, `sleepers` and `approach`; see preview.tsx), until a turn reaches the star, then names the deceleration check's result (the landing grade, or an overshoot). An offered target can be chosen there and its fuel is charged, but the preview ends that expedition watch at tick zero with nobody launched, so the EVA itself needs the main app. The build ignores it.

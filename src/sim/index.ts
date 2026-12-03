@@ -46,6 +46,7 @@ export {
   type TargetKind,
   type TargetSpec,
 } from "./expedition";
+export { GENE_POOL_MAX, GENE_POOL_START } from "./gene-pool";
 export { lifeSupportCapacity, lifeSupportParts, type LifeSupportParts } from "./life-support";
 export {
   canSwitchModule,

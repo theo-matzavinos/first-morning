@@ -13,10 +13,17 @@ import {
 import { eachDoor, eachRoom } from "../sim/deck";
 import { nextFloat, nextInt, pick, toSeed, type RngSource } from "../sim/rng";
 import { FULL_ARCHIVE, keepCount, type Archive, type ArchiveRecordId } from "./archive";
-import { crewTargetRefusal, defaultCrewTarget, wakeSleepers } from "./cryo";
+import {
+  birthSourceRefusal,
+  crewTargetRefusal,
+  defaultBirthSource,
+  defaultCrewTarget,
+  wakeSleepers,
+} from "./cryo";
 import { apportion, CURRICULUM_POINTS, type Curriculum } from "./curriculum";
 import { expeditionRefusal, recoverRecord } from "./expedition";
 import { turnFuel } from "./fuel";
+import { childhoodDeathOdds, genePoolAfter, NATURAL_PARENTS, type BirthSource } from "./gene-pool";
 import { SHIPBORN_NAMES } from "./names";
 import {
   buildCapacity,
@@ -35,6 +42,9 @@ import { JOURNEYMAN, teachingSources, type Teaching } from "./teaching";
 export const YEARS_PER_TURN = 20;
 
 const MANUAL_ONLY_RATE = 0.3;
+// The childhood rolls' own stream (surviveChildhood): P6 prototype-1's salt,
+// the stream its balance ran on.
+const CHILDHOOD_SALT = 0x31c48df5;
 // With a school built, an apprentice taught from a manual alone learns this much.
 const SCHOOL_MANUAL_ONLY_RATE = 0.7;
 
@@ -43,9 +53,12 @@ export type TurnChoices = {
   kept: readonly ArchiveRecordId[];
   // Sleepers to wake as the turn starts (cryo.ts); omitted wakes none.
   wake?: readonly SleeperId[];
-  // Births after the deaths refill the crew up to this, one embryo each;
-  // omitted is defaultCrewTarget. 0 means no births.
+  // Births after the deaths refill the crew up to this; omitted is
+  // defaultCrewTarget. 0 means no births.
   crewTarget?: number;
+  // Where this turn's births come from (gene-pool.ts); omitted is
+  // defaultBirthSource. Embryo births need an embryo in the bank.
+  birthSource?: BirthSource;
   // At most one new refit a turn; omitted or null starts none.
   refit?: RefitPlan | null;
   // One of this turn's offered targets, met in the next watch; omitted or null
@@ -59,23 +72,37 @@ export type Death = {
   ageAtDeath: number;
 };
 
-// Why births stopped where they did: the ship was on its approach (the turn
-// that reaches the star thaws none), the refill target was 0, nobody survived
-// to raise them, the bank was empty from the start, life support was full, the
-// crew reached (or already met) the refill target, or the bank ran out of
-// embryos ("embryos" covers both empty-bank cases).
-export type BirthStop = "approach" | "zero" | "nobody" | "capacity" | "target" | "embryos";
+// Why births stopped where they did, judged on every birth, a child who died
+// in childhood included: the ship was on its approach (the turn that reaches
+// the star has none), the refill target was 0, nobody survived to raise them,
+// life support was full, the crew reached (or already met) the refill target,
+// fewer than two survived to have natural births, or the bank ran out of
+// embryos.
+export type BirthStop =
+  | "approach"
+  | "zero"
+  | "nobody"
+  | "capacity"
+  | "target"
+  | "parents"
+  | "embryos";
 
 export type TurnOutcome = {
   ship: Ship;
   archive: Archive;
   // Sleepers woken as the turn started, with their crew ids, as they woke.
   woken: Person[];
-  // Every death of the turn, woken sleepers' included.
+  // Every death of the crew awake as the turn started, woken sleepers' included.
   died: Death[];
-  // This turn's apprentices, each from an embryo; skill null when no hour went
+  // This turn's apprentices who joined the crew; skill null when no hour went
   // to a teachable skill.
   born: Person[];
+  // Natural births who died in childhood, as they were born: each took a crew
+  // id, never reused, and moved the gene pool. Not trained, not in `died`.
+  diedYoung: Person[];
+  // Where this turn's births came from: the choice, else the default. On the
+  // approach it does nothing.
+  birthSource: BirthSource;
   birthStop: BirthStop;
   // Judged at the turn's start: how this turn's apprentices learned.
   teaching: Record<SkillKind, Teaching>;
@@ -129,12 +156,14 @@ export function passGeneration(
     expedition = null,
     wake = [],
     crewTarget = defaultCrewTarget(ship),
+    birthSource = defaultBirthSource(ship),
   } = choices;
 
   validateCurriculum(choices.curriculum);
   validateRefit(ship, refit);
   validateExpedition(ship, expedition, seed);
   validateCrewTarget(ship, crewTarget);
+  validateBirthSource(ship, birthSource);
 
   // The woken join before anything else happens: they teach, build, age and
   // can die this turn. Life support is judged once, here; a module finishing
@@ -174,18 +203,38 @@ export function passGeneration(
 
   const refillTo = Math.min(crewTarget, lifeSupport);
   const isApproach = reachesStar(ship);
-  let born: Person[] = [];
+  const isNatural = birthSource === "natural";
+  const hasParents = survivors.length >= NATURAL_PARENTS;
+  // Natural births need no embryo, only parents; embryo births stop when the
+  // bank does.
+  let supply = start.cryo.embryos;
 
-  if (!isApproach) {
-    born = bear(source, survivors, start.nextCrewNumber, refillTo, start.cryo.embryos);
+  if (isNatural) {
+    supply = refillTo;
+  }
+
+  // Every birth, a child who dies in childhood included: each takes a crew id
+  // and moves the pool.
+  let births: Person[] = [];
+  const canBear = !isApproach && (!isNatural || hasParents);
+
+  if (canBear) {
+    births = bear(source, survivors, start.nextCrewNumber, refillTo, supply);
+  }
+
+  const { born, diedYoung } = surviveChildhood(births, isNatural, start.genePool, seed);
+  let thawed = births.length;
+
+  if (isNatural) {
+    thawed = 0;
   }
 
   const birthStop = whyBirthsStopped({
     isApproach,
-    awake: survivors.length + born.length,
+    awake: survivors.length + births.length,
     refillTo,
     lifeSupport,
-    banked: start.cryo.embryos,
+    lacksParents: isNatural && !hasParents,
   });
 
   teach(source, born, choices.curriculum, teaching, manualOnlyRate);
@@ -203,9 +252,10 @@ export function passGeneration(
       crew: [...survivors, ...born],
       cryo: {
         sleepers: structuredClone(start.cryo.sleepers),
-        embryos: start.cryo.embryos - born.length,
+        embryos: start.cryo.embryos - thawed,
       },
-      nextCrewNumber: start.nextCrewNumber + born.length,
+      genePool: genePoolAfter(start.genePool, birthSource, births.length),
+      nextCrewNumber: start.nextCrewNumber + births.length,
       resources: { ...ship.resources, feedstock: built.feedstock, fuel: fuel.after },
       roomPower: eachRoom(() => true),
       doorOpen: eachDoor(() => true),
@@ -222,6 +272,8 @@ export function passGeneration(
     woken: structuredClone(woken),
     died,
     born,
+    diedYoung,
+    birthSource,
     birthStop,
     teaching,
     forgotten,
@@ -233,15 +285,15 @@ export function passGeneration(
   };
 }
 
-// Each newborn thaws an embryo; they refill the crew up to `refillTo` while the
-// bank lasts, if anyone is left to raise them. Born in the turn's first years,
-// they are 16 to 20 at its end.
+// Births refill the crew up to `refillTo` while `supply` lasts (the embryos
+// left, or no limit for natural births), if anyone is left to raise them. Born
+// in the turn's first years, they are 16 to 20 at its end.
 function bear(
   source: RngSource,
   survivors: readonly Person[],
   firstNumber: number,
   refillTo: number,
-  embryos: number,
+  supply: number,
 ): Person[] {
   const born: Person[] = [];
 
@@ -250,7 +302,7 @@ function bear(
   }
 
   const usedNames = new Set(survivors.map((person) => person.name));
-  const limit = Math.min(refillTo, survivors.length + embryos);
+  const limit = Math.min(refillTo, survivors.length + supply);
 
   for (let number = firstNumber; survivors.length + born.length < limit; number += 1) {
     let unused = SHIPBORN_NAMES.filter((name) => !usedNames.has(name));
@@ -271,6 +323,41 @@ function bear(
   }
 
   return born;
+}
+
+// Below the narrow line each natural birth may die in childhood, at the odds
+// the pool held as the turn started. The rolls come from their own stream, in
+// birth order, once every birth's name, age and id is drawn: they never advance
+// the main stream, though teaching later draws only for the children who live.
+// Embryo births and healthy turns roll none.
+function surviveChildhood(
+  births: Person[],
+  isNatural: boolean,
+  incomingPool: number,
+  seed: number,
+): { born: Person[]; diedYoung: Person[] } {
+  const odds = childhoodDeathOdds(incomingPool);
+  const isAtRisk = isNatural && odds > 0;
+
+  if (!isAtRisk) {
+    return { born: births, diedYoung: [] };
+  }
+
+  const childhood: RngSource = { rng: toSeed(seed ^ CHILDHOOD_SALT) };
+  const born: Person[] = [];
+  const diedYoung: Person[] = [];
+
+  for (const child of births) {
+    const diesYoung = nextFloat(childhood) < odds;
+
+    if (diesYoung) {
+      diedYoung.push(child);
+    } else {
+      born.push(child);
+    }
+  }
+
+  return { born, diedYoung };
 }
 
 // Deals the curriculum's apprentice slots to the newborns in a seeded order.
@@ -342,23 +429,27 @@ function validateKept(archive: Archive, kept: readonly ArchiveRecordId[], count:
   return FULL_ARCHIVE.filter((record) => kept.includes(record));
 }
 
-// The first rule that held births back, judged after them. A target of 0 is
-// the player's own choice, so it reads as that even with a full roster; the
-// target never exceeds life support, so a crew that reached a target equal to
-// the limit reads as life support being full.
+// The first rule that held births back, judged after them on every birth. A
+// target of 0 is the player's own choice, so it reads as that even with a full
+// roster; the target never exceeds life support, so a crew that reached a
+// target equal to the limit reads as life support being full. An empty bank
+// can't stop embryo births before they start: birthSourceRefusal turns that
+// choice away. Too few parents comes before the target, since natural births
+// were never possible.
 function whyBirthsStopped({
   isApproach,
   awake,
   refillTo,
   lifeSupport,
-  banked,
+  lacksParents,
 }: {
   isApproach: boolean;
+  // Survivors plus every birth.
   awake: number;
   refillTo: number;
   lifeSupport: number;
-  // Embryos in the bank as the turn started.
-  banked: number;
+  // Natural births with fewer than two survivors to have them.
+  lacksParents: boolean;
 }): BirthStop {
   if (isApproach) {
     return "approach";
@@ -372,10 +463,8 @@ function whyBirthsStopped({
     return "nobody";
   }
 
-  // An empty bank is the reason before any target: the screen showed no
-  // target to set (birthControl).
-  if (banked === 0) {
-    return "embryos";
+  if (lacksParents) {
+    return "parents";
   }
 
   if (awake >= refillTo) {
@@ -394,6 +483,14 @@ function validateCrewTarget(ship: Ship, crewTarget: number): void {
 
   if (reason !== null) {
     throw new Error(`can't refill the crew to ${crewTarget}: ${reason}`);
+  }
+}
+
+function validateBirthSource(ship: Ship, birthSource: BirthSource): void {
+  const reason = birthSourceRefusal(ship, birthSource);
+
+  if (reason !== null) {
+    throw new Error(`can't use ${String(birthSource)} for births: ${reason}`);
   }
 }
 

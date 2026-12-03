@@ -2,7 +2,10 @@ import { render } from "@solidjs/web";
 import { createSignal, onSettled, Show } from "solid-js";
 import "../app/theme.css";
 import {
+  COAST_DISTANCE,
   createShip,
+  GENE_POOL_MAX,
+  STARTING_EMBRYOS,
   decelerationCheck,
   doorsOf,
   endWatch,
@@ -19,10 +22,58 @@ import { FULL_ARCHIVE, GenerationTurn, type Archive } from ".";
 // Dev-only page: plays real watches headlessly to a sealed end and mounts a
 // generation turn between them, turn after turn, until the turn that reaches
 // the star hands over to the deceleration check. ?seed=<n> picks the run.
+// The first turn can be staged: ?pool=<n> sets the gene pool, ?embryos=<n> the
+// bank, up to the 40 it starts with, ?awake=<n> keeps the first n crew (at least
+// one, as every turn starts), ?sleepers=<n> the first n sleepers, and ?approach
+// makes it the turn that reaches the star.
 
 type Turn = { number: number; ship: Ship; archive: Archive; seed: number };
 
-const runSeed = toSeed(Number(new URLSearchParams(location.search).get("seed") ?? "1"));
+const params = new URLSearchParams(location.search);
+const runSeed = toSeed(Number(params.get("seed") ?? "1"));
+
+// The first turn's ship with any staged values in place of the watch's.
+function staged(ship: Ship): Ship {
+  let distance = ship.distance;
+
+  if (params.has("approach")) {
+    distance = COAST_DISTANCE;
+  }
+
+  return {
+    ...ship,
+    crew: ship.crew.slice(0, countParam("awake", ship.crew.length, 1, ship.crew.length)),
+    cryo: {
+      sleepers: ship.cryo.sleepers.slice(
+        0,
+        countParam("sleepers", ship.cryo.sleepers.length, 0, ship.cryo.sleepers.length),
+      ),
+      embryos: countParam("embryos", ship.cryo.embryos, 0, STARTING_EMBRYOS),
+    },
+    genePool: countParam("pool", ship.genePool, 0, GENE_POOL_MAX),
+    distance,
+  };
+}
+
+// A staged whole number from `min` to `max`; anything else (missing, blank, not
+// a whole number, out of range) keeps the watch's value, so a bad fixture can't
+// stage a state play can't reach.
+function countParam(name: string, fallback: number, min: number, max: number): number {
+  const text = params.get(name)?.trim() ?? "";
+
+  if (text === "") {
+    return fallback;
+  }
+
+  const value = Number(text);
+  const isInRange = Number.isInteger(value) && value >= min && value <= max;
+
+  if (!isInRange) {
+    return fallback;
+  }
+
+  return value;
+}
 
 // Each use gets its own stream, so a ship's rolls never replay as a turn's.
 function seedFor(turnNumber: number, offset: number): number {
@@ -95,7 +146,13 @@ function Preview() {
       return;
     }
 
-    setTurn({ number, ship: ended, archive, seed: seedFor(number, 2) });
+    let next = ended;
+
+    if (number === 1) {
+      next = staged(ended);
+    }
+
+    setTurn({ number, ship: next, archive, seed: seedFor(number, 2) });
   }
 
   onSettled(() => {

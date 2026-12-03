@@ -1,4 +1,5 @@
-import { lifeSupportCapacity, type Person, type Ship, type SleeperId } from "../sim";
+import { lifeSupportCapacity, reachesStar, type Person, type Ship, type SleeperId } from "../sim";
+import type { BirthSource } from "./gene-pool";
 
 // The generation turn's side of the cryo bank: which sleepers wake as the turn
 // starts and how far births refill the crew. passGeneration and the turn
@@ -11,6 +12,35 @@ export const DEFAULT_CREW_TARGET = 10;
 
 export function defaultCrewTarget(ship: Ship): number {
   return Math.min(DEFAULT_CREW_TARGET, lifeSupportCapacity(ship.bays));
+}
+
+// Where a turn's births come from unless the player picks: embryos while the
+// bank has any, natural births once it is empty (docs/adr/0007).
+export function defaultBirthSource(ship: Ship): BirthSource {
+  if (ship.cryo.embryos === 0) {
+    return "natural";
+  }
+
+  return "embryos";
+}
+
+// Null when births can come from this source: embryo births need an embryo in
+// the bank. On the approach no one is born, so any source is accepted there
+// and does nothing.
+export function birthSourceRefusal(ship: Ship, source: BirthSource): string | null {
+  const isKnown = source === "embryos" || source === "natural";
+
+  if (!isKnown) {
+    return `${String(source)} is not a birth source`;
+  }
+
+  const isEmbryoless = source === "embryos" && ship.cryo.embryos === 0;
+
+  if (isEmbryoless && !reachesStar(ship)) {
+    return "the embryo bank is empty";
+  }
+
+  return null;
 }
 
 // Null when the sleepers can wake this turn: each names a sleeper still in the
