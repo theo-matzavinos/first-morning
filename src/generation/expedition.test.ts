@@ -107,6 +107,41 @@ describe("offers", () => {
   });
 });
 
+describe("the turn that reaches the star", () => {
+  test.each([4, 1])(
+    "passGeneration refuses an offered, affordable target at %i: no watch follows to meet it",
+    (distance) => {
+      const seed = offerSeed((offers) => offers.includes("comet"));
+      const arriving = { ...createShip(1), distance };
+
+      expect(() =>
+        passGeneration(arriving, FULL_ARCHIVE, choices({ expedition: "comet" }), seed),
+      ).toThrow("can't meet the comet: the ship is turning to brake");
+    },
+  );
+
+  test.each([4, 1])("expeditionRefusal names the reason at %i", (distance) => {
+    const seed = offerSeed((offers) => offers.includes("comet"));
+
+    expect(expeditionRefusal({ ...createShip(1), distance }, seed, "comet")).toBe(
+      "the ship is turning to brake",
+    );
+  });
+
+  test("one turn further out the same target is met: charged and carried into the next watch", () => {
+    const seed = offerSeed((offers) => offers.includes("comet"));
+    const ship = { ...createShip(1), distance: 5 };
+    const outcome = passGeneration(ship, FULL_ARCHIVE, choices({ expedition: "comet" }), seed);
+
+    expect(expeditionRefusal(ship, seed, "comet")).toBeNull();
+    expect(outcome.ship.resources.fuel).toBe(
+      ship.resources.fuel - EXPEDITION_FUEL_COST - yearsBurn(ship.bays),
+    );
+    expect(outcome.ship.expedition).toBe("comet");
+    expect(outcome.ship.distance).toBe(1);
+  });
+});
+
 describe("choosing a target", () => {
   test("charges the fuel once and carries the target into the next watch", () => {
     const seed = offerSeed((offers) => offers.includes("derelict-probe"));

@@ -9,10 +9,11 @@ import {
   canSwitchModule,
   DECK,
   EVA_TEAM_MAX,
+  formatDistance,
   isModulePowered,
   isOutside,
   TICKS_PER_SECOND,
-  VOYAGE_TURNS,
+  turnsToStar,
   type Bay,
   type BayId,
   type Command,
@@ -28,7 +29,7 @@ export type Phase = "running" | "ended" | "failed";
 
 type HudProps = {
   watch: Watch;
-  // The watch's place in the voyage, 1..VOYAGE_TURNS.
+  // The watch's place in the voyage, from 1.
   number: number;
   phase: Phase;
   // False until the deck is drawn, and for good if the renderer failed.
@@ -144,7 +145,8 @@ export function WatchHud(props: HudProps) {
 
       <h1 class="hud-title">First Morning</h1>
       <p class="hud-line">
-        Watch {props.number} of {VOYAGE_TURNS} · {clock(props.watch.tick)} · Seed {props.watch.seed}
+        Watch {props.number} · {voyageLine(props.watch.distance)} · {clock(props.watch.tick)} · Seed{" "}
+        {props.watch.seed}
       </p>
 
       <dl class="hud-resources">
@@ -361,6 +363,17 @@ function pressed(isPressed: boolean): "true" | "false" {
   }
 
   return "false";
+}
+
+// How far the star is and how many generation turns of coasting that is.
+function voyageLine(distance: number): string {
+  const turns = turnsToStar(distance);
+
+  if (turns === 1) {
+    return `${formatDistance(distance)} to the star, 1 turn`;
+  }
+
+  return `${formatDistance(distance)} to the star, ${turns} turns`;
 }
 
 function clock(tick: number): string {

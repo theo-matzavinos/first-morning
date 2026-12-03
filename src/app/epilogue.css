@@ -50,3 +50,20 @@
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
+
+.epilogue-score-heading {
+  margin: 20px 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.epilogue-score-terms {
+  display: grid;
+  grid-template-columns: max-content auto;
+  gap: 4px 16px;
+  margin: 0;
+}
+
+.epilogue-score-terms dd {
+  margin: 0;
+}

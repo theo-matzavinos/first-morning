@@ -62,16 +62,25 @@ _Avoid_: forgotten skill
 
 **Drone**: A craft that works from outside the hull: in a breach watch it patches the breach, one dispatched at a time; in an expedition watch it covers the EVA team, one at a time.
 
-**Run**: One voyage from a fresh ship: watches and generation turns in turn, six of each when the voyage is completed and it ends at the epilogue, fewer when a watch fails first and the ship goes quiet. Restart or New run begins a new run.
+**Run**: One voyage from a fresh ship: watches and generation turns in turn until a turn covers the last of the distance to the star (ten of each, coasting all the way) and it ends at the epilogue, fewer when a watch fails first and the ship goes quiet. Restart or New run begins a new run.
 _Avoid_: game, playthrough
 
-**Braking reserve**: The fuel the ship must still hold after the last generation turn to brake at the star. The deceleration check compares fuel against it: at least the reserve, the ship arrives; less, it overshoots.
+**Braking reserve**: The least fuel the ship must still hold after the last generation turn to land at the star (800). The deceleration check compares fuel against it and the landing grades above it: below the reserve the ship overshoots: it slows, but not enough, or with a dry tank not at all.
 _Avoid_: safety margin, minimum fuel
+
+**Distance**: How far the ship still has to go to the star, in light-years (4.0 from a fresh ship). Each generation turn's twenty years coast 0.4 of it; the turn that covers the rest is the last. A watch covers none.
+_Avoid_: range, remaining
+
+**Landing grade**: How well the ship lands, set by the fuel it holds at the star: clean (4100 or more, ×1), rough (2600, ×0.75) or hard (the braking reserve, 800, ×0.5). Below the reserve it overshoots. The multiplier scales the colony score.
+_Avoid_: rating, rank
+
+**Colony score**: What a landing with someone aboard delivers to the new world, multiplied by the landing grade: 10 for each person, 30 for each skill (once per skill) that at least one living journeyman holds and 60 for each archive record kept, the total rounded once after the multiplier. Shown in the epilogue; an overshoot or a ship with no one aboard founds no colony.
+_Avoid_: points, high score
 
 **Years' burn**: The fuel a generation turn burns to keep the rooms and the built modules that draw power running for its twenty years. Fuel only: the years add no food or air.
 _Avoid_: upkeep, maintenance
 
-**Epilogue**: The screen after the last generation turn that tells how the voyage ended: arrived (who landed, the skills, archive and modules they kept) or overshot (the star went by).
+**Epilogue**: The screen after the last generation turn that tells how the voyage ended: arrived (the landing grade, who landed, the skills, archive and modules they kept, and, when someone is aboard to land, the colony score; a ship that arrives with no one aboard founds no colony) or overshot (the star went by, no colony).
 _Avoid_: game over, victory screen
 
 **Feedstock**: Raw mass the ship can build with. Arrives only through expeditions; spent only on refits.

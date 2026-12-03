@@ -1,7 +1,9 @@
 import { createMemo, createSignal, flush, For, onSettled, Show } from "solid-js";
 import {
+  formatDistance,
+  reachesStar,
   SKILLS,
-  VOYAGE_TURNS,
+  turnsToStar,
   type Person,
   type Ship,
   type SkillKind,
@@ -24,8 +26,9 @@ export type GenerationTurnProps = {
   // The records still held, before any a probe's EVA brought home.
   archive: Archive;
   seed: number;
-  // The turn's place in the voyage, 1..VOYAGE_TURNS. Read once, at mount. The
-  // last turn offers no target (no watch follows it) and hands over to the
+  // The turn's place in the voyage, from 1, for the heading. Read once, at
+  // mount. The turn that reaches the star (reachesStar on the ship) is the
+  // last: it offers no target (no watch follows it) and hands over to the
   // deceleration check.
   number: number;
   onContinue: (next: { ship: Ship; archive: Archive }) => void;
@@ -62,7 +65,7 @@ export function GenerationTurn(props: GenerationTurnProps) {
   // call passGeneration makes. Props never change, so once is enough.
   const arrival = recoverRecord(props.ship, props.archive, props.seed);
   const held = arrival.archive;
-  const isLastTurn = props.number >= VOYAGE_TURNS;
+  const isLastTurn = reachesStar(props.ship);
   let offers = expeditionOffers(props.seed);
 
   if (isLastTurn) {
@@ -225,8 +228,9 @@ export function GenerationTurn(props: GenerationTurnProps) {
               tabindex="-1"
               ref={(element) => (chooseHeading = element)}
             >
-              Generation turn {props.number} of {VOYAGE_TURNS}
+              Generation turn {props.number}
             </h1>
+            <p class="turn-lede">{distanceLine(props.ship.distance, isLastTurn)}</p>
             <Show
               when={isLastTurn}
               fallback={
@@ -367,7 +371,7 @@ export function GenerationTurn(props: GenerationTurnProps) {
               </Show>
             </fieldset>
 
-            <FuelPanel ship={props.ship} expedition={expedition()} number={props.number} />
+            <FuelPanel ship={props.ship} expedition={expedition()} />
 
             <RefitPanel
               ship={props.ship}
@@ -647,4 +651,15 @@ function unteachableSkills(crew: readonly Person[], archive: Archive): SkillKind
   }
 
   return lost;
+}
+
+// Where the voyage stands as the turn starts, the coming turn included.
+// `isLastTurn` is the screen's one arrival rule (`reachesStar`); the count is
+// only the coasting ETA.
+function distanceLine(distance: number, isLastTurn: boolean): string {
+  if (isLastTurn) {
+    return `${formatDistance(distance)} to the star: this turn reaches it.`;
+  }
+
+  return `${formatDistance(distance)} to the star: ${turnsToStar(distance)} turns of coasting, this one included.`;
 }

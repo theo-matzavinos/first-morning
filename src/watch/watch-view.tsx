@@ -22,7 +22,7 @@ type WatchViewProps = {
   // when they are called.
   ship: Ship;
   seed: number;
-  // The watch's place in the voyage, 1..VOYAGE_TURNS; read at mount too.
+  // The watch's place in the voyage, from 1; read at mount too.
   number: number;
   // End watch was pressed; `ship` is endWatch of the latest snapshot.
   onEnd: (ship: Ship) => void;
