@@ -13,7 +13,8 @@ const OPENS_BY = 120 * TICKS_PER_SECOND;
 
 // Sickness (docs/adr/0017): someone aboard falls ill and a medic treats them at
 // a station in the medbay, while the patient carries on as usual. When the
-// clock runs out the patient dies, wherever they are. A watch raises one at
+// clock runs out the patient dies, wherever they are; a patient who dies of
+// something else first clears it (docs/adr/0015). A watch raises one at
 // most, and only while a medic is aboard; a medbay that isn't online makes it
 // likelier. The numbers are first guesses for the balance slice.
 export const SICKNESS: TaskKindSpec = {
@@ -32,9 +33,14 @@ export const SICKNESS: TaskKindSpec = {
     return patient.name;
   },
   canWork: (member) => isMedic(member),
+  cleared: (watch, task) => {
+    const patient = watch.crew.find((member) => member.id === task.subject);
+
+    return patient === undefined || !patient.alive;
+  },
   work: 20 * TICKS_PER_SECOND,
   clock: 120 * TICKS_PER_SECOND,
-  seed: (ship, source) => {
+  seed: (ship, source, { breachRoom }) => {
     if (!ship.crew.some((person) => isMedic(person))) {
       return [];
     }
@@ -50,11 +56,11 @@ export const SICKNESS: TaskKindSpec = {
     }
 
     const patient = pick(source, ship.crew);
-    // A medbay left airless by a breach sealed in an earlier watch can't be
-    // worked in, so the station goes to the quarters.
+    // A medbay breached this watch is airless once the breach opens, so the
+    // station goes to the quarters.
     let roomId: RoomId = "medbay";
 
-    if (ship.breachedRoom === "medbay") {
+    if (breachRoom === "medbay") {
       roomId = "quarters";
     }
 
@@ -71,6 +77,7 @@ export const SICKNESS: TaskKindSpec = {
   escalate: (draft, task) => {
     const patient = draft.crew.find((member) => member.id === task.subject);
 
+    // A dead patient clears the sickness first; this stays as the total rule.
     if (patient === undefined || !patient.alive) {
       return;
     }

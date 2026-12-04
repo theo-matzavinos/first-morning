@@ -49,7 +49,7 @@ import {
   type DeckBox,
   type ProjectedBox,
 } from "./projection";
-import { taskClock } from "./task-panel";
+import { isPanelTask, taskClock } from "./task-panel";
 
 // The deck in placeholder shapes, seen through the tilted camera in
 // projection.ts. Floors lie flat; walls, doors, modules and crew stand on them
@@ -184,7 +184,7 @@ export type DeckScene = {
   destroy(): void;
 };
 
-// `target` is the watch's kind, read once: null for a breach watch, which is
+// `target` is the watch's kind, read once: null for any other watch, which is
 // drawn exactly as before expeditions; a target for an expedition watch, which
 // opens the airlock and draws the target, the EVA team and their cover.
 // `cryo` is the bank the watch started with: it gives the vault's first drawing
@@ -1075,7 +1075,8 @@ function drawDebris(graphics: Graphics) {
   }
 }
 
-// Where each open task's marker stands, in tiles: at its own spot when it is
+// Where each open task's marker stands, in tiles (none for the breach, which
+// has its own red marker): at its own spot when it is
 // the only one open in its room. Otherwise the room's open tasks stand in a row
 // at their spots' mean y (so a marker can sit up to a room's depth from its
 // spot's y), in their spots' side-to-side order (list order for a
@@ -1088,7 +1089,7 @@ export function taskMarkerSpots(tasks: readonly Task[]): Map<TaskId, { x: number
   const byRoom = new Map<RoomId, Task[]>();
 
   for (const task of tasks) {
-    if (task.state === "open") {
+    if (isPanelTask(task) && task.state === "open") {
       byRoom.set(task.roomId, [...(byRoom.get(task.roomId) ?? []), task]);
     }
   }

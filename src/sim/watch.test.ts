@@ -13,7 +13,6 @@ import {
   SKILLS,
   doorsOf,
   endWatch,
-  isBreachResolved,
   issue,
   powerDraw,
   startWatch,
@@ -25,20 +24,24 @@ import {
   type RoomId,
   type Watch,
 } from "./index";
-import { breachOf } from "./testing";
+import { breachTask } from "./breach";
+import { breachOf, stageBreach } from "./testing";
 
 // For a test about what crosses End watch, not incidents: no kind the ship's
-// state seeds holds the watch open after its breach is sealed (each kind has
-// its own tests).
+// state seeds holds the watch open after its breach is patched, and no
+// fallback incident fills a watch without one (each kind has its own tests).
 function withoutIncidents(): void {
   vi.spyOn(TASK_KINDS.sickness, "seed").mockReturnValue([]);
   vi.spyOn(TASK_KINDS.friction, "seed").mockReturnValue([]);
   vi.spyOn(TASK_KINDS.fault, "seed").mockReturnValue([]);
   vi.spyOn(TASK_KINDS["pod-alarm"], "seed").mockReturnValue([]);
+  vi.spyOn(TASK_KINDS.breach, "fallback").mockReturnValue(null);
+  vi.spyOn(TASK_KINDS.fault, "fallback").mockReturnValue(null);
 }
 
+// A watch with a breach, whatever the hull's odds.
 function newWatch(seed = 7): Watch {
-  return startWatch(createShip(seed), seed);
+  return startWatch(createShip(seed), seed, { breach: true });
 }
 
 function runFor(watch: Watch, ticks: number): Watch {
@@ -77,6 +80,12 @@ function edit(watch: Watch, change: (draft: Watch) => void): Watch {
   change(draft);
 
   return draft;
+}
+
+// A drone dispatched now patches 250 ticks later (DRONE_PHASE_TICKS), which
+// clears the breach's incident in the same tick.
+function patch(watch: Watch): Watch {
+  return runFor(issue(watch, { type: "dispatchDrone" }), 250);
 }
 
 function seal(watch: Watch): Watch {
@@ -139,7 +148,7 @@ describe("determinism", () => {
   // unchanged into both runs.
   const SEED = 1234;
   const traceSource = newWatch(SEED);
-  const breachTick = breachOf(traceSource).startTick;
+  const breachTick = breachTask(traceSource).opensAt;
   const breachDoorId = doorsOf(breachOf(traceSource).roomId)[0]?.id;
 
   if (breachDoorId === undefined) {
@@ -226,7 +235,7 @@ describe("breach", () => {
   test("vents its room and, through open doors, the deck", () => {
     const before = runUntil(
       newWatch(),
-      (current) => current.tick === breachOf(current).startTick - 1,
+      (current) => current.tick === breachTask(current).opensAt - 1,
     );
 
     expect(breachStatus(before)).toBe("pending");
@@ -234,7 +243,7 @@ describe("breach", () => {
     const start = step(before);
 
     expect(breachStatus(start)).toBe("venting");
-    expect(isBreachResolved(start)).toBe(false);
+    expect(breachTask(start).state).toBe("open");
 
     const later = runFor(start, 5 * TICKS_PER_SECOND);
     const roomId = breachOf(start).roomId;
@@ -252,7 +261,9 @@ describe("breach", () => {
     let watch = seal(venting);
 
     expect(breachStatus(watch)).toBe("sealed");
-    expect(isBreachResolved(watch)).toBe(true);
+    // Sealing closes nothing: the incident stays open until a patch or its clock.
+    expect(breachTask(watch).state).toBe("open");
+    expect(canEndWatch(watch)).toBe(false);
     expect(watch.rooms[roomId].powered).toBe(true);
 
     let lowestNeighbour = 1;
@@ -287,7 +298,6 @@ describe("breach", () => {
     const reopened = issue(watch, { type: "toggleDoor", doorId: firstDoor.id });
 
     expect(breachStatus(reopened)).toBe("venting");
-    expect(isBreachResolved(reopened)).toBe(false);
   });
 
   test("a sealed room below breathable never refills while unpatched", () => {
@@ -321,7 +331,8 @@ describe("breach", () => {
     const patched = step(almost);
 
     expect(breachStatus(patched)).toBe("patched");
-    expect(isBreachResolved(patched)).toBe(true);
+    expect(breachTask(almost).state).toBe("open");
+    expect(breachTask(patched).state).toBe("cleared");
     expect(canDispatchDrone(patched)).toBe(false);
 
     const recovered = runFor(patched, 30 * TICKS_PER_SECOND);
@@ -361,7 +372,7 @@ describe("failure", () => {
     withoutIncidents();
 
     const failed = runUntil(newWatch(seed), (current) => current.failure !== null);
-    const secondsAfterBreach = (failed.tick - breachOf(failed).startTick) / TICKS_PER_SECOND;
+    const secondsAfterBreach = (failed.tick - breachTask(failed).opensAt) / TICKS_PER_SECOND;
 
     expect(failed.failure).toBe("air-out");
     expect(secondsAfterBreach).toBeGreaterThanOrEqual(180);
@@ -392,29 +403,22 @@ describe("failure", () => {
     expect(failed.resources.airReserve).toBeGreaterThan(1_000);
   });
 
-  test("sealing as the reserve runs out still fails the run", () => {
+  test("sealing as the reserve runs out still fails the run, and can't end the watch first", () => {
     const venting = edit(atBreach(), (draft) => {
       draft.resources.airReserve = 0.01;
     });
     const sealed = seal(venting);
 
-    expect(canEndWatch(sealed)).toBe(true);
+    expect(canEndWatch(sealed)).toBe(false);
 
     const next = step(sealed);
 
     expect(next.failure).toBe("air-out");
     expect(canEndWatch(next)).toBe(false);
-
-    // Ending at once instead hands the ship off; the next watch fails on its first tick.
-    const nextWatch = startWatch(endWatch(sealed), 4);
-
-    expect(nextWatch.failure).toBeNull();
-    expect(step(nextWatch).failure).toBe("air-out");
   });
 
   test("a ship with nobody alive or no air starts the watch failed", () => {
-    const sealed = seal(atBreach());
-    const handedOff = endWatch(sealed);
+    const handedOff = createShip(7);
     const nobody = startWatch({ ...handedOff, crew: [] }, 2);
     const noAir = startWatch(
       { ...handedOff, resources: { ...handedOff.resources, airReserve: 0 } },
@@ -451,7 +455,7 @@ describe("crew", () => {
 
   test("someone in a venting room flees to air even when nothing has power", () => {
     const start = edit(newWatch(), (draft) => {
-      draft.breach = { roomId: "reactor", startTick: draft.tick, patched: false };
+      stageBreach(draft, "reactor");
       draft.resources.fuel = 0;
       placeIn(memberAt(draft, 0), "reactor");
     });
@@ -471,7 +475,7 @@ describe("crew", () => {
 
   test("nobody heads into a venting room for a meal", () => {
     const start = edit(newWatch(), (draft) => {
-      draft.breach = { roomId: "galley", startTick: draft.tick, patched: false };
+      stageBreach(draft, "galley");
     });
     const venting = edit(runFor(start, 5 * TICKS_PER_SECOND), (draft) => {
       const member = memberAt(draft, 0);
@@ -696,8 +700,7 @@ describe("offline rooms", () => {
   test("endWatch hands back the rooms' condition, the systems and the corrupted records", () => {
     withoutIncidents();
 
-    const sealed = seal(runFor(atBreachOf(startWatch(opening, 2)), 5 * TICKS_PER_SECOND));
-    const ended = endWatch(sealed);
+    const ended = endWatch(patch(atBreachOf(startWatch(opening, 2, { breach: true }))));
 
     expect(ended.roomCondition).toEqual(opening.roomCondition);
     expect(ended.systems).toEqual(opening.systems);
@@ -711,11 +714,9 @@ describe("offline rooms", () => {
   });
 
   test("a breach in an offline room vents with someone inside, and stays unpowered once patched", () => {
-    // Watch seed 2 on run 2's opening ship breaches the medbay, which is offline.
-    const pending = startWatch(opening, 2);
-    const startTick = breachOf(pending).startTick;
-    const justBefore = runUntil(pending, (current) => current.tick === startTick - 1);
-    const occupied = edit(justBefore, (draft) => {
+    // A breach only opens in an online room; one that ran out has taken its
+    // room offline, and the hole vents on. Staged here in run 2's offline medbay.
+    const occupied = edit(startWatch(opening, 2), (draft) => {
       const [member] = draft.crew;
 
       if (member === undefined) {
@@ -730,8 +731,14 @@ describe("offline rooms", () => {
       member.route = [];
       member.target = null;
     });
-    // Shut in before the breach opens, so the occupant can't walk out.
-    const breached = step(seal(occupied));
+    // Shut in as the breach opens, so the occupant can't walk out.
+    const breached = step(
+      seal(
+        edit(occupied, (draft) => {
+          stageBreach(draft, "medbay");
+        }),
+      ),
+    );
 
     expect(breachOf(breached).roomId).toBe("medbay");
     expect(breachStatus(breached)).toBe("sealed");
@@ -786,25 +793,27 @@ describe("between watches", () => {
   test("a watch carries the distance to the star through unchanged", () => {
     // Not the fresh ship's 40, so a handoff that resets it can't pass.
     const ship = { ...createShip(7), distance: 13 };
-    const watch = startWatch(ship, 7);
+    const watch = startWatch(ship, 7, { breach: true });
 
     expect(watch.distance).toBe(13);
 
-    const sealed = seal(runFor(atBreachOf(watch), 5 * TICKS_PER_SECOND));
+    const sealed = patch(atBreachOf(watch));
 
     expect(endWatch(sealed).distance).toBe(13);
   });
 
   test("a watch carries the cryo bank through unchanged", () => {
+    withoutIncidents();
+
     // Not the fresh ship's bank, so a handoff that rebuilds it can't pass.
     const fresh = createShip(7);
     const cryo = { sleepers: fresh.cryo.sleepers.slice(1), embryos: 17 };
     const breachShip = { ...fresh, cryo };
-    const breachWatch = startWatch(breachShip, 7);
+    const breachWatch = startWatch(breachShip, 7, { breach: true });
 
     expect(breachWatch.cryo).toEqual(cryo);
 
-    const sealed = seal(runFor(atBreachOf(breachWatch), 5 * TICKS_PER_SECOND));
+    const sealed = patch(atBreachOf(breachWatch));
 
     expect(endWatch(sealed).cryo).toEqual(cryo);
 
@@ -814,13 +823,15 @@ describe("between watches", () => {
   });
 
   test("a watch carries the gene pool through unchanged", () => {
+    withoutIncidents();
+
     // Not the fresh ship's 60, so a handoff that resets it can't pass.
     const ship = { ...createShip(7), genePool: 23 };
-    const breachWatch = startWatch(ship, 7);
+    const breachWatch = startWatch(ship, 7, { breach: true });
 
     expect(breachWatch.genePool).toBe(23);
 
-    const sealed = seal(runFor(atBreachOf(breachWatch), 5 * TICKS_PER_SECOND));
+    const sealed = patch(atBreachOf(breachWatch));
 
     expect(endWatch(sealed).genePool).toBe(23);
 
@@ -829,39 +840,113 @@ describe("between watches", () => {
     expect(endWatch(expeditionWatch).genePool).toBe(23);
   });
 
-  test("End watch needs a started, resolved breach", () => {
+  test("End watch waits on the breach: pending, venting or sealed", () => {
+    withoutIncidents();
+
     expect(canEndWatch(newWatch())).toBe(false);
     expect(() => endWatch(newWatch())).toThrow();
     expect(canEndWatch(atBreach())).toBe(false);
+    expect(canEndWatch(seal(atBreach()))).toBe(false);
+    expect(canEndWatch(patch(atBreach()))).toBe(true);
   });
 
-  test("a sealed, unpatched breach carries into the next watch", () => {
-    const sealed = seal(runFor(atBreach(), 5 * TICKS_PER_SECOND));
+  test("a breach left to run out loses its room: offline, unpowered, switch refused, handed back offline", () => {
+    withoutIncidents();
+
+    const sealed = seal(atBreach());
     const roomId = breachOf(sealed).roomId;
-    const ship = endWatch(sealed);
 
-    expect(ship.breachedRoom).toBe(roomId);
+    expect(breachTask(sealed)).toMatchObject({ state: "open", clock: 90 * TICKS_PER_SECOND });
 
-    const next = startWatch(ship, 99);
+    const almost = runFor(sealed, 90 * TICKS_PER_SECOND - 1);
 
-    expect(next.breach).toEqual({ roomId, startTick: 0, patched: false });
-    expect(next.rooms[roomId].air).toBe(0);
-    expect(next.crew.some((member) => member.roomId === roomId)).toBe(false);
-    expect(breachStatus(next)).toBe("sealed");
-    expect(canEndWatch(next)).toBe(true);
+    expect(breachTask(almost)).toMatchObject({ state: "open", clock: 1 });
+    expect(almost.roomCondition[roomId]).toEqual({ status: "online" });
+    expect(canEndWatch(almost)).toBe(false);
+
+    const lost = step(almost);
+
+    expect(breachTask(lost).state).toBe("escalated");
+    expect(lost.roomCondition[roomId]).toEqual({ status: "offline" });
+    expect(lost.rooms[roomId].powered).toBe(false);
+    expect(issue(lost, { type: "toggleRoomPower", roomId })).toBe(lost);
+    expect(canEndWatch(lost)).toBe(true);
+    // The hole vents on until a drone patches it.
+    expect(breachStatus(lost)).toBe("sealed");
+    expect(canDispatchDrone(lost)).toBe(true);
+
+    const late = patch(lost);
+
+    expect(breachStatus(late)).toBe("patched");
+    expect(breachTask(late).state).toBe("escalated");
+
+    // With a door reopened, the unpatched hole still vents the deck's air to
+    // space; once patched, the lost room only shares the deck's air.
+    const [door] = doorsOf(roomId);
+
+    if (door === undefined) {
+      throw new Error("the breach room has no door");
+    }
+
+    const reserveLoss = (watch: Watch): number => {
+      const opened = issue(watch, { type: "toggleDoor", doorId: door.id });
+
+      return (
+        opened.resources.airReserve - runFor(opened, 20 * TICKS_PER_SECOND).resources.airReserve
+      );
+    };
+
+    expect(reserveLoss(lost)).toBeGreaterThan(2 * reserveLoss(late));
+    expect(late.roomCondition[roomId]).toEqual({ status: "offline" });
+    expect(endWatch(late).roomCondition[roomId]).toEqual({ status: "offline" });
   });
 
-  test("ending right after a paused seal hands off crew trapped inside alive", () => {
-    const venting = runFor(atBreach(), 3 * TICKS_PER_SECOND);
-    const trapped = seal(
-      edit(venting, (draft) => {
-        const member = memberAt(draft, 0);
+  test("a breach left open to run out ends the watch still venting, its room handed back offline", () => {
+    withoutIncidents();
 
-        placeIn(member, breachOf(draft).roomId);
-        member.ticksWithoutAir = 99;
-        placeIn(memberAt(draft, 1), "corridor");
-      }),
-    );
+    const open = atBreach();
+    const roomId = breachOf(open).roomId;
+    const lost = runFor(open, 90 * TICKS_PER_SECOND);
+
+    expect(lost.failure).toBeNull();
+    expect(breachTask(lost).state).toBe("escalated");
+    expect(breachStatus(lost)).toBe("venting");
+    expect(canEndWatch(lost)).toBe(true);
+    expect(endWatch(lost).roomCondition[roomId]).toEqual({ status: "offline" });
+  });
+
+  test("a patch on the clock's last tick saves the room", () => {
+    withoutIncidents();
+
+    const sealed = seal(atBreach());
+    const roomId = breachOf(sealed).roomId;
+    // Dispatched 250 ticks before the clock's last tick: the patch lands on it.
+    const dispatched = issue(runFor(sealed, 90 * TICKS_PER_SECOND - 250), {
+      type: "dispatchDrone",
+    });
+    const before = runFor(dispatched, 249);
+
+    expect(breachTask(before)).toMatchObject({ state: "open", clock: 1 });
+
+    const saved = step(before);
+
+    expect(breachStatus(saved)).toBe("patched");
+    expect(breachTask(saved).state).toBe("cleared");
+    expect(saved.roomCondition[roomId]).toEqual({ status: "online" });
+    expect(canEndWatch(saved)).toBe(true);
+  });
+
+  test("ending as the patch lands hands off crew trapped inside alive; a tick later they are lost", () => {
+    withoutIncidents();
+
+    const patched = patch(seal(atBreach()));
+    const trapped = edit(patched, (draft) => {
+      const member = memberAt(draft, 0);
+
+      placeIn(member, breachOf(draft).roomId);
+      member.ticksWithoutAir = 99;
+      placeIn(memberAt(draft, 1), "corridor");
+    });
     const id = memberAt(trapped, 0).id;
     const survivor = memberAt(trapped, 1).id;
     const endedAtOnce = endWatch(trapped).crew.map((person) => person.id);
@@ -872,13 +957,20 @@ describe("between watches", () => {
     expect(endedTickLater).toContain(survivor);
   });
 
-  test("ending before a dispatched drone patches carries the breach; drones reset", () => {
-    const sealed = seal(atBreach());
-    const enRoute = runFor(issue(sealed, { type: "dispatchDrone" }), 10);
-    const ship = endWatch(enRoute);
+  test("End watch waits for a dispatched drone's patch; the next watch's drones start docked", () => {
+    withoutIncidents();
 
-    expect(ship.breachedRoom).toBe(breachOf(sealed).roomId);
-    expect(startWatch(ship, 3).drones.every((drone) => drone.phase === "docked")).toBe(true);
+    const enRoute = runFor(issue(seal(atBreach()), { type: "dispatchDrone" }), 10);
+
+    expect(canEndWatch(enRoute)).toBe(false);
+
+    const patched = runFor(enRoute, 240);
+
+    expect(canEndWatch(patched)).toBe(true);
+    expect(patched.drones.some((drone) => drone.phase === "returning")).toBe(true);
+    expect(startWatch(endWatch(patched), 3).drones.every((drone) => drone.phase === "docked")).toBe(
+      true,
+    );
   });
 
   test("ids survive deaths, births and both conversions", () => {
@@ -890,7 +982,6 @@ describe("between watches", () => {
     });
     const ship = endWatch(withDeath);
 
-    expect(ship.breachedRoom).toBeNull();
     expect(ship.crew.map((person) => person.id)).not.toContain(memberAt(withDeath, 9).id);
     expect(ship.nextCrewNumber).toBe(11);
 
@@ -904,12 +995,12 @@ describe("between watches", () => {
     });
     ship.nextCrewNumber = 12;
 
-    const next = startWatch(ship, 8);
+    const next = startWatch(ship, 8, { breach: true });
     const child = next.crew.find((member) => member.id === "crew-11");
 
     expect(child?.needs.work).toBe(0);
 
-    const after = endWatch(seal(atBreachOf(next)));
+    const after = endWatch(patch(atBreachOf(next)));
 
     expect(after.crew.map((person) => person.id)).toContain("crew-11");
     expect(after.nextCrewNumber).toBe(12);
@@ -918,7 +1009,7 @@ describe("between watches", () => {
   test("earthborn and integration marks survive a watch", () => {
     withoutIncidents();
 
-    const ship = endWatch(seal(atBreach()));
+    const ship = endWatch(patch(atBreach()));
     const [first, second] = ship.crew;
 
     if (first === undefined || second === undefined) {
@@ -930,7 +1021,7 @@ describe("between watches", () => {
     second.origin = "earthborn";
     second.integrated = true;
 
-    const after = endWatch(seal(atBreachOf(startWatch(ship, 8))));
+    const after = endWatch(patch(atBreachOf(startWatch(ship, 8, { breach: true }))));
 
     expect(after.crew.find((person) => person.id === first.id)).toMatchObject({
       origin: "earthborn",
@@ -958,16 +1049,18 @@ describe("between watches", () => {
 
     expect(ship.crew[0]?.skill?.level).toBe(firstSkill);
 
-    const sealed = seal(atBreach());
-    const handedOff = endWatch(sealed);
-    const kept = structuredClone(sealed);
+    withoutIncidents();
+
+    const patched = patch(atBreach());
+    const handedOff = endWatch(patched);
+    const kept = structuredClone(patched);
 
     for (const person of handedOff.crew) {
       person.age += 20;
     }
 
     handedOff.resources.fuel = 0;
-    expect(sealed).toEqual(kept);
+    expect(patched).toEqual(kept);
   });
 });
 
@@ -980,7 +1073,6 @@ describe("watch kinds", () => {
     expect(watch.expedition?.inRangeTick).toBeGreaterThanOrEqual(200);
     expect(watch.expedition?.inRangeTick).toBeLessThanOrEqual(400);
     expect(breachStatus(watch)).toBe("none");
-    expect(isBreachResolved(watch)).toBe(true);
     expect(watch.crew.every((member) => member.eva === null)).toBe(true);
   });
 
@@ -1008,23 +1100,22 @@ describe("watch kinds", () => {
     expect(Object.values(watch.rooms).every((room) => room.air > 0)).toBe(true);
   });
 
-  test("a ship can't carry both a target and a sealed breach", () => {
-    const ship = endWatch(seal(atBreach()));
+  test("an expedition watch has no breach even when a test forces one", () => {
+    const watch = startWatch({ ...createShip(7), expedition: "comet" }, 7, { breach: true });
 
-    expect(ship.breachedRoom).not.toBeNull();
-    expect(() => startWatch({ ...ship, expedition: "comet" }, 7)).toThrow(
-      "an expedition watch can't carry a breach",
-    );
+    expect(watch.breach).toBeNull();
+    expect(watch.tasks.some((task) => task.kind === "breach")).toBe(false);
   });
 
   test("the target lasts one watch; a recovered record is handed back", () => {
+    withoutIncidents();
+
     const watch = startWatch({ ...createShip(7), expedition: "derelict-probe" }, 7);
     const ship = endWatch({ ...watch, recoveredRecord: true });
 
     expect(ship.expedition).toBeNull();
     expect(ship.recoveredRecord).toBe(true);
-    expect(ship.breachedRoom).toBeNull();
-    expect(endWatch(seal(atBreach())).recoveredRecord).toBe(false);
+    expect(endWatch(patch(atBreach())).recoveredRecord).toBe(false);
   });
 });
 

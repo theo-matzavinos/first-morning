@@ -1,6 +1,6 @@
 import type { Bay, BayId } from "./bays";
 import type { ArchiveRecordId, Restoring } from "./archive-records";
-import { isBreachResolved } from "./breach";
+import { rollBreach } from "./breach";
 import { clone } from "./clone";
 import type { CryoBank } from "./cryo";
 import { randomSpot } from "./crew";
@@ -9,11 +9,20 @@ import { drillSeed } from "./drill";
 import { dockedDrones, type Drone } from "./drones";
 import { isOutside, startExpedition, type Eva, type Expedition } from "./expedition";
 import { checkFailure } from "./failure";
-import { nextFloat, nextInt, pick, toSeed, type RngSource } from "./rng";
+import { nextFloat, pick, toSeed, type RngSource } from "./rng";
 import { isOnline, type RoomCondition, type SystemCondition, type SystemId } from "./rooms";
 import type { Person, Resources, Ship } from "./ship";
-import { addTask, blocksEndWatch, seedTasks, TASK_SALT, type Task, type TaskId } from "./tasks";
-import { TICKS_PER_SECOND } from "./ticks";
+import {
+  addTask,
+  blocksEndWatch,
+  isIncident,
+  seedTasks,
+  TASK_KINDS,
+  TASK_SALT,
+  type Task,
+  type TaskId,
+  type TaskSeed,
+} from "./tasks";
 
 // "eva": outside the ship, or walking to the airlock to leave (CrewMember.eva).
 // "tasked": sent to a task (CrewMember.task), walking to it or working it.
@@ -48,9 +57,12 @@ export type CrewMember = Person & {
   task: TaskId | null;
 };
 
+// The hole in the hull (breach.ts): its room, its incident, whose opensAt is
+// when it starts venting and whose clock says when the room is lost, and
+// whether a drone has patched it, which can come after the incident ran out.
 export type Breach = {
   roomId: RoomId;
-  startTick: number;
+  taskId: TaskId;
   patched: boolean;
 };
 
@@ -78,11 +90,12 @@ export type Watch = {
   // Each bay's power switch (toggleModulePower); endWatch hands it back.
   modulePower: Record<BayId, boolean>;
   drones: Drone[];
-  // A breach watch has a breach; an expedition watch has an expedition
-  // instead. Never both, never neither.
+  // A breach only when the hull's damage rolled one (breach.ts), never on an
+  // expedition watch, which has its expedition instead.
   breach: Breach | null;
   expedition: Expedition | null;
-  // In the order they were added; closed tasks stay, done or escalated.
+  // In the order they were added, the breach first; closed tasks stay, done,
+  // escalated or cleared.
   tasks: Task[];
   // Copied from the Ship; set when EVA crew bring a probe's record aboard.
   recoveredRecord: boolean;
@@ -96,8 +109,9 @@ export type Watch = {
   // Copied from the Ship and handed back unchanged: only births move it.
   genePool: number;
   // Copied from the Ship and handed back: a room that isn't online stays
-  // unpowered (rooms.ts); only a generation turn repairs, and only a commission
-  // live step brings a repaired room online (docs/adr/0014).
+  // unpowered (rooms.ts); only a generation turn repairs, only a commission
+  // live step brings a repaired room online (docs/adr/0014), and a breach that
+  // runs out takes its room offline (docs/adr/0015).
   roomCondition: Record<RoomId, RoomCondition>;
   // Copied from the Ship and handed back: the sidebar reads navigation; only
   // live steps change them, commissioning the drive or splicing navigation
@@ -112,16 +126,16 @@ export type Watch = {
   failure: Failure | null;
 };
 
-const BREACH_EARLIEST_TICK = 30 * TICKS_PER_SECOND;
-const BREACH_LATEST_TICK = 90 * TICKS_PER_SECOND;
 const STARTING_NEED_MAX = 0.6;
 
-// `drill` adds one drill (src/sim/drill.ts), for tests and the dev lever.
-export function startWatch(ship: Ship, seed: number, { drill = false } = {}): Watch {
-  if (ship.expedition !== null && ship.breachedRoom !== null) {
-    throw new Error("an expedition watch can't carry a breach");
-  }
-
+// `drill` adds one drill (src/sim/drill.ts), for tests and the dev lever;
+// `breach` places a breach whatever the hull's odds, for tests (none on an
+// expedition watch, or with no online side room).
+export function startWatch(
+  ship: Ship,
+  seed: number,
+  { drill = false, breach = false } = {},
+): Watch {
   const carried = clone(ship);
   const normalisedSeed = toSeed(seed);
   const source: RngSource = { rng: normalisedSeed };
@@ -130,35 +144,10 @@ export function startWatch(ship: Ship, seed: number, { drill = false } = {}): Wa
     air: roomArea(roomId),
   }));
 
-  // An expedition watch has no breach. Otherwise a breach sealed but never
-  // patched is this watch's crisis, already airless, or one is scheduled at a
-  // seeded time and room.
-  const carriedBreach = carried.breachedRoom;
-  let breach: Breach | null = null;
-
-  if (carriedBreach !== null) {
-    breach = { roomId: carriedBreach, startTick: 0, patched: false };
-    rooms[carriedBreach].air = 0;
-  } else if (carried.expedition === null) {
-    breach = {
-      roomId: pick(source, SIDE_ROOM_IDS),
-      startTick: nextInt(source, BREACH_EARLIEST_TICK, BREACH_LATEST_TICK),
-      patched: false,
-    };
-  }
-
-  const startingRooms: RoomId[] = [];
-
-  for (const roomId of SIDE_ROOM_IDS) {
-    if (roomId !== carriedBreach) {
-      startingRooms.push(roomId);
-    }
-  }
-
   const crew: CrewMember[] = [];
 
   for (const person of carried.crew) {
-    const roomId = pick(source, startingRooms);
+    const roomId = pick(source, SIDE_ROOM_IDS);
     const spot = randomSpot(source, roomId);
     const eat = nextFloat(source) * STARTING_NEED_MAX;
     const sleep = nextFloat(source) * STARTING_NEED_MAX;
@@ -197,7 +186,7 @@ export function startWatch(ship: Ship, seed: number, { drill = false } = {}): Wa
     bays: carried.bays,
     modulePower: carried.modulePower,
     drones: dockedDrones(),
-    breach,
+    breach: null,
     expedition: null,
     tasks: [],
     recoveredRecord: carried.recoveredRecord,
@@ -211,19 +200,64 @@ export function startWatch(ship: Ship, seed: number, { drill = false } = {}): Wa
     failure: null,
   };
 
-  // Rolled after the crew, so a breach watch's draws keep their order.
+  // Rolled after the crew, so the crew's draws are the same on every watch.
   if (carried.expedition !== null) {
     watch.expedition = startExpedition(source, carried.expedition);
     watch.rng = source.rng;
   }
 
-  // From a stream of their own, after every draw above, so no draw moves.
+  // From a stream of their own, after every draw above, so no draw moves: the
+  // breach first, so the kinds can keep clear of its room, then the kinds.
+  // Ids are given once the list is arranged, the breach first, so it runs
+  // first in every task pass (a patch clears it before anything else reads
+  // its room).
   const taskSource: RngSource = { rng: toSeed(normalisedSeed ^ TASK_SALT) };
+  const breachSeed = rollBreach(carried, taskSource, { force: breach });
+  const seeds: TaskSeed[] = [];
 
-  watch.tasks = seedTasks(carried, taskSource);
+  if (breachSeed !== null) {
+    seeds.push(breachSeed);
+  }
+
+  const context = { breachRoom: breachSeed?.roomId ?? null };
+
+  seeds.push(...seedTasks(carried, taskSource, context));
+
+  // Every watch has an incident (docs/adr/0015): when nothing seeded one, the
+  // first kind's fallback that has a room for one, in registry order: a breach
+  // wherever one could open, placed first like a rolled one, or else a power
+  // trip. With no room for either the watch starts without one.
+  let fallbackBreach: TaskSeed | null = null;
+
+  if (!seeds.some(isIncident)) {
+    for (const kind of Object.values(TASK_KINDS)) {
+      const fallback = kind.fallback?.(carried, taskSource, context) ?? null;
+
+      if (fallback === null) {
+        continue;
+      }
+
+      if (fallback.kind === "breach") {
+        fallbackBreach = fallback;
+        seeds.unshift(fallback);
+      } else {
+        seeds.push(fallback);
+      }
+
+      break;
+    }
+  }
+
+  for (const taskSeed of seeds) {
+    const task = addTask(watch.tasks, taskSeed, 0);
+
+    if (taskSeed === breachSeed || taskSeed === fallbackBreach) {
+      watch.breach = { roomId: task.roomId, taskId: task.id, patched: false };
+    }
+  }
 
   if (drill) {
-    addTask(watch.tasks, drillSeed(taskSource, breach?.roomId ?? null), 0);
+    addTask(watch.tasks, drillSeed(taskSource, watch.breach?.roomId ?? null), 0);
   }
 
   watch.taskRng = taskSource.rng;
@@ -234,12 +268,11 @@ export function startWatch(ship: Ship, seed: number, { drill = false } = {}): Wa
   return watch;
 }
 
-// End watch is offered only when the run hasn't failed, the breach (if any) is
-// sealed or patched, no incident is pending or open (tasks.ts) and nobody
-// alive is outside. It reads the latest snapshot, commands issued since the
-// last tick included.
+// End watch is offered only when the run hasn't failed, no incident is pending
+// or open (tasks.ts; the breach's is one) and nobody alive is outside. It reads
+// the latest snapshot, commands issued since the last tick included.
 export function canEndWatch(watch: Watch): boolean {
-  if (watch.failure !== null || !isBreachResolved(watch) || blocksEndWatch(watch)) {
+  if (watch.failure !== null || blocksEndWatch(watch)) {
     return false;
   }
 
@@ -249,7 +282,7 @@ export function canEndWatch(watch: Watch): boolean {
 export function endWatch(watch: Watch): Ship {
   if (!canEndWatch(watch)) {
     throw new Error(
-      "endWatch needs a watch that hasn't failed, whose breach is sealed or patched, with no incident pending or open and nobody alive outside",
+      "endWatch needs a watch that hasn't failed, with no incident pending or open and nobody alive outside",
     );
   }
 
@@ -268,19 +301,12 @@ export function endWatch(watch: Watch): Ship {
     }
   }
 
-  let breachedRoom: RoomId | null = null;
-
-  if (watch.breach !== null && !watch.breach.patched) {
-    breachedRoom = watch.breach.roomId;
-  }
-
   return clone({
     crew,
     nextCrewNumber: watch.nextCrewNumber,
     resources: watch.resources,
     roomPower: eachRoom((roomId) => watch.rooms[roomId].powered),
     doorOpen: eachDoor((doorId) => watch.doors[doorId].open),
-    breachedRoom,
     bays: watch.bays,
     modulePower: watch.modulePower,
     // An expedition lasts one watch.

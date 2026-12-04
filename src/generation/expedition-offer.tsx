@@ -118,9 +118,9 @@ export function ExpeditionOffer(props: ExpeditionOfferProps) {
           </ul>
         </fieldset>
         <p class="turn-note">
-          The fuel is burned when the years pass, with the years' own burn. The target is in range
-          during the next watch, in place of a breach: send up to three crew out on EVA and call
-          them back before their suit air runs out.
+          If you choose a target, its fuel is burned when the years pass, with the years' own burn,
+          and the next watch is an expedition watch, which has no breach: send up to three crew out
+          on EVA and call them back before their suit air runs out.
         </p>
       </Show>
     </section>

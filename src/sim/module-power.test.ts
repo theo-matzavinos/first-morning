@@ -16,6 +16,7 @@ import {
   type Ship,
   type Watch,
 } from "./index";
+import { breachTask } from "./breach";
 import { breachOf } from "./testing";
 
 // A module's power switch: toggleModulePower, held like a room's.
@@ -47,12 +48,14 @@ function switchOff(watch: Watch): Watch {
   return off;
 }
 
-function sealBreach(start: Watch): Watch {
+// Steps to the breach's opening, seals it and has a drone patch it (250
+// ticks), which closes its incident so End watch can be offered.
+function patchBreach(start: Watch): Watch {
   let watch = start;
 
   // Each step must advance, so a watch that fails early fails here instead of
   // looping forever on the same snapshot.
-  while (watch.tick < breachOf(start).startTick) {
+  while (watch.tick < breachTask(start).opensAt) {
     const next = step(watch);
 
     expect(next.tick).toBe(watch.tick + 1);
@@ -64,6 +67,14 @@ function sealBreach(start: Watch): Watch {
   }
 
   expect(breachStatus(watch)).toBe("sealed");
+
+  watch = issue(watch, { type: "dispatchDrone" });
+
+  for (let tick = 0; tick < 250; tick += 1) {
+    watch = step(watch);
+  }
+
+  expect(breachStatus(watch)).toBe("patched");
 
   return watch;
 }
@@ -95,9 +106,9 @@ test("a switch applies at once, without a tick, and two toggles restore it", () 
 });
 
 test("a switched-off scrubber stops refilling and burns its draw less fuel each tick", () => {
-  let on = startWatch(SCRUBBER_SHIP, SEED);
+  let on = startWatch(SCRUBBER_SHIP, SEED, { breach: true });
   let off = switchOff(on);
-  const breachStart = breachOf(on).startTick;
+  const breachStart = breachTask(on).opensAt;
 
   for (let tick = 1; tick < breachStart; tick += 1) {
     const onBefore = on.resources;
@@ -210,6 +221,8 @@ test("End watch carries the switch, a watch started from that ship keeps it", ({
     vi.spyOn(TASK_KINDS.friction, "seed").mockReturnValue([]),
     vi.spyOn(TASK_KINDS.fault, "seed").mockReturnValue([]),
     vi.spyOn(TASK_KINDS["pod-alarm"], "seed").mockReturnValue([]),
+    vi.spyOn(TASK_KINDS.breach, "fallback").mockReturnValue(null),
+    vi.spyOn(TASK_KINDS.fault, "fallback").mockReturnValue(null),
   ];
 
   onTestFinished(() => {
@@ -219,7 +232,7 @@ test("End watch carries the switch, a watch started from that ship keeps it", ({
   });
 
   // Paused: no step between the switch and End watch.
-  const off = switchOff(sealBreach(startWatch(SCRUBBER_SHIP, SEED)));
+  const off = switchOff(patchBreach(startWatch(SCRUBBER_SHIP, SEED, { breach: true })));
   const ship = endWatch(off);
   const next = startWatch(ship, SEED + 1);
 

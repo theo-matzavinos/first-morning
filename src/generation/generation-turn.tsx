@@ -914,14 +914,6 @@ export function GenerationTurn(props: GenerationTurnProps) {
             >
               Twenty years pass.
             </h1>
-            <Show when={props.ship.breachedRoom}>
-              {(room) => (
-                <p class="turn-lede">
-                  The crew patched the hull breach in the {room()} and reopened its doors.
-                </p>
-              )}
-            </Show>
-
             <CryoReport incoming={props.ship} outcome={result()} isLastTurn={isLastTurn} />
             <IntegrationReport outcome={result()} />
 

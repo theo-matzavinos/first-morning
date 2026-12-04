@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import {
   AIRLOCK,
@@ -17,6 +17,7 @@ import {
   step,
   SUIT_AIR_TICKS,
   TARGETS,
+  TASK_KINDS,
   TICKS_PER_SECOND,
   type CrewId,
   type CrewMember,
@@ -26,6 +27,17 @@ import {
   type Watch,
 } from "./index";
 import { nextFloat } from "./rng";
+
+// About EVA alone: seed 7's expeditions seed no incident, and no fallback
+// incident (docs/adr/0015) fills them, so End watch waits only on the team.
+beforeEach(() => {
+  vi.spyOn(TASK_KINDS.breach, "fallback").mockReturnValue(null);
+  vi.spyOn(TASK_KINDS.fault, "fallback").mockReturnValue(null);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 function expeditionWatch(target: TargetKind, seed = 7): Watch {
   return startWatch({ ...createShip(seed), expedition: target }, seed);
@@ -219,7 +231,7 @@ describe("launch", () => {
     expect(issue(launched, { type: "launchEva", crewIds: ["crew-2"] })).toBe(launched);
   });
 
-  test("a breach watch refuses every EVA command", () => {
+  test("a watch without an expedition refuses every EVA command", () => {
     const watch = runUntil(startWatch(createShip(7), 7), (current) => current.tick >= 400);
 
     expect(issue(watch, { type: "launchEva", crewIds: ["crew-1"] })).toBe(watch);

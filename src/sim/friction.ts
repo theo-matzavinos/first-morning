@@ -37,7 +37,7 @@ export const FRICTION: TaskKindSpec = {
   work: 15 * TICKS_PER_SECOND,
   clock: 60 * TICKS_PER_SECOND,
   haltsRoom: true,
-  seed: (ship, source) => {
+  seed: (ship, source, { breachRoom }) => {
     const unintegrated = ship.crew.filter((person) => !person.integrated);
     const canBeSettled = ship.crew.some((person) => canSettle(person));
     const isPossible = ship.crew.length >= 2 && unintegrated.length > 0 && canBeSettled;
@@ -56,7 +56,7 @@ export const FRICTION: TaskKindSpec = {
     const rooms: RoomId[] = [];
 
     for (const roomId of SIDE_ROOM_IDS) {
-      if (roomId !== ship.breachedRoom) {
+      if (roomId !== breachRoom) {
         rooms.push(roomId);
       }
     }

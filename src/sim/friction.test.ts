@@ -18,14 +18,18 @@ import {
   type TaskId,
   type Watch,
 } from "./index";
+import { breachTask } from "./breach";
 import { nextFloat, toSeed } from "./rng";
 import { JOURNEYMAN, type Person } from "./ship";
 import { TASK_SALT } from "./tasks";
 
-// Every case below adds its own tasks; the seeded route stubs nothing.
+// Every case below adds its own tasks; the seeded route stubs nothing, and
+// no fallback incident (docs/adr/0015) fills the watch they leave empty.
 beforeEach(() => {
   vi.spyOn(TASK_KINDS.sickness, "seed").mockReturnValue([]);
   vi.spyOn(TASK_KINDS.friction, "seed").mockReturnValue([]);
+  vi.spyOn(TASK_KINDS.breach, "fallback").mockReturnValue(null);
+  vi.spyOn(TASK_KINDS.fault, "fallback").mockReturnValue(null);
 });
 
 afterEach(() => {
@@ -177,7 +181,7 @@ describe("seeding", () => {
       for (const state of SEEDS) {
         const source = { rng: toSeed(state ^ TASK_SALT) };
 
-        expect(seed(candidate, source)).toEqual([]);
+        expect(seed(candidate, source, { breachRoom: null })).toEqual([]);
         expect(source.rng).toBe(toSeed(state ^ TASK_SALT));
       }
     }
@@ -189,18 +193,20 @@ describe("seeding", () => {
     const four: CrewId[] = ["crew-6", "crew-7", KOFI, LEILA];
     const five: CrewId[] = ["crew-5", ...four];
 
-    expect(seed(quarrelShip([KOFI]), { rng: between })).toEqual([]);
-    expect(seed(quarrelShip([KOFI, LEILA]), { rng: between })).toHaveLength(1);
-    expect(seed(quarrelShip(four), { rng: atCap })).toEqual([]);
-    expect(seed(quarrelShip(five), { rng: atCap })).toEqual([]);
+    expect(seed(quarrelShip([KOFI]), { rng: between }, { breachRoom: null })).toEqual([]);
+    expect(seed(quarrelShip([KOFI, LEILA]), { rng: between }, { breachRoom: null })).toHaveLength(
+      1,
+    );
+    expect(seed(quarrelShip(four), { rng: atCap }, { breachRoom: null })).toEqual([]);
+    expect(seed(quarrelShip(five), { rng: atCap }, { breachRoom: null })).toEqual([]);
   });
 
   test("a seeded quarrel names someone unintegrated, sits in a side room other than the breach's and opens 20 s to 2 min in", () => {
-    const ship: Ship = { ...quarrelShip(), breachedRoom: "galley" };
+    const ship = quarrelShip();
     let seeded = 0;
 
     for (let state = 1; state <= 400; state += 1) {
-      for (const quarrel of seed(ship, { rng: toSeed(state) })) {
+      for (const quarrel of seed(ship, { rng: toSeed(state) }, { breachRoom: "galley" })) {
         seeded += 1;
         expect([KOFI, LEILA]).toContain(quarrel.subject);
         expect(SIDE_ROOM_IDS).toContain(quarrel.roomId);
@@ -415,15 +421,15 @@ describe("the spread", () => {
   });
 
   test("it spreads only into a room with air, never an unpatched breach's, and ends where there is none", () => {
-    // Seed 1's breach watch, before its breach starts, with a quarrel in a
+    // Seed 1's watch with a breach, before it opens, with a quarrel in a
     // room of its own: only that room, `open` and the breach's room keep
     // their air.
     function breachWatch(open: RoomId | null, patched: boolean): Watch {
-      const watch = startWatch({ ...quarrelShip(), expedition: null }, 1);
+      const watch = startWatch({ ...quarrelShip(), expedition: null }, 1, { breach: true });
       const breach = watch.breach;
 
       if (breach === null) {
-        throw new Error("a breach watch needs a breach");
+        throw new Error("the watch needs a breach");
       }
 
       const quarrelRoom = SIDE_ROOM_IDS.find(
@@ -453,17 +459,18 @@ describe("the spread", () => {
       });
     }
 
-    const watch = startWatch({ ...quarrelShip(), expedition: null }, 1);
+    const watch = startWatch({ ...quarrelShip(), expedition: null }, 1, { breach: true });
     const breachRoom = watch.breach?.roomId ?? null;
     const open = SIDE_ROOM_IDS.find((roomId) => roomId !== breachRoom) ?? null;
 
-    expect(watch.breach?.startTick).toBeGreaterThan(1);
+    expect(breachTask(watch).opensAt).toBeGreaterThan(1);
 
-    // The quarrel is the watch's only task, task-1. Its own room has air but
-    // already a quarrel, so the breach's room is the only other way out.
-    expect(quarrelsOf(expire(breachWatch(open, false), "task-1")).at(-1)?.roomId).toBe(open);
-    expect(quarrelsOf(expire(breachWatch(null, false), "task-1"))).toHaveLength(1);
-    expect(quarrelsOf(expire(breachWatch(null, true), "task-1")).at(-1)?.roomId).toBe(breachRoom);
+    // The quarrel is the watch's only task after its breach, task-2. Its own
+    // room has air but already a quarrel, so the breach's room is the only
+    // other way out.
+    expect(quarrelsOf(expire(breachWatch(open, false), "task-2")).at(-1)?.roomId).toBe(open);
+    expect(quarrelsOf(expire(breachWatch(null, false), "task-2"))).toHaveLength(1);
+    expect(quarrelsOf(expire(breachWatch(null, true), "task-2")).at(-1)?.roomId).toBe(breachRoom);
   });
 
   test("it names another unintegrated member aboard once the first is gone, and ends when none is left aboard", () => {

@@ -28,3 +28,7 @@ W1 ships one kind, `drill`: no hooks, any member with a trade, 15 crew-seconds o
 - W3 owns incidents closing from outside crew work (a breach patched by a drone, for one); W1 adds no hook without a consumer.
 - The Breach watch glossary entry ("Every watch is one unless…") still describes today's watches. W3 makes the breach an incident and rewrites it.
 - `endWatch` throws while an incident is pending or open. `src/generation/preview.tsx` (which seals its breach before ending, and has its own failure outcome) and the bounded stepping helper in `src/app/flow.test.ts` called it, at W1, on watches no kind seeded. The first slice whose kind seeds incidents updates both (with docs/adr/0017 both send crew to open incidents each tick and end once `canEndWatch` allows): resolve or step past its incidents within their bound, and keep their failure handling, since a run that fails first never reaches `canEndWatch`.
+
+## Update (2026-12-05): the breach as an incident
+
+W3 (docs/adr/0015) takes on the three items above it owned: the breach is an incident in `TASK_KINDS`, rolled first as a watch starts; tasks close from outside crew work through `TaskKindSpec.cleared` (state `"cleared"`); and the Breach watch glossary entry is retired. The task panel and the deck's task markers skip the breach, which keeps its sidebar line and red marker. Every watch now has at least one incident unless no room could take one.

@@ -2,11 +2,9 @@ import { describe, expect, test } from "vitest";
 
 import {
   afterTheRay,
-  breachStatus,
+  canEndWatch,
   createShip,
-  doorsOf,
   endWatch,
-  issue,
   lifeSupportCapacity,
   startWatch,
   step,
@@ -34,7 +32,7 @@ import {
   REPAIR,
 } from "./refit";
 import { describeProgress } from "./refit-panel";
-import { breachOf, withLiveStepsDone, withSoundPods } from "../sim/testing";
+import { respondToIncidents, withLiveStepsDone, withSoundPods } from "../sim/testing";
 import { passGeneration, type TurnChoices } from "./turn";
 
 const KEEP_THREE: ArchiveRecordId[] = ["manual:engineering", "manual:medicine", "earth-culture"];
@@ -676,12 +674,9 @@ describe("the drive's repair", () => {
 
     let watch = startWatch(first.ship, 7);
 
-    while (breachStatus(watch) === "pending") {
-      watch = step(watch);
-    }
-
-    for (const door of doorsOf(breachOf(watch).roomId)) {
-      watch = issue(watch, { type: "toggleDoor", doorId: door.id });
+    // Played on to End watch as the scripted player answers incidents.
+    for (let tick = 0; tick < 10_000 && watch.failure === null && !canEndWatch(watch); tick += 1) {
+      watch = step(respondToIncidents(watch));
     }
 
     const watched = endWatch(watch);

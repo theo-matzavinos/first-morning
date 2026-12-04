@@ -15,13 +15,11 @@ import {
   canSendCrew,
   createShip,
   EXPEDITION_FUEL_COST,
-  doorsOf,
   endWatch,
   isOutside,
   issue,
   startWatch,
   step,
-  TASK_KINDS,
   type CrewId,
   type CrewMember,
   type Failure,
@@ -44,7 +42,7 @@ import {
   type TurnScreen,
   type WatchScreen,
 } from "./flow";
-import { breachOf, respondToIncidents } from "../sim/testing";
+import { respondToBreach, respondToIncidents } from "../sim/testing";
 import { writeEpilogue } from "./epilogue";
 
 afterEach(() => {
@@ -56,26 +54,16 @@ function firstWatch(seed: number): WatchScreen {
   return afterTheRayScreen(startRun(seed));
 }
 
-// Plays a watch to its breach, seals it and ends it, like a player closing the
-// breached room's doors, sending crew to each incident as it opens
-// (respondToIncidents) and waiting for the incidents to close before ending.
-function sealAndEnd(screen: WatchScreen): Ship {
-  return endWatch(sealAndPlay(screen));
+// Plays a watch and ends it, like a player answering every incident as it
+// opens (respondToIncidents: a drone to the breach, its doors closed once it
+// is empty, crew sent to the rest) and ending once End watch is offered.
+function playAndEnd(screen: WatchScreen): Ship {
+  return endWatch(playToEnd(screen));
 }
 
-// sealAndEnd up to the snapshot that offers End watch.
-function sealAndPlay(screen: WatchScreen): Watch {
-  let watch = stepUntil(startWatch(screen.ship, screen.seed), (current) => {
-    return current.tick >= breachOf(current).startTick;
-  });
-
-  for (const door of doorsOf(breachOf(watch).roomId)) {
-    if (watch.doors[door.id].open) {
-      watch = issue(watch, { type: "toggleDoor", doorId: door.id });
-    }
-  }
-
-  return stepUntil(watch, canEndWatch);
+// playAndEnd up to the snapshot that offers End watch.
+function playToEnd(screen: WatchScreen): Watch {
+  return stepUntil(startWatch(screen.ship, screen.seed), canEndWatch);
 }
 
 function memberOf(watch: Watch, id: CrewId): CrewMember {
@@ -164,7 +152,7 @@ describe("the full loop with an expedition", () => {
   test("offer, choice charged, expedition watch, launch, a covered hit, recall, haul spent next turn", () => {
     // Run 11's first turn offers a debris field (the recorded browser route).
     let watchScreen = firstWatch(11);
-    const turn1 = afterWatch(watchScreen, sealAndEnd(watchScreen));
+    const turn1 = afterWatch(watchScreen, playAndEnd(watchScreen));
 
     expect(expeditionOffers(turn1.seed)).toContain("debris-field");
 
@@ -288,24 +276,12 @@ describe("the full loop with an expedition", () => {
 });
 
 describe("a pod alarm in the voyage", () => {
-  // Run 2's first watch alarms on pod 3, whose own roll holds in turn 1: only
-  // the alarm can fail it. Plays the watch like sealAndEnd, answering the
-  // incidents or leaving them all.
-  function playRun2(respond: (current: Watch) => Watch): { watch: Watch; turn: TurnScreen } {
-    const screen = firstWatch(2);
-    let watch = stepUntil(
-      startWatch(screen.ship, screen.seed),
-      (current) => current.tick >= breachOf(current).startTick,
-      respond,
-    );
-
-    for (const door of doorsOf(breachOf(watch).roomId)) {
-      if (watch.doors[door.id].open) {
-        watch = issue(watch, { type: "toggleDoor", doorId: door.id });
-      }
-    }
-
-    watch = stepUntil(watch, canEndWatch, respond);
+  // Run 12's first watch alarms on pod 4, whose own roll holds in turn 1: only
+  // the alarm can fail it. Plays the watch like playAndEnd, answering the
+  // incidents or leaving all but a breach (respondToBreach).
+  function playRun12(respond: (current: Watch) => Watch): { watch: Watch; turn: TurnScreen } {
+    const screen = firstWatch(12);
+    const watch = stepUntil(startWatch(screen.ship, screen.seed), canEndWatch, respond);
 
     return { watch, turn: afterWatch(screen, endWatch(watch)) };
   }
@@ -319,31 +295,31 @@ describe("a pod alarm in the voyage", () => {
   }
 
   test("left to run out, it fails its pod next turn though the pod's roll holds", () => {
-    const opening = firstWatch(2);
+    const opening = firstWatch(12);
 
-    expect(alarmOf(startWatch(opening.ship, opening.seed))?.subject).toBe("sleeper-3");
-    expect(failingPods(opening.ship, turnSeed(2, 1))).toEqual([]);
+    expect(alarmOf(startWatch(opening.ship, opening.seed))?.subject).toBe("sleeper-4");
+    expect(failingPods(opening.ship, turnSeed(12, 1))).toEqual([]);
 
-    const { watch, turn } = playRun2((current) => current);
+    const { watch, turn } = playRun12(respondToBreach);
 
     expect(alarmOf(watch)?.state).toBe("escalated");
-    expect(failingPods(turn.ship, turn.seed)).toEqual(["sleeper-3"]);
-    expect(() => pass(turn, {})).toThrow("pod 3 is failing and needs an answer");
+    expect(failingPods(turn.ship, turn.seed)).toEqual(["sleeper-4"]);
+    expect(() => pass(turn, {})).toThrow("pod 4 is failing and needs an answer");
 
-    const outcome = pass(turn, { "sleeper-3": "repair" });
+    const outcome = pass(turn, { "sleeper-4": "repair" });
 
     expect(outcome.pods.map((pod) => [pod.sleeper.id, pod.choice])).toEqual([
-      ["sleeper-3", "repair"],
+      ["sleeper-4", "repair"],
     ]);
     expect(outcome.ship.cryo.sleepers.some((sleeper) => sleeper.alarmRanOut)).toBe(false);
   });
 
   test("steadied by the crew, the pod only rolls as usual", () => {
-    const { watch, turn } = playRun2(respondToIncidents);
+    const { watch, turn } = playRun12(respondToIncidents);
 
     expect(alarmOf(watch)?.state).toBe("done");
     // Still damaged: the pod keeps its 1-in-2 risk, which turn 1's roll spares.
-    expect(turn.ship.cryo.sleepers.find((sleeper) => sleeper.id === "sleeper-3")?.pod).toBe(
+    expect(turn.ship.cryo.sleepers.find((sleeper) => sleeper.id === "sleeper-4")?.pod).toBe(
       "damaged",
     );
     expect(failingPods(turn.ship, turn.seed)).toEqual([]);
@@ -402,7 +378,7 @@ describe("startRun", () => {
 describe("transitions", () => {
   test("a watch hands its ended ship and archive to the turn of the same number", () => {
     const watch = firstWatch(7);
-    const ended = sealAndEnd(watch);
+    const ended = playAndEnd(watch);
     const turn = afterWatch(watch, ended);
 
     expect(turn).toEqual({
@@ -432,7 +408,7 @@ describe("transitions", () => {
     const sickness = startWatch(screen.ship, screen.seed).tasks.find(
       (task) => task.kind === "sickness",
     );
-    const played = sealAndPlay(screen);
+    const played = playToEnd(screen);
     const treated = played.tasks.find((task) => task.id === sickness?.id);
     const turn = afterWatch(screen, endWatch(played));
 
@@ -441,7 +417,7 @@ describe("transitions", () => {
   });
 
   test("a turn hands its ship and archive to the next watch", () => {
-    const turn = afterWatch(firstWatch(7), sealAndEnd(firstWatch(7)));
+    const turn = afterWatch(firstWatch(7), playAndEnd(firstWatch(7)));
     const next = { ship: createShip(99), archive: ["earth-culture"] as Archive };
     const watch = nextWatch(turn, next);
 
@@ -454,7 +430,7 @@ describe("transitions", () => {
   });
 
   test("resources and crew pass through a real turn into the next watch, less the years' fuel", () => {
-    const turn = afterWatch(firstWatch(3), sealAndEnd(firstWatch(3)));
+    const turn = afterWatch(firstWatch(3), playAndEnd(firstWatch(3)));
     const choices = keepFirst(turn);
     const outcome = passGeneration(turn.ship, turn.archive, choices, turn.seed);
     const watch = nextWatch(turn, outcome);
@@ -469,7 +445,7 @@ describe("transitions", () => {
     expect(watch.archive).toEqual(choices.kept);
 
     // The next watch's end hands the reduced archive on, not a fresh one.
-    const secondTurn = afterWatch(watch, sealAndEnd(watch));
+    const secondTurn = afterWatch(watch, playAndEnd(watch));
 
     expect(secondTurn.number).toBe(2);
     expect(secondTurn.archive).toBe(outcome.archive);
@@ -478,7 +454,7 @@ describe("transitions", () => {
   test("the ray's damage passes through a watch and a turn into the next watch", () => {
     const opening = startRun(3);
     const watch1 = afterTheRayScreen(opening);
-    const turn = afterWatch(watch1, sealAndEnd(watch1));
+    const turn = afterWatch(watch1, playAndEnd(watch1));
     const outcome = passGeneration(turn.ship, turn.archive, keepFirst(turn), turn.seed);
     const watch2 = startWatch(nextWatch(turn, outcome).ship, watchSeed(3, 2));
 
@@ -573,14 +549,7 @@ describe("the voyage", () => {
   });
 
   test("a short last leg: 0.5 ly from watch 6 is two played turns, and the year follows the turn", () => {
-    // About distance and the epilogue's year. Seed 5's watch 6 seals all five
-    // crew in the breached galley, and an incident still to open (a sickness,
-    // a fault or a pod alarm) would hold End watch until they suffocate (W3
-    // owns that), so no incidents here.
-    vi.spyOn(TASK_KINDS.sickness, "seed").mockReturnValue([]);
-    vi.spyOn(TASK_KINDS.fault, "seed").mockReturnValue([]);
-    vi.spyOn(TASK_KINDS["pod-alarm"], "seed").mockReturnValue([]);
-
+    // About distance and the epilogue's year.
     const fresh = firstWatch(5);
     let screen: Screen = {
       ...fresh,
@@ -592,7 +561,7 @@ describe("the voyage", () => {
 
     // Two turns at most: a third watch would mean arrival didn't happen.
     while (screen.kind === "watch" && distances.length < 2) {
-      const turn = afterWatch(screen, sealAndEnd(screen));
+      const turn = afterWatch(screen, playAndEnd(screen));
 
       expect(turn.ship.distance).toBe(screen.ship.distance);
 
@@ -654,7 +623,7 @@ describe("the voyage", () => {
     while (screen.kind === "watch" && watches.length < 11) {
       watches.push(screen.number);
 
-      const turn = afterWatch(screen, sealAndEnd(screen));
+      const turn = afterWatch(screen, playAndEnd(screen));
       const outcome = passGeneration(turn.ship, turn.archive, keepFirst(turn), turn.seed);
 
       for (const pod of outcome.pods) {
@@ -714,7 +683,6 @@ describe("fail routes across a turn", () => {
     const fresh = createShip(1);
     const nearlyOut: Ship = {
       ...fresh,
-      breachedRoom: null,
       resources: { ...fresh.resources, airReserve: 0.01 },
     };
     const watch = nextWatch(TURN_1, { ship: nearlyOut, archive: FULL_ARCHIVE });

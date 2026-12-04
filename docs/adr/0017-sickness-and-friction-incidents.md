@@ -27,3 +27,7 @@ The task framework (docs/adr/0013) left the ship's state raising nothing but W2'
 - A patient who dies of something else leaves their sickness open, holding End watch, until a medic finishes its work or its clock runs out (then it does nothing more); closing it when the patient dies is W3's.
 - Incidents holding End watch can keep crew sealed in a breach room until they die; that response is W3's and W6's, and these kinds add to it.
 - Tests that are about something else stub `TASK_KINDS.sickness.seed` and `TASK_KINDS.friction.seed`; `parity.test.ts` replays its recorded runs with both stubbed.
+
+## Update (2026-12-05): this watch's breach and a patient dead of something else
+
+Since W3 (docs/adr/0015) the station moves to the quarters for the breach this watch rolled in the medbay, not a carried one, and friction never seeds in this watch's breach room, nor spreads into it while unpatched. A sickness clears (`cleared`, state `"cleared"`) once its patient is gone or dead of something else, releasing the medics, so End watch no longer waits on it.

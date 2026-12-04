@@ -26,7 +26,7 @@ import {
   type Watch,
 } from "./index";
 import { nextFloat, toSeed, type RngSource } from "./rng";
-import { respondToIncidents } from "./testing";
+import { respondToIncidents, stageBreach } from "./testing";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -66,6 +66,10 @@ function stepUntil(watch: Watch, isDone: (current: Watch) => boolean): Watch {
 
 describe("seeding", () => {
   test("draws only from the task stream: the watch's own stream, crew and rooms are as without faults", () => {
+    // Compared seeding alone: no fallback fills the watch without faults.
+    vi.spyOn(TASK_KINDS.breach, "fallback").mockReturnValue(null);
+    vi.spyOn(TASK_KINDS.fault, "fallback").mockReturnValue(null);
+
     let seeded = 0;
 
     for (const run of RUNS.slice(0, 50)) {
@@ -123,21 +127,31 @@ describe("seeding", () => {
     }
   });
 
-  test("never in the carried breach room, which has no air to work in", () => {
+  test("never in this watch's breach room, which has no air to work in once it opens", () => {
     let seeded = 0;
+    let inReactor = 0;
 
     for (const run of RUNS) {
-      const ship: Ship = { ...opening(run), breachedRoom: "reactor" };
+      const watch = startWatch(opening(run), run, { breach: true });
+      const breachRoom = watch.breach?.roomId;
 
-      for (const fault of faultsOf(startWatch(ship, run))) {
+      for (const fault of faultsOf(watch)) {
         seeded += 1;
 
-        expect(fault.roomId).not.toBe("reactor");
-        expect(fault.subject).not.toBe("drive");
+        expect(fault.roomId).not.toBe(breachRoom);
+
+        if (breachRoom === "reactor") {
+          expect(fault.subject).not.toBe("drive");
+        }
+      }
+
+      if (breachRoom === "reactor") {
+        inReactor += 1;
       }
     }
 
     expect(seeded).toBeGreaterThan(0);
+    expect(inReactor).toBeGreaterThan(0);
   });
 
   test("a ship whose systems work rolls only the power trip", () => {
@@ -180,7 +194,7 @@ describe("seeding", () => {
       const source: RngSource = { rng: toSeed(run) };
       const threeDraws: RngSource = { rng: toSeed(run) };
 
-      expect(seed(allOff, source)).toEqual([]);
+      expect(seed(allOff, source, { breachRoom: null })).toEqual([]);
 
       nextFloat(threeDraws);
       nextFloat(threeDraws);
@@ -281,11 +295,15 @@ describe("the task", () => {
 
 // Watch 1 of a fresh ship, without its own faults, with one fault open in
 // `roomId` at the room's middle: a test-owned draft (Watch is plain data).
+// An expedition watch, so no breach shares the task list, and no fallback
+// trip: the fault is task-1.
 function withOpenFault(roomId: RoomId): Watch {
   const seed = vi.spyOn(TASK_KINDS.fault, "seed").mockReturnValue([]);
-  const watch = structuredClone(startWatch(createShip(1), 1));
+  const fallback = vi.spyOn(TASK_KINDS.fault, "fallback").mockReturnValue(null);
+  const watch = structuredClone(startWatch({ ...createShip(1), expedition: "comet" }, 1));
 
   seed.mockRestore();
+  fallback.mockRestore();
 
   const room = DECK.rooms[roomId];
 
@@ -415,9 +433,11 @@ describe("a neglected fault shorts its room", () => {
   // A comet watch (no breach) with only this fault, one tick from running out.
   function aboutToShort(): Watch {
     const seed = vi.spyOn(TASK_KINDS.fault, "seed").mockReturnValue([]);
+    const fallback = vi.spyOn(TASK_KINDS.fault, "fallback").mockReturnValue(null);
     const watch = structuredClone(startWatch({ ...createShip(1), expedition: "comet" }, 1));
 
     seed.mockRestore();
+    fallback.mockRestore();
 
     const room = DECK.rooms.galley;
     const fault = addTask(
@@ -516,7 +536,7 @@ describe("a neglected fault shorts its room", () => {
     const breached = structuredClone(shorted);
 
     breached.tasks = [];
-    breached.breach = { roomId: "galley", startTick: 0, patched: false };
+    stageBreach(breached, "galley");
 
     const switchedOff = structuredClone(shorted);
 
@@ -524,9 +544,9 @@ describe("a neglected fault shorts its room", () => {
     switchedOff.rooms.galley.powered = false;
 
     // Both: one vent, not two.
-    const both = structuredClone(breached);
+    const both = structuredClone(shorted);
 
-    both.tasks = structuredClone(shorted.tasks);
+    stageBreach(both, "galley");
 
     const full = shorted.rooms.galley.air;
 

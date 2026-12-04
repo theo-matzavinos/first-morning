@@ -5,7 +5,8 @@ import type { Watch } from "./watch";
 // The damage a room and a ship system can carry. The ray (ray.ts) leaves some
 // rooms offline; a generation turn repairs them through the refit queue, and
 // the repaired room awaits commissioning until crew commission it in a watch
-// (docs/adr/0014), the only change a watch makes to a room's condition. A room
+// (docs/adr/0014). A watch changes a room's condition only there, and when a
+// breach runs out and takes its room offline (docs/adr/0015). A room
 // that isn't online is unpowered, as if switched off for good: it still holds
 // air and crew can cross it, but it tops up nothing and serves no need.
 

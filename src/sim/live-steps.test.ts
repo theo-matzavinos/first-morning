@@ -23,8 +23,10 @@ import {
   type TaskId,
   type Watch,
 } from "./index";
+import { rollBreach } from "./breach";
 import { toSeed } from "./rng";
 import { seedTasks, TASK_SALT } from "./tasks";
+import { stageBreach } from "./testing";
 
 // The three live-step kinds (docs/adr/0014): what the ship's waiting work
 // raises as a watch starts, and what finishing each one changes at once.
@@ -37,6 +39,8 @@ beforeEach(() => {
   vi.spyOn(TASK_KINDS.friction, "seed").mockReturnValue([]);
   vi.spyOn(TASK_KINDS.fault, "seed").mockReturnValue([]);
   vi.spyOn(TASK_KINDS["pod-alarm"], "seed").mockReturnValue([]);
+  vi.spyOn(TASK_KINDS.breach, "fallback").mockReturnValue(null);
+  vi.spyOn(TASK_KINDS.fault, "fallback").mockReturnValue(null);
 });
 
 afterEach(() => {
@@ -262,7 +266,7 @@ describe("seeding", () => {
     const untouched = structuredClone(ship);
     const source = { rng: 7 };
 
-    seedTasks(ship, source);
+    seedTasks(ship, source, { breachRoom: null });
 
     expect(ship).toEqual(untouched);
     expect(source.rng).toBe(7);
@@ -552,16 +556,18 @@ describe("a pod alarm on a pod awaiting its splice", () => {
     return watch.cryo.sleepers.find((sleeper) => sleeper.id === "sleeper-2");
   }
 
-  test("spliced before the alarm runs out, the pod is sound and never flagged", () => {
+  // A sound pod clears its alarm (docs/adr/0015).
+  test("spliced before the alarm runs out, the pod is sound, its alarm cleared and never flagged", () => {
     const { watch, alarm } = withAlarm(1_500);
-    let { done } = workUntilDone(watch, taskFor(watch, "pod-splice", "sleeper-2"), [ENGINEER]);
+    const { done } = workUntilDone(watch, taskFor(watch, "pod-splice", "sleeper-2"), [ENGINEER]);
 
     expect(podTwo(done)?.pod).toBe("sound");
 
-    const ranOut = stepUntilClosed(done, alarm.id);
+    const closed = stepUntilClosed(done, alarm.id);
 
-    expect(stateOf(ranOut, alarm.id)).toBe("escalated");
-    expect(podTwo(ranOut)).toMatchObject({ pod: "sound", alarmRanOut: false });
+    expect(stateOf(closed, alarm.id)).toBe("cleared");
+    expect(podTwo(closed)).toMatchObject({ pod: "sound", alarmRanOut: false });
+    expect(canEndWatch(closed)).toBe(true);
   }, 30_000);
 
   test("an alarm run out first flags the pod; the splice still makes it sound", () => {
@@ -578,7 +584,7 @@ describe("a pod alarm on a pod awaiting its splice", () => {
 
   // The real seed, not an added task: on a bank whose only unsound pod is
   // paid and awaiting its splice, seed 2's roll raises an alarm on it.
-  test("the seed picks a pod awaiting its splice, and the splice doesn't close its alarm", () => {
+  test("the seed picks a pod awaiting its splice, and the splice clears its alarm", () => {
     vi.spyOn(TASK_KINDS["pod-alarm"], "seed").mockRestore();
 
     const ship = waitingShip();
@@ -598,12 +604,11 @@ describe("a pod alarm on a pod awaiting its splice", () => {
     const { done } = workUntilDone(watch, taskFor(watch, "pod-splice", "sleeper-2"), [ENGINEER]);
 
     expect(podTwo(done)?.pod).toBe("sound");
-    expect(stateOf(done, alarm.id)).toMatch(/^(pending|open)$/);
-    expect(canEndWatch(done)).toBe(false);
 
     const closed = stepUntilClosed(done, alarm.id);
 
-    expect(stateOf(closed, alarm.id)).toBe("escalated");
+    expect(closed.tick - done.tick).toBeLessThanOrEqual(1);
+    expect(stateOf(closed, alarm.id)).toBe("cleared");
     expect(podTwo(closed)).toMatchObject({ pod: "sound", alarmRanOut: false });
     expect(canEndWatch(closed)).toBe(true);
   }, 30_000);
@@ -626,7 +631,9 @@ describe("End watch", () => {
     // The next watch raises the rest again, from no work.
     const next = startWatch(ship, SEED + 1);
 
-    expect(next.tasks.map((task) => [task.subject, task.work])).toEqual([
+    const liveSteps = next.tasks.filter((task) => task.kind !== "breach");
+
+    expect(liveSteps.map((task) => [task.subject, task.work])).toEqual([
       ["bay-2", 0],
       ["bay-3", 0],
       ["medbay", 0],
@@ -657,5 +664,165 @@ describe("inertness", () => {
     expect(waiting.tick).toBe(1_200);
     expect(waiting.failure).toBeNull();
     expect(waiting.tasks.every((task) => task.state === "open" && task.work === 0)).toBe(true);
+  }, 30_000);
+});
+
+// W2 × W3 (docs/adr/0015): a breach that runs out in a room awaiting its
+// commissioning loses the repair, and a splice beats its pod's alarm.
+describe("a breach against the live steps", () => {
+  // The reactor's repair, the drive's and a school in bay 1 all await
+  // commissioning, all three worked from the reactor.
+  function reactorShip(): Ship {
+    const ship = waitingShip();
+
+    return {
+      ...ship,
+      bays: { ...ship.bays, "bay-1": { status: "awaiting-commission", module: "school" } },
+      roomCondition: { ...ship.roomCondition, reactor: { status: "awaiting-commission" } },
+    };
+  }
+
+  test("a room lost while it awaits clears its own commission only, releasing its workers", () => {
+    const watch = startWatch(reactorShip(), SEED);
+    const room = taskFor(watch, "commission", "reactor");
+    const drive = taskFor(watch, "commission", "drive");
+    const bay = taskFor(watch, "commission", "bay-1");
+
+    expect([room, drive, bay].map((task) => task.roomId)).toEqual([
+      "reactor",
+      "reactor",
+      "reactor",
+    ]);
+
+    let sent = issue(watch, { type: "sendCrew", taskId: room.id, crewIds: [ENGINEER] });
+
+    for (let tick = 0; tick < 50; tick += 1) {
+      sent = step(sent);
+    }
+
+    // As a breach running out there would leave it.
+    const lost = structuredClone(sent);
+
+    lost.roomCondition.reactor = { status: "offline" };
+    lost.rooms.reactor.powered = false;
+
+    const after = step(lost);
+
+    expect(stateOf(after, room.id)).toBe("cleared");
+    expect(after.crew.find((member) => member.id === ENGINEER)?.task).toBeNull();
+    expect(stateOf(after, drive.id)).toBe("open");
+    expect(stateOf(after, bay.id)).toBe("open");
+    expect(after.roomCondition.reactor).toEqual({ status: "offline" });
+
+    // The drive's and the module's jobs still finish there.
+    const { done } = workUntilDone(after, taskFor(after, "commission", "drive"), [ENGINEER]);
+
+    expect(done.systems.drive).toEqual({ status: "working" });
+
+    const { done: built } = workUntilDone(done, taskFor(done, "commission", "bay-1"), [ENGINEER]);
+
+    expect(built.bays["bay-1"]).toEqual({ status: "built", module: "school" });
+    expect(built.roomCondition.reactor).toEqual({ status: "offline" });
+  }, 30_000);
+
+  // The breach is first in the task list, natural or the fallback's, so on the
+  // tick it runs out its room is lost before the commission's last work lands.
+  test.each(["rolled", "fallback"] as const)(
+    "a %s breach running out on the commission's last tick loses the room; the job clears",
+    (breach) => {
+      const ship: Ship = { ...waitingShip(), expedition: null };
+
+      // A watch whose own roll hits, or one whose roll misses and takes the
+      // fallback's breach.
+      if (breach === "fallback") {
+        vi.spyOn(TASK_KINDS.breach, "fallback").mockRestore();
+      }
+
+      const run = [1, 2, 3, 4, 5, 6, 7, 8].find((candidate) => {
+        const rolled = rollBreach(ship, { rng: toSeed(toSeed(candidate) ^ TASK_SALT) });
+
+        return (rolled !== null) === (breach === "rolled");
+      });
+
+      if (run === undefined) {
+        throw new Error(`no watch among seeds 1 to 8 with a ${breach} breach`);
+      }
+
+      const start = startWatch(ship, run);
+
+      expect(start.tasks[0]?.kind).toBe("breach");
+
+      // Held off until the engineer is a tick from done.
+      const quiet = structuredClone(start);
+
+      quiet.tasks[0]!.opensAt = Number.MAX_SAFE_INTEGER;
+
+      const job = taskFor(quiet, "commission", "medbay");
+      const { before } = workUntilDone(quiet, job, [ENGINEER]);
+      const draft = structuredClone(before);
+      const hole = stageBreach(draft, "medbay");
+
+      hole.clock = 1;
+
+      const after = step(draft);
+
+      expect(stateOf(after, hole.id)).toBe("escalated");
+      expect(stateOf(after, job.id)).toBe("cleared");
+      expect(after.roomCondition.medbay).toEqual({ status: "offline" });
+      expect(after.rooms.medbay.powered).toBe(false);
+      expect(after.crew.find((member) => member.id === ENGINEER)?.task).toBeNull();
+    },
+    30_000,
+  );
+
+  test("a commission's hook leaves a room no longer awaiting it as it is", () => {
+    const watch = structuredClone(startWatch(waitingShip(), SEED));
+    const job = taskFor(watch, "commission", "medbay");
+
+    watch.roomCondition.medbay = { status: "offline" };
+    watch.rooms.medbay.powered = false;
+    TASK_KINDS.commission.done?.(watch, job);
+
+    expect(watch.roomCondition.medbay).toEqual({ status: "offline" });
+    expect(watch.rooms.medbay.powered).toBe(false);
+  });
+
+  test("a splice finishing on its alarm's last tick clears it; another pod's alarm runs on", () => {
+    const medbay = DECK.rooms.medbay;
+    const alarmOn = (subject: string) => ({
+      kind: "pod-alarm" as const,
+      roomId: "medbay" as const,
+      x: medbay.x + medbay.width / 2,
+      y: medbay.y + medbay.height - 1,
+      opensAt: 0,
+      subject,
+    });
+
+    // Seeded, so each alarm stands where the kind's order puts it.
+    vi.spyOn(TASK_KINDS["pod-alarm"], "seed").mockReturnValue([
+      alarmOn("sleeper-2"),
+      alarmOn("sleeper-4"),
+    ]);
+
+    const watch = startWatch(waitingShip(), SEED);
+    const mine = taskFor(watch, "pod-alarm", "sleeper-2");
+    const other = taskFor(watch, "pod-alarm", "sleeper-4");
+    const { before } = workUntilDone(watch, taskFor(watch, "pod-splice", "sleeper-2"), [ENGINEER]);
+
+    expect(stateOf(before, mine.id)).toBe("open");
+    expect(taskHalt(before, taskFor(before, "pod-splice", "sleeper-2"))).toBeNull();
+
+    const draft = structuredClone(before);
+
+    draft.tasks.find((task) => task.id === mine.id)!.clock = 1;
+
+    const after = step(draft);
+
+    expect(after.cryo.sleepers.find((sleeper) => sleeper.id === "sleeper-2")).toMatchObject({
+      pod: "sound",
+      alarmRanOut: false,
+    });
+    expect(stateOf(after, mine.id)).toBe("cleared");
+    expect(stateOf(after, other.id)).toBe("open");
   }, 30_000);
 });

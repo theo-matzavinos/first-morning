@@ -2,11 +2,10 @@ import { describe, expect, test, vi } from "vitest";
 
 import {
   afterTheRay,
-  breachStatus,
+  canEndWatch,
   canLaunchEva,
   canSendCrew,
   createShip,
-  doorsOf,
   endWatch,
   EXPEDITION_FUEL_COST,
   isInRange,
@@ -33,7 +32,7 @@ import { expeditionOffers } from "./expedition";
 import { yearsBurn } from "./fuel";
 import { JOURNEYMAN } from "./teaching";
 import { passGeneration, type TurnChoices, type TurnOutcome } from "./turn";
-import { breachOf, withSoundPods } from "../sim/testing";
+import { respondToIncidents, withSoundPods } from "../sim/testing";
 
 const KEEP_THREE: ArchiveRecordId[] = ["manual:engineering", "manual:medicine", "earth-culture"];
 
@@ -546,6 +545,8 @@ describe("handoffs", () => {
     vi.spyOn(TASK_KINDS.friction, "seed").mockReturnValue([]);
     vi.spyOn(TASK_KINDS.fault, "seed").mockReturnValue([]);
     vi.spyOn(TASK_KINDS["pod-alarm"], "seed").mockReturnValue([]);
+    vi.spyOn(TASK_KINDS.breach, "fallback").mockReturnValue(null);
+    vi.spyOn(TASK_KINDS.fault, "fallback").mockReturnValue(null);
 
     let watch = startWatch(outcome.ship, seed);
     const commission = watch.tasks.find(
@@ -571,20 +572,12 @@ describe("handoffs", () => {
 
     expect(watch.bays["bay-1"]).toEqual({ status: "built", module: "hydroponics-bay" });
 
-    const breachStart = breachOf(watch).startTick;
-
-    while (watch.failure === null && watch.tick < breachStart) {
-      watch = step(watch);
+    // Played on to End watch as the scripted player answers incidents.
+    for (let tick = 0; tick < 10_000 && watch.failure === null && !canEndWatch(watch); tick += 1) {
+      watch = step(respondToIncidents(watch));
     }
 
     expect(watch.failure).toBeNull();
-    expect(breachStatus(watch)).not.toBe("pending");
-
-    for (const door of doorsOf(breachOf(watch).roomId)) {
-      if (watch.doors[door.id].open) {
-        watch = issue(watch, { type: "toggleDoor", doorId: door.id });
-      }
-    }
 
     // Three more places and 120 more burn from the next turn.
     const commissioned = endWatch(watch);

@@ -157,7 +157,9 @@ export function advanceDrones(draft: Watch): void {
       drone.phase = "returning";
       drone.ticksLeft = DRONE_PHASE_TICKS.returning;
 
-      // Only a breach watch dispatches a drone to patch.
+      // Only a watch with a breach dispatches a drone to patch. The hole stops
+      // venting now, and its incident clears in this tick's task pass
+      // (breach.ts), unless it already ran out.
       if (draft.breach !== null) {
         draft.breach.patched = true;
       }
