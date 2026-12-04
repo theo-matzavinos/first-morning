@@ -1,15 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import { colonyScore } from "../app/colony-score";
-import {
-  afterTheRay,
-  BURNS,
-  COAST_DISTANCE,
-  createShip,
-  decelerationCheck,
-  EXPEDITION_FUEL_COST,
-  type Ship,
-} from "../sim";
+import { afterTheRay, COAST_DISTANCE, createShip, decelerationCheck, type Ship } from "../sim";
 import { keepCount, openingArchive } from "./archive";
 import { wakeSleepers } from "./cryo";
 import { evenCurriculum } from "./curriculum";
@@ -402,40 +394,48 @@ describe("passGeneration with failing pods", () => {
   });
 
   // Two fixtures, the burn alone and with a target: the repair is paid first,
-  // and the drive's burn is checked against what it leaves.
-  test("the drive's burn must fit the fuel the repairs and the target leave", () => {
-    const ship = opening();
-    const pods: PodChoices = { "sleeper-1": "repair", "sleeper-5": "let-go" };
-    const target = findOffer(ship);
-    const cases: [Partial<TurnChoices>, number][] = [
-      [{ pods, burn: "push" }, POD_REPAIR_FUEL + BURNS.push.fuel],
-      [
-        { ...podsFor(ship, target.seed), expedition: target.kind, burn: "push" },
-        POD_REPAIR_FUEL + EXPEDITION_FUEL_COST + BURNS.push.fuel,
-      ],
+  // and the drive's burn is checked against what it leaves. The refusal and
+  // the allowance are separate tests, so a wrong refusal can't hide the
+  // allowance.
+  describe("the drive's burn must fit the fuel the repairs and the target leave", () => {
+    // 300 repair + 900 push, and 300 repair + 500 expedition + 900 push.
+    const cases: [string, number, boolean][] = [
+      ["the push", 1_200, false],
+      ["the target and the push", 1_700, true],
     ];
 
-    ship.systems = { ...ship.systems, drive: { status: "working" } };
+    function drafted(withTarget: boolean, fuel: number) {
+      const ship = opening();
+      const target = findOffer(ship);
+      const choices: Partial<TurnChoices> = withTarget
+        ? { ...podsFor(ship, target.seed), expedition: target.kind, burn: "push" }
+        : { pods: { "sleeper-1": "repair", "sleeper-5": "let-go" }, burn: "push" };
 
-    for (const [choices, enough] of cases) {
-      const seed = choices.expedition === undefined ? MIXED : target.seed;
+      ship.systems = { ...ship.systems, drive: { status: "working" } };
+      ship.resources.fuel = fuel;
 
-      ship.resources.fuel = enough - 1;
-      expect(() => pass(ship, seed, choices)).toThrow("can't push: needs 1000 fuel");
+      return { ship, seed: withTarget ? target.seed : MIXED, choices };
+    }
 
-      ship.resources.fuel = enough;
+    test.each(cases)("a repair and %s are refused one short of %i", (_, enough, withTarget) => {
+      const { ship, seed, choices } = drafted(withTarget, enough - 1);
 
+      expect(() => pass(ship, seed, choices)).toThrow("can't push: needs 900 fuel");
+    });
+
+    test.each(cases)("a repair and %s go with exactly %i", (_, enough, withTarget) => {
+      const { ship, seed, choices } = drafted(withTarget, enough);
       const outcome = pass(ship, seed, choices);
 
       expect(outcome.burn).toBe("push");
-      expect(outcome.driveFuel).toBe(BURNS.push.fuel);
+      expect(outcome.driveFuel).toBe(900);
       // Nothing left for the years: the repair was paid before the burn, not
       // hidden by the years' clamp.
       expect(outcome.yearsBurned).toBe(0);
       expect(outcome.expedition).toBe(choices.expedition ?? null);
       expect(outcome.pods.map((pod) => pod.choice)).toContain("repair");
       expect(outcome.ship.resources.fuel).toBe(0);
-    }
+    });
   });
 
   test("on the approach the pods are answered the same way, and a sleeper let go never scores", () => {

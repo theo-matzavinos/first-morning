@@ -151,7 +151,7 @@ _Avoid_: nav (in prose)
 
 **Drive repair**: Bringing the drive back: 20 feedstock and half a module's work, planned in a generation turn as its one new job once navigation works (a nav record restored that turn counts), in the same queue as refits and room repairs. A drive repaired in a turn can burn from the next.
 
-**Burn**: What the drive does over a generation turn's twenty years: coast (0.4 ly, no extra fuel), cruise (0.6 ly for 300 fuel) or push (1.0 ly for 1000 fuel). A paid burn is charged after the expedition and before the years' burn, and needs its full price in the fuel the expedition leaves; coast is always possible.
+**Burn**: What the drive does over a generation turn's twenty years: coast (0.4 ly, no extra fuel), cruise (0.6 ly for 300 fuel) or push (1.0 ly for 900 fuel). A paid burn is charged after the expedition and before the years' burn, and needs its full price in the fuel the expedition leaves; coast is always possible.
 
 **Coast / Cruise / Push**: The three burns, slowest and cheapest first.
 

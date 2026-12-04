@@ -601,7 +601,8 @@ describe("a failing pod's answers", () => {
     expect(forcedWakes(["sleeper-1", "sleeper-2", "sleeper-5"], twoForced.pods)).toBe(2);
   });
 
-  test("a repair needs its fuel after the other repairs and the expedition, and says what took it", () => {
+  // One test per case, so a wrong refusal can't hide the allowance after it.
+  describe("a repair needs its fuel after the other repairs and the expedition, and says what took it", () => {
     const cases: [number, Partial<PodDraft>, string | null][] = [
       [299, {}, "Repair needs 300 fuel; the ship holds 299."],
       [300, {}, null],
@@ -627,7 +628,8 @@ describe("a failing pod's answers", () => {
         { pods: { "sleeper-1": "repair", "sleeper-2": "repair" }, expedition: target() },
         null,
       ],
-      [1299, { burn: "push" }, "Repair needs 300 fuel; the push takes 1000 of 1299."],
+      [1199, { burn: "push" }, "Repair needs 300 fuel; the push takes 900 of 1199."],
+      [1200, { burn: "push" }, null],
       [
         1399,
         { burn: "cruise", expedition: target(), pods: { "sleeper-1": "repair" } },
@@ -636,11 +638,11 @@ describe("a failing pod's answers", () => {
       [1400, { burn: "cruise", expedition: target(), pods: { "sleeper-1": "repair" } }, null],
     ];
 
-    for (const [fuel, extra, reason] of cases) {
+    test.each(cases)("%i fuel, %j: %s", (fuel, extra, reason) => {
       expect(podAnswerRefusals(opening(fuel), ALL_THREE, "sleeper-5", draft(extra)).repair).toBe(
         reason,
       );
-    }
+    });
   });
 
   test("letting go is never refused", () => {

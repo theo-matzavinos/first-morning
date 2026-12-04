@@ -88,12 +88,12 @@ describe("the voyage", () => {
 });
 
 describe("burns", () => {
-  test("coast, cruise and push cover 0.4, 0.6 and 1.0 ly for 0, 300 and 1000 fuel", () => {
+  test("coast, cruise and push cover 0.4, 0.6 and 1.0 ly for 0, 300 and 900 fuel", () => {
     expect(BURN_KINDS).toEqual(["coast", "cruise", "push"]);
     expect(BURNS).toEqual({
       coast: { distance: 4, fuel: 0 },
       cruise: { distance: 6, fuel: 300 },
-      push: { distance: 10, fuel: 1_000 },
+      push: { distance: 10, fuel: 900 },
     });
   });
 

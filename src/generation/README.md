@@ -200,7 +200,7 @@ driveRepairRefusal(staged); // null, "needs navigation", "already under way", "t
 // 3. A burn, from the turn after the repair is done; on the fuel the pod repairs leave
 // (`settled`, # The cryo bank).
 burnRefusal(settled, "push", expedition); // null, "the ship is turning to brake", "the drive is still being repaired",
-//                                      // "the drive is damaged", "needs 1000 fuel" (after the expedition)
+//                                      // "the drive is damaged", "needs 900 fuel" (after the expedition)
 travel(ship, "push"); // 10, or less near the star; the approach covers what is left
 ```
 
@@ -232,11 +232,11 @@ const outcome = passGeneration(ship, archive, choices, seed);
 outcome.ship.resources.fuel ===
   fuelAfterTurn(ship, choices.expedition ?? null, choices.burn ?? "coast"); // the same rule
 outcome.yearsBurned; // what the years actually burned: 560, or 200 in the 700 case
-fuelAfterTurn(ship, null, "push"); // fuel 6000 and a working drive: 4440, the push's 1000 before the years
+fuelAfterTurn(ship, null, "push"); // fuel 6000 and a working drive: 4540, the push's 900 before the years
 ```
 
 - **Expedition.** A chosen target burns `EXPEDITION_FUEL_COST` (500) first.
-- **The drive.** Then a cruise burns 300 and a push 1000, at full price; `burnRefusal` refuses one the fuel left can't pay for (# The drive).
+- **The drive.** Then a cruise burns 300 and a push 900, at full price; `burnRefusal` refuses one the fuel left can't pay for (# The drive).
 - **The years' burn.** Then the twenty years burn `YEARS_FUEL_PER_DRAW` (40) per unit of draw: the rooms' 11 (440, offline rooms included: the reactor's standing load, docs/adr/0004) and each built module that draws power (hydroponics bay 3 → 120, air scrubber 2 → 80), whatever its switch says and whether or not the fuel lasts. A module finished this turn counts from the next; a refit under way, a school and an archive vault burn nothing. With less fuel than the burn, the years burn what is left and the ship leaves the turn dry: a next watch starts with nothing powered, and after the last turn the deceleration check sees 0. Fuel only: the years add no food or air. `passGeneration` applies the same rule as `fuelAfterTurn` and reports the years' part as `yearsBurned`.
 - **The screen.** The Fuel section shows the fuel now against the braking reserve, the years' burn by part, what is left after the turn with the chosen target and burn (a live region, which also warns when nothing will be powered in the next watch) and what the turns after need at least for standing power, projected from where this turn's burn leaves the ship as if it coasts after (unknown while navigation is down), ending with the landing thresholds; on the last turn, the deceleration check and the thresholds instead. Each target says what it leaves after the years, and that nothing will be powered in the next watch when that is 0; each drawing module's refit option says its years' burn, and a hydroponics bay's or air scrubber's the life support places it adds, both from the turn after it is built (`refitNote`). The outcome reports the fuel burned and the balance against the reserve.
 - **The last turn.** The turn that reaches the star (`reachesStar`: 0.4 ly or less to go) offers no target (`expeditionRefusal` refuses any), warns that a record not kept can't be found again, drops the refit options' fuel and life support note (no turn follows) and its button reads "Brake for the star": the app runs `decelerationCheck` on the outcome and shows the epilogue.

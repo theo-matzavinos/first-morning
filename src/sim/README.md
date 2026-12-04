@@ -76,7 +76,7 @@ import {
 } from "../sim";
 
 ship.distance; // tenths of a light-year still to go: VOYAGE_DISTANCE (40) on a fresh ship
-BURNS; // { coast: { distance: 4, fuel: 0 }, cruise: { distance: 6, fuel: 300 }, push: { distance: 10, fuel: 1000 } }
+BURNS; // { coast: { distance: 4, fuel: 0 }, cruise: { distance: 6, fuel: 300 }, push: { distance: 10, fuel: 900 } }
 COAST_DISTANCE; // 4: a coasting turn's distance, and the approach's threshold
 travel(ship, "push"); // what this turn covers: all of it on the approach, else min(10, distance − 1)
 turnsToStar(ship.distance); // turns still to pass coasting, the coming one included: 10 from a fresh ship, 1 on the approach
@@ -95,7 +95,7 @@ decelerationCheck(ship);
 - A watch carries `distance` unchanged (`startWatch` copies it, `endWatch` hands it back); only the generation turn covers distance, with the turn's burn (src/generation/README.md # The drive). The flow ends the voyage after the turn whose outcome ship is at 0, whatever its number.
 - The approach always coasts, so a burn never skips it: the turn before it stops at 0.1 ly or more (docs/adr/0010-the-approach-always-coasts.md).
 - `SystemCondition` (src/sim/rooms.ts) is `working`, `damaged` or `repairing` with `progress` (work done, up to `DRIVE_WORK`, 0.5), like a room's. A watch copies `systems` and never changes them; while navigation is damaged the HUD reads "distance unknown".
-- The check runs once, on the ship the turn that reached the star returns, at full precision: 799.6 overshoots, exactly 800 lands hard. `afterTurn` (`src/app/flow.ts`) hands that ship to the epilogue screen, and `writeEpilogue` (`src/app/epilogue.tsx`) runs the check. A watch that fails first ends the run before it. Nothing refuels, so fuel only falls from the fresh ship's 10 000: rooms and modules burn it in a watch, and the generation turn pays any pod repairs (300 each), then any expedition, then the burn's price (300 for a cruise, 1000 for a push), then the years' burn (src/generation/README.md # Fuel).
+- The check runs once, on the ship the turn that reached the star returns, at full precision: 799.6 overshoots, exactly 800 lands hard. `afterTurn` (`src/app/flow.ts`) hands that ship to the epilogue screen, and `writeEpilogue` (`src/app/epilogue.tsx`) runs the check. A watch that fails first ends the run before it. Nothing refuels, so fuel only falls from the fresh ship's 10 000: rooms and modules burn it in a watch, and the generation turn pays any pod repairs (300 each), then any expedition, then the burn's price (300 for a cruise, 900 for a push), then the years' burn (src/generation/README.md # Fuel).
 
 ## Expeditions
 

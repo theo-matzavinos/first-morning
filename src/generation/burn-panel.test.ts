@@ -51,7 +51,7 @@ describe("a burn option", () => {
       "Cruise · 0.6 ly · 300 fuel · the star in 7 turns at this burn",
     );
     expect(describeBurn(ship, "push")).toBe(
-      "Push · 1.0 ly · 1000 fuel · the star in 5 turns at this burn",
+      "Push · 1.0 ly · 900 fuel · the star in 5 turns at this burn",
     );
   });
 
@@ -62,7 +62,7 @@ describe("a burn option", () => {
       "Cruise · 0.4 ly · 300 fuel · the star in 2 turns at this burn · no sooner at the star than coasting",
     );
     expect(describeBurn(ship, "push")).toBe(
-      "Push · 0.4 ly · 1000 fuel · the star in 2 turns at this burn · no sooner at the star than coasting",
+      "Push · 0.4 ly · 900 fuel · the star in 2 turns at this burn · no sooner at the star than coasting",
     );
   });
 
@@ -73,10 +73,10 @@ describe("a burn option", () => {
       "Coast · 0.4 ly · no extra fuel · the star in 2 turns at this burn",
     );
     expect(describeBurn(ship, "push")).toBe(
-      "Push · 0.7 ly · 1000 fuel · the star in 2 turns at this burn · no sooner at the star than coasting",
+      "Push · 0.7 ly · 900 fuel · the star in 2 turns at this burn · no sooner at the star than coasting",
     );
     expect(describeBurn(shipWith({ distance: 9 }), "push")).toBe(
-      "Push · 0.8 ly · 1000 fuel · the star in 2 turns at this burn",
+      "Push · 0.8 ly · 900 fuel · the star in 2 turns at this burn",
     );
   });
 
@@ -84,7 +84,7 @@ describe("a burn option", () => {
     const ship = shipWith({ systems: { drive: WORKING, navigation: DAMAGED } });
 
     expect(describeBurn(ship, "coast")).toBe("Coast · no extra fuel");
-    expect(describeBurn(ship, "push")).toBe("Push · 1000 fuel");
+    expect(describeBurn(ship, "push")).toBe("Push · 900 fuel");
   });
 });
 
@@ -253,8 +253,8 @@ describe("the Fuel section with a burn", () => {
   test("a push: its price before the years, and the turns left if the ship coasts after", () => {
     expect(fuelLines(shipWith(), null, "push")).toEqual({
       now: "Fuel 10000 · braking reserve 800",
-      years: "The push burns 1000. The twenty years burn 440: rooms 440.",
-      after: "After this turn, with the push: 8560, 7760 above the braking reserve.",
+      years: "The push burns 900. The twenty years burn 440: rooms 440.",
+      after: "After this turn, with the push: 8660, 7860 above the braking reserve.",
       ahead:
         "If the ship coasts after this push, the 8 turns after this one need at least 3520 for standing power, plus what watches and expeditions use. At the star: 800 for a hard landing, 2600 for a rough one, 4100 for a clean one.",
     });
@@ -282,21 +282,21 @@ describe("the Fuel section with a burn", () => {
 
 describe("the burn when the target changes", () => {
   test("a burn the expedition leaves enough for stays", () => {
-    expect(burnWithExpedition(shipWith({ fuel: 1_500 }), "push", "comet")).toEqual({
+    expect(burnWithExpedition(shipWith({ fuel: 1_400 }), "push", "comet")).toEqual({
       burn: "push",
       note: "",
     });
   });
 
   test("one it doesn't drops to coast with a note", () => {
-    expect(burnWithExpedition(shipWith({ fuel: 1_499 }), "push", "comet")).toEqual({
+    expect(burnWithExpedition(shipWith({ fuel: 1_399 }), "push", "comet")).toEqual({
       burn: "coast",
       note: "Switched from push to coast: with the expedition, the fuel left can't pay for the push.",
     });
   });
 
   test("clearing the target keeps the burn", () => {
-    expect(burnWithExpedition(shipWith({ fuel: 1_499 }), "push", null)).toEqual({
+    expect(burnWithExpedition(shipWith({ fuel: 1_399 }), "push", null)).toEqual({
       burn: "push",
       note: "",
     });
@@ -317,8 +317,8 @@ describe("the drive's report", () => {
     expect(burnLine(outcomeWith("cruise", 6, 300, ship))).toBe(
       "The drive cruised for 300 fuel: 0.6 ly. 3.0 ly to the star.",
     );
-    expect(burnLine(outcomeWith("push", 10, 1_000, ship))).toBe(
-      "The drive pushed for 1000 fuel: 1.0 ly. 3.0 ly to the star.",
+    expect(burnLine(outcomeWith("push", 10, 900, ship))).toBe(
+      "The drive pushed for 900 fuel: 1.0 ly. 3.0 ly to the star.",
     );
   });
 
@@ -443,14 +443,14 @@ describe("the turn screen's fall-backs", () => {
       return { ...driving, resources: { ...driving.resources, fuel } };
     }
 
-    test("push drafted at 1499, then the comet: the offer, Fuel and the burn all read coast", () => {
-      const ship = at(1_499);
+    test("push drafted at 1399, then the comet: the offer, Fuel and the burn all read coast", () => {
+      const ship = at(1_399);
       let burn: Burn = "push";
       let expedition: TargetKind | null = null;
 
       expect(burnRefusal(ship, burn, expedition)).toBeNull();
       expect(describeLeft(ship, "comet", burn)).toBe(
-        "leaves 559 after the years, below the braking reserve; the drive coasts: the expedition leaves too little for the push",
+        "leaves 459 after the years, below the braking reserve; the drive coasts: the expedition leaves too little for the push",
       );
 
       expedition = "comet";
@@ -463,7 +463,7 @@ describe("the turn screen's fall-backs", () => {
       );
       expect(burn).toBe("coast");
       expect(fuelLines(ship, expedition, burn).after).toBe(
-        "After this turn, with the expedition: 559, 241 below the braking reserve.",
+        "After this turn, with the expedition: 459, 341 below the braking reserve.",
       );
 
       const outcome = passGeneration(
@@ -476,11 +476,11 @@ describe("the turn screen's fall-backs", () => {
       expect(outcome.expedition).toBe("comet");
       expect(outcome.travelled).toBe(4);
       expect(outcome.ship.distance).toBe(32);
-      expect(outcome.ship.resources.fuel).toBe(559);
+      expect(outcome.ship.resources.fuel).toBe(459);
     });
 
-    test("at 1500 the push stays", () => {
-      const ship = at(1_500);
+    test("at 1400 the push stays", () => {
+      const ship = at(1_400);
 
       expect(burnWithExpedition(ship, "push", "comet")).toEqual({ burn: "push", note: "" });
       expect(fuelLines(ship, "comet", "push").after).toBe(
@@ -489,8 +489,8 @@ describe("the turn screen's fall-backs", () => {
     });
 
     test("the target first, then push: push is refused", () => {
-      expect(burnRefusal(at(1_499), "push", "comet")).toBe("needs 1000 fuel");
-      expect(burnRefusal(at(1_499), "cruise", "comet")).toBeNull();
+      expect(burnRefusal(at(1_399), "push", "comet")).toBe("needs 900 fuel");
+      expect(burnRefusal(at(1_399), "cruise", "comet")).toBeNull();
     });
   });
 });
