@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import {
   addTask,
@@ -21,6 +21,13 @@ import {
 } from "./index";
 import { nextFloat, toSeed } from "./rng";
 import { TASK_SALT } from "./tasks";
+
+// About sickness alone: no fault (fault.ts) or pod alarm (pod-alarm.ts) draws
+// after it from the task stream, trips a room or holds End watch.
+beforeEach(() => {
+  vi.spyOn(TASK_KINDS.fault, "seed").mockReturnValue([]);
+  vi.spyOn(TASK_KINDS["pod-alarm"], "seed").mockReturnValue([]);
+});
 
 afterEach(() => {
   vi.restoreAllMocks();

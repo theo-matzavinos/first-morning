@@ -1,5 +1,7 @@
 import { isBreathable } from "./air";
 import { issue } from "./commands";
+import { doorsOf, ROOM_IDS } from "./deck";
+import { isRoomShorted } from "./fault";
 import type { CrewId, Ship } from "./ship";
 import { canSendCrew, isIncident } from "./tasks";
 import type { Breach, Watch } from "./watch";
@@ -18,7 +20,8 @@ export function breachOf(watch: Watch): Breach {
 // A scripted player's answer to incidents, for a test's loop to call before
 // each step: in task order, each open incident in a breathable room that nobody
 // is on gets every free member its kind accepts (one member, one task). An
-// incident whose room has no air is left to run out.
+// incident whose room has no air is left to run out. A shorted room is sealed
+// once it is empty, as a player seals a breach.
 export function respondToIncidents(watch: Watch): Watch {
   let current = watch;
 
@@ -43,6 +46,22 @@ export function respondToIncidents(watch: Watch): Watch {
 
     if (crewIds.length > 0) {
       current = issue(current, { type: "sendCrew", taskId: task.id, crewIds });
+    }
+  }
+
+  // A shorted room (fault.ts) vents for the rest of the watch: once nobody
+  // alive is inside, close its doors so the deck keeps its air.
+  for (const roomId of ROOM_IDS) {
+    const isOccupied = current.crew.some((member) => member.alive && member.roomId === roomId);
+
+    if (!isRoomShorted(current, roomId) || isOccupied) {
+      continue;
+    }
+
+    for (const door of doorsOf(roomId)) {
+      if (current.doors[door.id].open) {
+        current = issue(current, { type: "toggleDoor", doorId: door.id });
+      }
     }
   }
 

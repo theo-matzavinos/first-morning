@@ -18,14 +18,24 @@ import {
   powerDraw,
   startWatch,
   step,
+  TASK_KINDS,
   TICKS_PER_SECOND,
   type Command,
-  TASK_KINDS,
   type CrewMember,
   type RoomId,
   type Watch,
 } from "./index";
 import { breachOf } from "./testing";
+
+// For a test about what crosses End watch, not incidents: no kind the ship's
+// state seeds holds the watch open after its breach is sealed (each kind has
+// its own tests).
+function withoutIncidents(): void {
+  vi.spyOn(TASK_KINDS.sickness, "seed").mockReturnValue([]);
+  vi.spyOn(TASK_KINDS.friction, "seed").mockReturnValue([]);
+  vi.spyOn(TASK_KINDS.fault, "seed").mockReturnValue([]);
+  vi.spyOn(TASK_KINDS["pod-alarm"], "seed").mockReturnValue([]);
+}
 
 function newWatch(seed = 7): Watch {
   return startWatch(createShip(seed), seed);
@@ -164,6 +174,10 @@ describe("determinism", () => {
   }
 
   test("the same seed and commands give the same watch", () => {
+    // The trace plays the breach; a power trip left to short would fail the
+    // watch before its end, so no incidents.
+    withoutIncidents();
+
     const first = play(SEED, trace);
     const second = play(SEED, trace);
 
@@ -343,6 +357,9 @@ describe("breach", () => {
 
 describe("failure", () => {
   test.each([1, 7, 42])("an ignored breach runs the air out (seed %i)", (seed) => {
+    // About the breach alone: a fault left to short would kill crew first.
+    withoutIncidents();
+
     const failed = runUntil(newWatch(seed), (current) => current.failure !== null);
     const secondsAfterBreach = (failed.tick - breachOf(failed).startTick) / TICKS_PER_SECOND;
 
@@ -677,8 +694,7 @@ describe("offline rooms", () => {
   });
 
   test("endWatch hands back the rooms' condition, the systems and the corrupted records", () => {
-    // About the handoff; a seeded sickness would hold End watch.
-    vi.spyOn(TASK_KINDS.sickness, "seed").mockReturnValue([]);
+    withoutIncidents();
 
     const sealed = seal(runFor(atBreachOf(startWatch(opening, 2)), 5 * TICKS_PER_SECOND));
     const ended = endWatch(sealed);
@@ -866,6 +882,8 @@ describe("between watches", () => {
   });
 
   test("ids survive deaths, births and both conversions", () => {
+    withoutIncidents();
+
     const patched = runFor(issue(atBreach(), { type: "dispatchDrone" }), 250);
     const withDeath = edit(patched, (draft) => {
       memberAt(draft, 9).alive = false;
@@ -898,6 +916,8 @@ describe("between watches", () => {
   });
 
   test("earthborn and integration marks survive a watch", () => {
+    withoutIncidents();
+
     const ship = endWatch(seal(atBreach()));
     const [first, second] = ship.crew;
 

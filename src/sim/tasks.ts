@@ -1,8 +1,10 @@
 import { isBreathable } from "./air";
 import { DECK, type DoorId, type RoomId } from "./deck";
 import { DRILL } from "./drill";
+import { FAULT } from "./fault";
 import { FRICTION } from "./friction";
 import { routesFrom } from "./pathing";
+import { POD_ALARM } from "./pod-alarm";
 import type { RngSource } from "./rng";
 import { SICKNESS } from "./sickness";
 import type { CrewId, Ship } from "./ship";
@@ -101,6 +103,12 @@ export const TASK_KINDS = {
   },
   get friction() {
     return FRICTION;
+  },
+  get fault() {
+    return FAULT;
+  },
+  get "pod-alarm"() {
+    return POD_ALARM;
   },
 } satisfies Record<string, TaskKindSpec>;
 

@@ -23,6 +23,13 @@ _Avoid_: quarrel (fine in prose, not as the term), conflict
 
 **Halted room**: A room where friction stops every other task's work: while the quarrel there is open, and for the rest of the watch once it has run out. Crew on those tasks stay on them and keep the work done (those on their slot in air read "halted"; losing air still sends them off as anywhere); settling an open quarrel lets them go on.
 
+**Fault**: An incident the ship's state raises in a watch: a drive that isn't working sparking in the reactor, a navigation that isn't working sparking in a side room, or a side room's power tripping. It only lands in a side room that is online, switched on, not a carried breach and not already faulted. While it is open its room is tripped: dark whatever its switch says, with no life support and no needs served, and the switch refuses. Engineers clear it with 20 crew-seconds of work (two at work clear it in 10), counted only while they stand at their slots in a breathable room that no quarrel halts; it shorts the room if its 45-second clock, from when it opens, runs out first.
+
+**Short**: A fault's escalation. The room loses its air at once, then stays dark and vents to space at the breach's rate for the rest of the watch. Crew inside head for a breathable room they can reach, and with none they suffocate there; closing its doors keeps the deck's air out of it. The short itself ends with the watch, but what it cost (air the deck lost into the room, crew who died) carries on.
+
+**Pod alarm**: An incident on a cryo pod that isn't sound, raised as a watch starts: a 1 in 2 chance roll each watch, placed on one such pod still holding its sleeper, if there is one and the medbay isn't a carried breach. Engineers or medics steady it at the medbay's south wall with 20 crew-seconds of work within 1:00; steadying only closes it, and the pod keeps its usual risk. If it runs out while the pod still isn't sound, the pod becomes a failing pod in the next generation turn whatever its roll, unless it is sound by then; the sidebar's Cryo line says so ("pod 3 fails next turn") while the pod isn't sound.
+_Avoid_: pod hazard, cryo alarm
+
 **Expedition**: A trip out to a target. The generation turn chooses it and burns fuel to meet the target; the next watch is the expedition watch.
 _Avoid_: mission, away team
 
@@ -111,7 +118,7 @@ _Avoid_: building, structure
 **Refit**: Building a module into a bay. Planned in a generation turn, built by the crew over the following years. It shares the crew's work with room repairs and the drive's repair: one new job a turn, in the turn screen's Work section.
 _Avoid_: construction, upgrade
 
-**Cryo bank**: The ship's frozen cargo: sleepers and embryos. It travels with the ship unchanged through watches; a generation turn wakes sleepers from it, thaws an embryo for each embryo birth, and loses a sleeper whose failing pod is let go. What is still in it at the star counts toward the colony score, if someone awake lands the ship.
+**Cryo bank**: The ship's frozen cargo: sleepers and embryos. It travels with the ship unchanged through watches, except that a pod alarm left to run out marks its pod, which fails next turn unless it is sound by then; a generation turn wakes sleepers from it, thaws an embryo for each embryo birth, and loses a sleeper whose failing pod is let go. What is still in it at the star counts toward the colony score, if someone awake lands the ship.
 _Avoid_: cryo storage, freezer
 
 **Sleeper**: An earthborn adult frozen in the cryo bank, a journeyman of one skill. Ages only once woken; woken in a generation turn, they join the crew as the turn starts, unintegrated, and age and can die that turn; they can teach their skill where the curriculum gives it hours, and build if they know engineering, unless a schism keeps them apart. A woken sleeper can't go back.
@@ -136,7 +143,7 @@ _Avoid_: organic birth, pregnancy
 
 **Damaged pod**: A cryo pod the ray damaged: three of the five. Its sleeper stays banked, but in every generation turn, the approach included, a damaged pod still holding its sleeper has a 1 in 2 chance to be failing. A pod repair makes it sound for good; a pod emptied by a wake or a sleeper let go is never failing again.
 
-**Failing pod**: A damaged pod that fails this generation turn. Before the years can pass it needs one answer: wake its sleeper now (under the same rules as any wake, so it needs a place in life support), a pod repair, or let the sleeper go, who leaves the cryo bank and never scores. Which pods fail is rolled per pod from the turn's seed, so the screen and the turn agree; it is never stored.
+**Failing pod**: A damaged pod that fails this generation turn. Before the years can pass it needs one answer: wake its sleeper now (under the same rules as any wake, so it needs a place in life support), a pod repair, or let the sleeper go, who leaves the cryo bank and never scores. Which pods fail is rolled per pod from the turn's seed, so the screen and the turn agree; it is never stored, except that a pod alarm that ran out in the watch before makes its pod fail without the roll, unless the pod is sound by the turn.
 
 **Pod repair**: Mending a failing pod for 300 fuel, paid as the turn starts, before the expedition, the drive's burn and the years. The pod is sound for the rest of the voyage. Not a refit: no feedstock and no crew work.
 _Avoid_: cryo room, cryo bay

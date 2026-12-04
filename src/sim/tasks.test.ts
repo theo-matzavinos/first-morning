@@ -98,6 +98,8 @@ function closeDoorsOf(draft: Watch, roomId: RoomId): void {
 beforeEach(() => {
   vi.spyOn(TASK_KINDS.sickness, "seed").mockReturnValue([]);
   vi.spyOn(TASK_KINDS.friction, "seed").mockReturnValue([]);
+  vi.spyOn(TASK_KINDS.fault, "seed").mockReturnValue([]);
+  vi.spyOn(TASK_KINDS["pod-alarm"], "seed").mockReturnValue([]);
 });
 
 afterEach(() => {

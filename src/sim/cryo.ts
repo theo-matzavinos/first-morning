@@ -5,8 +5,9 @@ import { SKILLS, type Skill, type SkillKind } from "./ship";
 // at the age they left, each in their own pod; embryos are a count. A
 // generation turn can wake a sleeper into the crew and thaw an embryo for each
 // birth; what is still banked at the star counts toward the colony score
-// (docs/adr/0006). A watch carries the bank unchanged. Numbers are the P2
-// balance's (prototype-1 to 4), to tune by play.
+// (docs/adr/0006). A watch carries the bank unchanged, except that a pod
+// alarm left to run out flags its sleeper (alarmRanOut, docs/adr/0016).
+// Numbers are the P2 balance's (prototype-1 to 4), to tune by play.
 
 // Pod n holds sleeper-n; ids are never reused, so a woken sleeper's pod stays
 // empty.
@@ -25,6 +26,10 @@ export type Sleeper = {
   skill: Skill;
   // The sleeper's pod; it leaves the bank with them when they wake or are lost.
   pod: PodCondition;
+  // This watch's pod alarm on the pod ran out (pod-alarm.ts): unless the pod
+  // is sound by then, it fails in the next generation turn without a roll,
+  // which clears this (src/generation/pods.ts).
+  alarmRanOut: boolean;
 };
 
 export type CryoBank = {
@@ -72,6 +77,7 @@ export function createCryoBank(source: RngSource, unusedNames: string[]): CryoBa
       age: nextInt(source, SLEEPER_AGE_MIN, SLEEPER_AGE_MAX),
       skill: { kind, level: SLEEPER_LEVEL_MIN + nextFloat(source) * SLEEPER_LEVEL_SPREAD },
       pod: "sound",
+      alarmRanOut: false,
     });
   }
 

@@ -58,6 +58,8 @@ export {
   type TargetKind,
   type TargetSpec,
 } from "./expedition";
+export { FAULT, isRoomShorted, isRoomTripped } from "./fault";
+export { formatAlarmedPods, POD_ALARM } from "./pod-alarm";
 export { GENE_POOL_MAX, GENE_POOL_START } from "./gene-pool";
 export {
   lifeSupportCapacity,
@@ -77,6 +79,7 @@ export { isRoomPowered, powerDraw } from "./power";
 export { afterTheRay, RAY } from "./ray";
 export {
   canSwitchRoom,
+  canToggleRoomPower,
   DRIVE_WORK,
   isOnline,
   isWorking,

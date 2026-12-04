@@ -49,6 +49,14 @@ export function failingPods(ship: Ship, seed: number): SleeperId[] {
       continue;
     }
 
+    // Its pod alarm ran out in the watch (src/sim/pod-alarm.ts,
+    // docs/adr/0016): it fails without a roll.
+    if (sleeper.alarmRanOut) {
+      failing.push(sleeper.id);
+
+      continue;
+    }
+
     const salt = POD_SALTS[podNumber(sleeper.id) - 1];
 
     if (salt === undefined) {
@@ -134,6 +142,10 @@ export function podChoicesRefusal(
 // in bank order. Only the bank and the fuel change, so it composes on top of
 // any other staged ship. An unanswered failing pod is left as it is, so the
 // screen can preview before every answer is in; passGeneration refuses that.
+// Every pod alarm that ran out is answered this turn, so the bank it returns
+// has every alarmRanOut cleared, also on a draft whose answers aren't all in.
+// The ship it is given is never written: validation (podChoicesRefusal), the
+// screen's failing pods and the report (podOutcomes) read the incoming bank.
 export function settlePods(
   ship: Ship,
   seed: number,
@@ -175,10 +187,28 @@ export function settlePods(
     ship: {
       ...ship,
       resources: { ...ship.resources, fuel },
-      cryo: { ...ship.cryo, sleepers },
+      cryo: { ...ship.cryo, sleepers: withoutAlarms(sleepers) },
     },
     wake: [...wake, ...forced],
   };
+}
+
+// A pod alarm's flag lasts one turn: the settled bank carries none, whatever
+// each pod's answer was. Only a flagged sleeper is copied.
+function withoutAlarms(sleepers: readonly Sleeper[]): Sleeper[] {
+  const cleared: Sleeper[] = [];
+
+  for (const sleeper of sleepers) {
+    if (sleeper.alarmRanOut) {
+      cleared.push({ ...sleeper, alarmRanOut: false });
+
+      continue;
+    }
+
+    cleared.push(sleeper);
+  }
+
+  return cleared;
 }
 
 // The turn's failing pods and what became of them, in bank order. `woken` is

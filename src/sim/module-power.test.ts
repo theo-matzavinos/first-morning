@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import { clone } from "./clone";
 import {
@@ -12,6 +12,7 @@ import {
   powerDraw,
   startWatch,
   step,
+  TASK_KINDS,
   type Ship,
   type Watch,
 } from "./index";
@@ -200,7 +201,23 @@ test("each switch belongs to its own bay", () => {
   expect(offNext.resources.airReserve - off.resources.airReserve).toBeCloseTo(0.01, 9);
 });
 
-test("End watch carries the switch, a watch started from that ship keeps it", () => {
+test("End watch carries the switch, a watch started from that ship keeps it", ({
+  onTestFinished,
+}) => {
+  // About the switch: no incident pending, so End watch is open at once.
+  const stubs = [
+    vi.spyOn(TASK_KINDS.sickness, "seed").mockReturnValue([]),
+    vi.spyOn(TASK_KINDS.friction, "seed").mockReturnValue([]),
+    vi.spyOn(TASK_KINDS.fault, "seed").mockReturnValue([]),
+    vi.spyOn(TASK_KINDS["pod-alarm"], "seed").mockReturnValue([]),
+  ];
+
+  onTestFinished(() => {
+    for (const stub of stubs) {
+      stub.mockRestore();
+    }
+  });
+
   // Paused: no step between the switch and End watch.
   const off = switchOff(sealBreach(startWatch(SCRUBBER_SHIP, SEED)));
   const ship = endWatch(off);
