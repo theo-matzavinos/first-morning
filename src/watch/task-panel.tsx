@@ -7,6 +7,7 @@ import {
   isOnSlot,
   slotRoute,
   TASK_KINDS,
+  taskHalt,
   TICKS_PER_SECOND,
   type Command,
   type CrewId,
@@ -31,9 +32,15 @@ type TaskPanelProps = {
   onFocusLost: () => void;
 };
 
-export type CrewPhase = "working" | "walking" | "waiting";
+export type CrewPhase = "working" | "walking" | "waiting" | "halted";
 
 const SHORT_CLOCK = 10 * TICKS_PER_SECOND;
+
+const HALT_WORDS = {
+  open: "halted by friction",
+  escalated: "halted for this watch",
+  none: null,
+} as const;
 
 export function TaskPanel(props: TaskPanelProps) {
   let root: HTMLDivElement | undefined;
@@ -230,6 +237,7 @@ export function TaskPanel(props: TaskPanelProps) {
                   ref={(element) => taskHeadings.set(task().id, element)}
                 >
                   {line().title}
+                  <Show when={line().halt}>{(halt) => <> · {halt()}</>}</Show>
                   <Show when={line().clock}>
                     {(clock) => (
                       <>
@@ -297,14 +305,17 @@ export function TaskPanel(props: TaskPanelProps) {
   );
 }
 
-// A task's heading: its name (with its kind's label) and room, the clock (whole seconds, rounded down;
-// none without a clock, short under 10 s) and the work done of the work it
-// takes, in crew-seconds.
+// A task's heading: its name (with its kind's label) and room, what halts it
+// (a quarrel in its room, or one that escalated there), the clock (whole
+// seconds, rounded down; none without a clock, short under 10 s) and the work
+// done of the work it takes, in crew-seconds. The title alone names the task
+// in control labels, so they don't change while a halt comes and goes.
 export function taskLine(
   task: Task,
   watch: Watch,
 ): {
   title: string;
+  halt: string | null;
   clock: string | null;
   isShort: boolean;
   work: string;
@@ -315,6 +326,7 @@ export function taskLine(
 
   return {
     title: `${taskName(task, watch)} · ${title(task.roomId)}`,
+    halt: HALT_WORDS[taskHalt(watch, task) ?? "none"],
     ...taskClock(task),
     work: `${done} / ${total} s`,
   };
@@ -354,6 +366,8 @@ export function taskTransitions(previous: Watch | null, watch: Watch): string {
 
     if (task.state === "done") {
       closings.push(`${where} done`);
+    } else if (task.state === "escalated" && TASK_KINDS[task.kind].haltsRoom === true) {
+      closings.push(`${where} ran out, the ${task.roomId} stays halted`);
     } else if (task.state === "escalated") {
       closings.push(`${where} ran out`);
     } else if (task.state === "open") {
@@ -367,15 +381,30 @@ export function taskTransitions(previous: Watch | null, watch: Watch): string {
 }
 
 // Working while the sim counts their work; walking while the way to the slot
-// is open; otherwise waiting (a closed door or a room without air in the way,
-// or their own room without air for the tick before they drop the task).
+// is open; halted on their slot while a quarrel in the room stops its work;
+// otherwise waiting (a closed door or a room without air in the way, or their
+// own room without air for the tick before they drop the task).
 export function crewPhase(watch: Watch, member: CrewMember): CrewPhase {
   if (isAtWork(watch, member)) {
     return "working";
   }
 
-  if (!isOnSlot(member) && slotRoute(watch, member) !== undefined) {
-    return "walking";
+  const hasWay = slotRoute(watch, member) !== undefined;
+
+  if (!isOnSlot(member)) {
+    if (hasWay) {
+      return "walking";
+    }
+
+    return "waiting";
+  }
+
+  const task = watch.tasks.find((candidate) => candidate.id === member.task);
+  const isHalted = task !== undefined && taskHalt(watch, task) !== null;
+
+  // On their slot in air, kept from work only by a quarrel in the room.
+  if (hasWay && isHalted) {
+    return "halted";
   }
 
   return "waiting";

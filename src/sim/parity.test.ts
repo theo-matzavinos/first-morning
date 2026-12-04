@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import fixture from "./parity.fixture.txt?raw";
 import {
@@ -9,6 +9,7 @@ import {
   issue,
   startWatch,
   step,
+  TASK_KINDS,
   type Command,
   type Ship,
   type Watch,
@@ -292,6 +293,28 @@ function replay(source: string): string {
   return `${lines.join("\n")}\n`;
 }
 
+// The recorded runs predate incidents the ship's state seeds, so recording and
+// replay both run without them: every kind with a `seed` seeds nothing (none,
+// at a reference from before the task registry). sickness.test.ts checks an
+// untouched sickness against such a run.
+function withoutSeededIncidents<T>(run: () => T): T {
+  const stubs: { mockRestore(): void }[] = [];
+
+  for (const kind of Object.values(TASK_KINDS ?? {})) {
+    if (kind.seed !== undefined) {
+      stubs.push(vi.spyOn(kind, "seed").mockReturnValue([]));
+    }
+  }
+
+  try {
+    return run();
+  } finally {
+    for (const stub of stubs) {
+      stub.mockRestore();
+    }
+  }
+}
+
 test("breach watches replay exactly as before expeditions", async () => {
   const generateFrom = import.meta.env["GENERATE_PARITY"];
 
@@ -300,7 +323,9 @@ test("breach watches replay exactly as before expeditions", async () => {
       expect.fail("GENERATE_PARITY must be the full sha of the reference commit");
     }
 
-    await expect(replay(generateFrom)).toMatchFileSnapshot("./parity.fixture.txt");
+    const recorded = withoutSeededIncidents(() => replay(generateFrom));
+
+    await expect(recorded).toMatchFileSnapshot("./parity.fixture.txt");
 
     return;
   }
@@ -312,7 +337,8 @@ test("breach watches replay exactly as before expeditions", async () => {
     expect.fail(`the fixture's first line must name its source commit's full sha, got "${source}"`);
   }
 
-  const actual = replay(source.slice(SOURCE_PREFIX.length)).split("\n");
+  const replayed = withoutSeededIncidents(() => replay(source.slice(SOURCE_PREFIX.length)));
+  const actual = replayed.split("\n");
   const length = Math.max(expected.length, actual.length);
 
   for (let index = 0; index < length; index += 1) {

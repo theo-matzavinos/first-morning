@@ -23,6 +23,9 @@ export type SkillKind = (typeof SKILLS)[number];
 
 export type Skill = { kind: SkillKind; level: number };
 
+// The least skill level of a journeyman.
+export const JOURNEYMAN = 0.5;
+
 export type CrewId = `crew-${number}`;
 
 // Shipborn: born aboard, or one of the crew the ship sets out with; they hold

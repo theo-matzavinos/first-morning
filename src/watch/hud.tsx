@@ -9,7 +9,6 @@ import {
   canSwitchModule,
   canSwitchRoom,
   DECK,
-  EVA_TEAM_MAX,
   formatCryoBank,
   formatDamagedPods,
   formatDistance,
@@ -30,7 +29,7 @@ import {
   type RoomId,
   type Watch,
 } from "../sim";
-import { EvaPanel, expeditionAnnouncement, hitsAnnounced } from "./eva-panel";
+import { EvaPanel, expeditionAnnouncement, hitsAnnounced, isTeamFull } from "./eva-panel";
 import { TaskPanel } from "./task-panel";
 import { SPEEDS, type Speed } from "./tick-clock";
 
@@ -88,7 +87,7 @@ export function WatchHud(props: HudProps) {
         return current.filter((other) => other !== crewId);
       }
 
-      if (current.length >= EVA_TEAM_MAX) {
+      if (isTeamFull(props.watch, current)) {
         return current;
       }
 
@@ -146,7 +145,7 @@ export function WatchHud(props: HudProps) {
                       aria-label={`Pick ${member().name} for the EVA team`}
                       disabled={
                         !isPlayable() ||
-                        (!picks().includes(member().id) && picks().length >= EVA_TEAM_MAX)
+                        (!picks().includes(member().id) && isTeamFull(props.watch, picks()))
                       }
                       onClick={() => togglePick(member().id)}
                     >
