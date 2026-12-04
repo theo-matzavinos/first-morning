@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 
-import { DECK, type Task, type TaskId } from "../sim";
-import { pruneMarkers, taskMarkerSpots } from "./deck-scene";
+import { createShip, DECK, startWatch, step, type Ship, type Task, type TaskId } from "../sim";
+import { baySignature, pruneMarkers, taskMarkerSpots, vaultSignature } from "./deck-scene";
 
 function drill(id: TaskId, x: number, y: number, state: Task["state"] = "open"): Task {
   return {
@@ -91,5 +91,69 @@ describe("pruneMarkers", () => {
     expect(destroyed).toEqual(["crew-1"]);
     expect([...markers.keys()]).toEqual(["crew-2"]);
     expect(markers.get("crew-2")).toBe(kept);
+  });
+});
+
+describe("what the bays and the vault are redrawn on", () => {
+  // A comet watch (nothing vents) with a module built, one awaiting
+  // commissioning, one being built, and a pod awaiting its splice.
+  function ship(): Ship {
+    const fresh = createShip(1);
+
+    return {
+      ...fresh,
+      expedition: "comet",
+      bays: {
+        "bay-1": { status: "built", module: "hydroponics-bay" },
+        "bay-2": { status: "awaiting-commission", module: "air-scrubber" },
+        "bay-3": { status: "refitting", module: "school", progress: 0.5 },
+      },
+      cryo: {
+        ...fresh.cryo,
+        sleepers: fresh.cryo.sleepers.map((sleeper) =>
+          sleeper.id === "sleeper-2" ? { ...sleeper, pod: "awaiting-splice" as const } : sleeper,
+        ),
+      },
+    };
+  }
+
+  test("a watch nobody touches keeps every signature, though each step copies its snapshot", () => {
+    const first = startWatch(ship(), 1);
+    let later = first;
+
+    for (let tick = 0; tick < 50; tick += 1) {
+      later = step(later);
+    }
+
+    expect(later.bays).not.toBe(first.bays);
+    expect(later.cryo).not.toBe(first.cryo);
+
+    for (const bayId of ["bay-1", "bay-2", "bay-3"] as const) {
+      expect(baySignature(later.bays[bayId])).toBe(baySignature(first.bays[bayId]));
+    }
+
+    expect(vaultSignature(later.cryo)).toBe(vaultSignature(first.cryo));
+  });
+
+  test("a commission, a splice, a woken sleeper or a thawed embryo changes one", () => {
+    const watch = startWatch(ship(), 1);
+    const bay = watch.bays["bay-2"];
+
+    expect(baySignature({ status: "built", module: "air-scrubber" })).not.toBe(baySignature(bay));
+    expect(baySignature({ status: "refitting", module: "school", progress: 0.75 })).not.toBe(
+      baySignature(watch.bays["bay-3"]),
+    );
+
+    const spliced = watch.cryo.sleepers.map((sleeper) => ({ ...sleeper, pod: "sound" as const }));
+
+    expect(vaultSignature({ ...watch.cryo, sleepers: spliced })).not.toBe(
+      vaultSignature(watch.cryo),
+    );
+    expect(vaultSignature({ ...watch.cryo, sleepers: watch.cryo.sleepers.slice(1) })).not.toBe(
+      vaultSignature(watch.cryo),
+    );
+    expect(vaultSignature({ ...watch.cryo, embryos: watch.cryo.embryos - 1 })).not.toBe(
+      vaultSignature(watch.cryo),
+    );
   });
 });

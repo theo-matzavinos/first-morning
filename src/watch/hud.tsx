@@ -469,6 +469,10 @@ function bayLine(bay: Bay): string {
     return `${moduleName(bay)}, ${Math.round(bay.progress * 100)}% built`;
   }
 
+  if (bay.status === "awaiting-commission") {
+    return `${moduleName(bay)}, awaits commissioning`;
+  }
+
   return moduleName(bay);
 }
 
@@ -550,6 +554,10 @@ export function roomSwitchState(watch: Watch, roomId: RoomId): string {
 
   if (isRoomTripped(watch, roomId)) {
     return "Tripped · needs an engineer";
+  }
+
+  if (condition.status === "awaiting-commission") {
+    return "Awaits commissioning · send an engineer";
   }
 
   return switchState(watch.rooms[roomId].powered);

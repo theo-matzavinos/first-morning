@@ -1,5 +1,7 @@
 # The years burn fuel for rooms and built modules, regardless of switches
 
+Since W2 a module counts as built for the years' burn only once commissioned in a watch ([ADR 0014](0014-live-steps-commission-the-turns-work.md)): one awaiting commissioning draws nothing.
+
 Each generation turn burns fuel for its twenty years: 40 per unit of power draw of the deck's rooms (11, so 440) and of every built module that draws power (hydroponics bay 3, air scrubber 2), clamped at 0 (`yearsBurn` and `fuelAfterTurn` in src/generation/fuel.ts). Without it, fuel would barely constrain the voyage: in the balance prototype (3 600 scripted voyages), a watch burned 29 to 261 fuel, so six watches use at most about a sixth of the 10 000 tank; only many expeditions could bring it near the reserve, and drawing modules would cost nothing between watches. The burn counts what is built, not how the switches stand at the end of the watch, and it charges fuel only: the years don't also run twenty years of scrubbing and growing.
 
 Rooms the ray left offline still count (P3). The years burn the rooms' 11 units of draw, 440, whatever their condition, as the reactor's standing load. A watch still saves an offline room's draw, since it is unpowered there. Burning nothing for offline rooms (240 at the opening) would pay the player for leaving rooms broken. With the ray's salvage, 50 of 200 moderate voyages landed clean instead of 6 under the same repairs, which moves the grade tiers docs/adr/0005 tuned (P3 prototype-1, `ray` vs `years-burn-440`).

@@ -1,10 +1,13 @@
 import { isBreathable } from "./air";
 import { DECK, type DoorId, type RoomId } from "./deck";
+import { COMMISSION } from "./commission";
 import { DRILL } from "./drill";
 import { FAULT } from "./fault";
 import { FRICTION } from "./friction";
 import { routesFrom } from "./pathing";
 import { POD_ALARM } from "./pod-alarm";
+import { POD_SPLICE } from "./pod-splice";
+import { RECORD_SPLICE } from "./record-splice";
 import type { RngSource } from "./rng";
 import { SICKNESS } from "./sickness";
 import type { CrewId, Ship } from "./ship";
@@ -109,6 +112,16 @@ export const TASK_KINDS = {
   },
   get "pod-alarm"() {
     return POD_ALARM;
+  },
+  // W2's live steps (docs/adr/0014).
+  get commission() {
+    return COMMISSION;
+  },
+  get "pod-splice"() {
+    return POD_SPLICE;
+  },
+  get "record-splice"() {
+    return RECORD_SPLICE;
   },
 } satisfies Record<string, TaskKindSpec>;
 

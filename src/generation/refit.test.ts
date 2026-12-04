@@ -34,9 +34,8 @@ import {
   REPAIR,
 } from "./refit";
 import { describeProgress } from "./refit-panel";
-import { breachOf } from "../sim/testing";
+import { breachOf, withLiveStepsDone, withSoundPods } from "../sim/testing";
 import { passGeneration, type TurnChoices } from "./turn";
-import { withSoundPods } from "../sim/testing";
 
 const KEEP_THREE: ArchiveRecordId[] = ["manual:engineering", "manual:medicine", "earth-culture"];
 
@@ -132,6 +131,10 @@ describe("planning a refit", () => {
         "bay-3": { status: "refitting", module: "archive-vault", progress: 0.25 },
       },
     });
+    // Built over the years, not yet commissioned: still the one school.
+    const waiting = ship({
+      bays: { "bay-1": { status: "awaiting-commission", module: "school" } },
+    });
     const cases = [
       {
         ship: ship({ feedstock: 39 }),
@@ -153,6 +156,16 @@ describe("planning a refit", () => {
         ship: occupied,
         plan: { bayId: "bay-2", module: "archive-vault" },
         reason: "already under way",
+      },
+      {
+        ship: waiting,
+        plan: { bayId: "bay-2", module: "school" },
+        reason: "awaits commissioning",
+      },
+      {
+        ship: waiting,
+        plan: { bayId: "bay-1", module: "air-scrubber" },
+        reason: "bay-1 isn't empty",
       },
     ] as const;
 
@@ -182,7 +195,7 @@ describe("planning a refit", () => {
 });
 
 describe("building over the turn", () => {
-  test("two journeymen finish a refit in the turn it is planned", () => {
+  test("two journeymen finish a refit in the turn it is planned; it awaits commissioning", () => {
     const outcome = passGeneration(
       ship({ crew: [engineer(1, 0.6), engineer(2, 0.7)] }),
       FULL_ARCHIVE,
@@ -190,7 +203,10 @@ describe("building over the turn", () => {
       1,
     );
 
-    expect(outcome.ship.bays["bay-1"]).toEqual({ status: "built", module: "hydroponics-bay" });
+    expect(outcome.ship.bays["bay-1"]).toEqual({
+      status: "awaiting-commission",
+      module: "hydroponics-bay",
+    });
     expect(outcome.refits).toEqual([
       { bayId: "bay-1", module: "hydroponics-bay", progress: 1, work: 1, gained: 1 },
     ]);
@@ -268,7 +284,7 @@ describe("building over the turn", () => {
       { bayId: "bay-2", module: "air-scrubber", progress: 1, work: 1, gained: 0.25 },
       { bayId: "bay-3", module: "archive-vault", progress: 0, work: 1, gained: 0 },
     ]);
-    expect(queued.bays["bay-2"]).toEqual({ status: "built", module: "air-scrubber" });
+    expect(queued.bays["bay-2"]).toEqual({ status: "awaiting-commission", module: "air-scrubber" });
     expect(queued.feedstock).toBe(140);
   });
 
@@ -295,10 +311,31 @@ describe("building over the turn", () => {
     }
 
     expect(bays).toEqual({
-      "bay-1": { status: "built", module: "school" },
-      "bay-2": { status: "built", module: "air-scrubber" },
-      "bay-3": { status: "built", module: "archive-vault" },
+      "bay-1": { status: "awaiting-commission", module: "school" },
+      "bay-2": { status: "awaiting-commission", module: "air-scrubber" },
+      "bay-3": { status: "awaiting-commission", module: "archive-vault" },
     });
+  });
+
+  test("a job awaiting commissioning takes none of the capacity and is no refit", () => {
+    const bays: Ship["bays"] = {
+      "bay-1": { status: "awaiting-commission", module: "school" },
+      "bay-2": { status: "refitting", module: "air-scrubber", progress: 0.5 },
+      "bay-3": { status: "empty" },
+    };
+    const waiting: Ship = {
+      ...ship({ bays }),
+      roomCondition: { ...createShip(1).roomCondition, medbay: { status: "awaiting-commission" } },
+      systems: { drive: { status: "awaiting-commission" }, navigation: { status: "working" } },
+    };
+    const built = buildRefits(waiting, null, 0.25);
+
+    expect(built.refits).toEqual([
+      { bayId: "bay-2", module: "air-scrubber", progress: 0.75, work: 1, gained: 0.25 },
+    ]);
+    expect(built.bays["bay-1"]).toEqual({ status: "awaiting-commission", module: "school" });
+    expect(built.roomCondition.medbay).toEqual({ status: "awaiting-commission" });
+    expect(built.systems.drive).toEqual({ status: "awaiting-commission" });
   });
 
   test("a refit planned behind another waits when the other takes the whole capacity", () => {
@@ -364,20 +401,33 @@ describe("room repairs", () => {
     ).toThrow("can't repair the medbay: needs 20 feedstock");
   });
 
-  test("one journeyman repairs a room in the turn it is planned, charged once; it is online from the next watch", () => {
+  test("one journeyman repairs a room in the turn it is planned, charged once; it is online once commissioned", () => {
     const damaged = afterRay(ship({ feedstock: 40 }));
     const outcome = passGeneration(damaged, FULL_ARCHIVE, choices({ roomId: "medbay" }), 1);
 
     expect(outcome.capacity).toBe(0.5);
     expect(outcome.refits).toEqual([{ roomId: "medbay", progress: 0.5, work: 0.5, gained: 0.5 }]);
     expect(outcome.ship.resources.feedstock).toBe(20);
-    expect(outcome.ship.roomCondition.medbay).toEqual({ status: "online" });
+    expect(outcome.ship.roomCondition.medbay).toEqual({ status: "awaiting-commission" });
     expect(outcome.ship.roomCondition.hydroponics).toEqual({ status: "offline" });
+    expect(refitRefusal(outcome.ship, { roomId: "medbay" })).toBe(
+      "the medbay awaits commissioning",
+    );
 
     const watch = startWatch(outcome.ship, 7);
 
-    expect(watch.rooms.medbay.powered).toBe(true);
+    expect(watch.rooms.medbay.powered).toBe(false);
     expect(watch.rooms.hydroponics.powered).toBe(false);
+    expect(startWatch(withLiveStepsDone(outcome.ship), 7).rooms.medbay.powered).toBe(true);
+
+    // Handed over switched on, as End watch does, even if the turn's switch
+    // were off.
+    const switchedOff = {
+      ...outcome.ship,
+      roomPower: { ...outcome.ship.roomPower, medbay: false },
+    };
+
+    expect(withLiveStepsDone(switchedOff).roomPower.medbay).toBe(true);
 
     const next = passGeneration(outcome.ship, FULL_ARCHIVE, choices(null), 2);
 
@@ -385,7 +435,7 @@ describe("room repairs", () => {
     expect(next.refits).toEqual([]);
   });
 
-  test("the repaired room's places count from the next turn, not the one it is repaired in", () => {
+  test("the repaired room's places count once commissioned, not in the turn it is repaired", () => {
     const damaged = afterRay(ship({ feedstock: 40 }));
     const plan = choices({ roomId: "medbay" });
 
@@ -396,12 +446,18 @@ describe("room repairs", () => {
 
     const outcome = passGeneration(damaged, FULL_ARCHIVE, { ...plan, crewTarget: 7 }, 1);
 
-    expect(outcome.ship.roomCondition.medbay).toEqual({ status: "online" });
-    expect(lifeSupportCapacity(outcome.ship)).toBe(9);
-    expect(crewTargetRefusal(outcome.ship, 8)).toBeNull();
+    expect(outcome.ship.roomCondition.medbay).toEqual({ status: "awaiting-commission" });
+    expect(lifeSupportCapacity(outcome.ship)).toBe(7);
+    expect(crewTargetRefusal(outcome.ship, 8)).not.toBeNull();
+
+    const commissioned = withLiveStepsDone(outcome.ship);
+
+    expect(commissioned.roomCondition.medbay).toEqual({ status: "online" });
+    expect(lifeSupportCapacity(commissioned)).toBe(9);
+    expect(crewTargetRefusal(commissioned, 8)).toBeNull();
     expect(() =>
       passGeneration(
-        outcome.ship,
+        commissioned,
         outcome.archive,
         {
           ...choices(null, outcome.archive.slice(0, keepCount(outcome.archive, outcome.ship.bays))),
@@ -422,12 +478,14 @@ describe("room repairs", () => {
       { roomId: "medbay", progress: 0.5, work: 0.5, gained: 0.5 },
       { bayId: "bay-2", module: "air-scrubber", progress: 0.5, work: 1, gained: 0 },
     ]);
-    expect(tie.roomCondition.medbay).toEqual({ status: "online" });
+    expect(tie.roomCondition.medbay).toEqual({ status: "awaiting-commission" });
     expect(describeProgress(tie.refits[0]!, 0.5)).toBe(
-      "The crew repaired the medbay: +2 life support places from the next turn.",
+      "The crew repaired the medbay: once commissioned in the next watch, +2 life support places.",
     );
-    // On the turn that reaches the star no later turn gains the places.
-    expect(describeProgress(tie.refits[0]!, 0.5, true)).toBe("The crew repaired the medbay.");
+    // On the turn that reaches the star no watch follows to commission it.
+    expect(describeProgress(tie.refits[0]!, 0.5, true)).toBe(
+      "The crew repaired the medbay: it reaches the star awaiting commissioning.",
+    );
 
     const nearlyBuilt = afterRay(
       ship({ bays: { "bay-2": { status: "refitting", module: "air-scrubber", progress: 0.75 } } }),
@@ -487,7 +545,7 @@ describe("room repairs", () => {
     expect(resumed.refits).toEqual([
       { roomId: "hydroponics", progress: 0.5, work: 0.5, gained: 0.5 },
     ]);
-    expect(resumed.ship.roomCondition.hydroponics).toEqual({ status: "online" });
+    expect(resumed.ship.roomCondition.hydroponics).toEqual({ status: "awaiting-commission" });
     expect(resumed.ship.resources.feedstock).toBe(stalled.ship.resources.feedstock);
   });
 });
@@ -538,7 +596,7 @@ describe("the drive's repair", () => {
     ).toThrow("navigation isn't repaired as a job");
   });
 
-  test("one journeyman repairs it in the turn it is planned; it works from the next", () => {
+  test("one journeyman repairs it in the turn it is planned; it works once commissioned", () => {
     const planned = navigating({ fuel: 10_000 });
 
     expect(() =>
@@ -547,43 +605,58 @@ describe("the drive's repair", () => {
 
     const outcome = passGeneration(planned, FULL_ARCHIVE, choices({ system: "drive" }), 1);
     const held = outcome.archive;
-    const next = passGeneration(
-      outcome.ship,
-      held,
-      { ...choices(null, held.slice(0, keepCount(held, outcome.ship.bays))), burn: "push" },
-      2,
-    );
+    const pushNext = {
+      ...choices(null, held.slice(0, keepCount(held, outcome.ship.bays))),
+      burn: "push",
+    } as const;
+
+    expect(refitRefusal(outcome.ship, { system: "drive" })).toBe("the drive awaits commissioning");
+    expect(() => passGeneration(outcome.ship, held, pushNext, 2)).toThrow("can't push");
+
+    const next = passGeneration(withLiveStepsDone(outcome.ship), held, pushNext, 2);
 
     expect(next.burn).toBe("push");
     expect(next.travelled).toBe(10);
 
     expect(outcome.refits).toEqual([{ system: "drive", progress: 0.5, work: 0.5, gained: 0.5 }]);
-    expect(outcome.ship.systems.drive).toEqual({ status: "working" });
+    expect(outcome.ship.systems.drive).toEqual({ status: "awaiting-commission" });
     expect(outcome.ship.resources.feedstock).toBe(180);
     expect(describeProgress(outcome.refits[0]!, outcome.capacity)).toBe(
-      "The crew repaired the drive: it can cruise or push from the next turn.",
+      "The crew repaired the drive: once commissioned in the next watch, it can cruise or push.",
     );
   });
 
-  test("restoring navigation and finishing the repair in one turn still can't push that turn", () => {
+  test("the nav record's restore can't bring the drive's repair into its own turn; the turn after its splice can", () => {
     const blind: Ship = {
       ...ship({ fuel: 10_000 }),
       systems: { drive: { status: "damaged" }, navigation: { status: "damaged" } },
     };
     const sameTurn = { ...choices({ system: "drive" }), restore: "navigation" } as const;
 
-    expect(() => passGeneration(blind, FULL_ARCHIVE, { ...sameTurn, burn: "push" }, 1)).toThrow(
-      "can't push: the drive is damaged",
+    expect(() => passGeneration(blind, FULL_ARCHIVE, sameTurn, 1)).toThrow(
+      "can't repair the drive: needs navigation",
     );
 
-    const outcome = passGeneration(blind, FULL_ARCHIVE, sameTurn, 1);
+    const restored = passGeneration(blind, FULL_ARCHIVE, { ...sameTurn, refit: null }, 1);
 
-    expect(outcome.navigationRestored).toBe(true);
-    expect(outcome.ship.systems).toEqual({
-      drive: { status: "working" },
+    expect(restored.ship.systems.navigation).toEqual({ status: "damaged" });
+    expect(restored.ship.restoring).toEqual({ record: "navigation", spliced: false });
+
+    const spliced = withLiveStepsDone(restored.ship);
+    const held = restored.archive;
+    const next = passGeneration(
+      spliced,
+      held,
+      choices({ system: "drive" }, held.slice(0, keepCount(held, spliced.bays))),
+      2,
+    );
+
+    expect(spliced.restoring).toBeNull();
+    expect(next.ship.systems).toEqual({
+      drive: { status: "awaiting-commission" },
       navigation: { status: "working" },
     });
-    expect(outcome.driveFuel).toBe(0);
+    expect(next.driveFuel).toBe(0);
   });
 
   test("an apprentice engineer takes two turns; the repair crosses a watch and is charged once", () => {
@@ -623,7 +696,7 @@ describe("the drive's repair", () => {
       2,
     );
 
-    expect(second.ship.systems.drive).toEqual({ status: "working" });
+    expect(second.ship.systems.drive).toEqual({ status: "awaiting-commission" });
     expect(second.ship.resources.feedstock).toBe(first.ship.resources.feedstock);
   });
 
@@ -702,7 +775,11 @@ describe("the school", () => {
   // No fuel: the school needs none.
   const crew = [person(1), person(2), person(3), engineer(4, 0.6), engineer(5, 0.6)];
 
-  function apprenticeLevels(bays: Partial<Ship["bays"]>, seed: number): number[] {
+  function apprenticeLevels(
+    bays: Partial<Ship["bays"]>,
+    seed: number,
+    school: Ship["bays"]["bay-1"] = { status: "built", module: "school" },
+  ): number[] {
     const outcome = passGeneration(
       ship({ crew, bays, fuel: 0 }),
       FULL_ARCHIVE,
@@ -714,7 +791,7 @@ describe("the school", () => {
     );
     const levels: number[] = [];
 
-    expect(outcome.ship.bays["bay-1"]).toEqual({ status: "built", module: "school" });
+    expect(outcome.ship.bays["bay-1"]).toEqual(school);
 
     for (const born of outcome.born) {
       expect(born.skill?.kind).toBe("medicine");
@@ -764,13 +841,19 @@ describe("the school", () => {
     }
   });
 
-  test("still being built, it doesn't help this turn's apprentices even if it finishes", () => {
+  test("still being built or awaiting commissioning, it doesn't help this turn's apprentices", () => {
     const finishing = {
       "bay-1": { status: "refitting", module: "school", progress: 0.5 },
     } as const;
+    const waiting = { status: "awaiting-commission", module: "school" } as const;
 
     for (let seed = 1; seed <= 20; seed += 1) {
-      for (const level of apprenticeLevels(finishing, seed)) {
+      const levels = [
+        ...apprenticeLevels(finishing, seed, waiting),
+        ...apprenticeLevels({ "bay-1": waiting }, seed, waiting),
+      ];
+
+      for (const level of levels) {
         expect(level).toBeLessThanOrEqual(0.27);
       }
     }
@@ -788,7 +871,7 @@ describe("the archive vault", () => {
     expect(counts).toEqual([4, 3, 3, 2, 1, 0]);
   });
 
-  test("the turn requires the vault's count, and a vault finishing this turn doesn't count yet", () => {
+  test("the turn requires the vault's count; a vault finishing this turn, or awaiting commissioning, doesn't count yet", () => {
     const four: ArchiveRecordId[] = [...KEEP_THREE, "manual:history"];
     const built = ship({ bays: vault, fuel: 0 });
     const finishing = ship({
@@ -804,7 +887,11 @@ describe("the archive vault", () => {
     const outcome = passGeneration(finishing, archive, choices(null), 1);
 
     expect(outcome.archive).toHaveLength(3);
-    expect(outcome.ship.bays["bay-3"]).toEqual({ status: "built", module: "archive-vault" });
-    expect(keepCount(outcome.archive, outcome.ship.bays)).toBe(3);
+    expect(outcome.ship.bays["bay-3"]).toEqual({
+      status: "awaiting-commission",
+      module: "archive-vault",
+    });
+    expect(keepCount(FULL_ARCHIVE, outcome.ship.bays)).toBe(3);
+    expect(keepCount(FULL_ARCHIVE, withLiveStepsDone(outcome.ship).bays)).toBe(4);
   });
 });

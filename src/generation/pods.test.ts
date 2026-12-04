@@ -1,7 +1,15 @@
 import { describe, expect, test } from "vitest";
 
 import { colonyScore } from "../app/colony-score";
-import { afterTheRay, COAST_DISTANCE, createShip, decelerationCheck, type Ship } from "../sim";
+import {
+  afterTheRay,
+  COAST_DISTANCE,
+  createShip,
+  decelerationCheck,
+  startWatch,
+  type Ship,
+} from "../sim";
+import { withLiveStepsDone } from "../sim/testing";
 import { keepCount, openingArchive } from "./archive";
 import { wakeSleepers } from "./cryo";
 import { evenCurriculum } from "./curriculum";
@@ -11,6 +19,7 @@ import {
   failingPods,
   podChoicesRefusal,
   podOutcomes,
+  podRepairCost,
   POD_REPAIR_FUEL,
   settlePods,
   type PodChoice,
@@ -28,6 +37,20 @@ const NONE = 2;
 
 function opening(): Ship {
   return afterTheRay(createShip(RUN), RUN);
+}
+
+// The opening with pod 1's repair paid in an earlier turn, its splice missed.
+function awaitingPodOne(): Ship {
+  const ship = opening();
+  const sleepers = ship.cryo.sleepers.map((sleeper) => {
+    if (sleeper.id === "sleeper-1") {
+      return { ...sleeper, pod: "awaiting-splice" as const };
+    }
+
+    return sleeper;
+  });
+
+  return { ...ship, cryo: { ...ship.cryo, sleepers } };
 }
 
 describe("failingPods", () => {
@@ -50,7 +73,7 @@ describe("failingPods", () => {
     }
   });
 
-  test("a pod woken, let go or repaired never fails again", () => {
+  test("a pod woken or let go never fails again; a repaired one rolls until it is spliced", () => {
     const ship = opening();
     const settled = settlePods(
       ship,
@@ -63,9 +86,14 @@ describe("failingPods", () => {
       [],
     );
     const start = wakeSleepers(settled.ship, settled.wake);
+    const spliced = withLiveStepsDone(start);
+
+    // The same roll as a damaged pod: seed 5 fails pod 2, seed 3 doesn't.
+    expect(failingPods(start, ALL_THREE)).toEqual(["sleeper-2"]);
+    expect(failingPods(start, MIXED)).toEqual([]);
 
     for (let seed = 0; seed < 50; seed += 1) {
-      expect(failingPods(start, seed)).toEqual([]);
+      expect(failingPods(spliced, seed)).toEqual([]);
     }
   });
 
@@ -163,6 +191,89 @@ describe("podChoicesRefusal", () => {
     }
   });
 
+  test("a repeat repair of a pod awaiting its splice is free beside a first one at 300", () => {
+    const ship = awaitingPodOne();
+    const pods: PodChoices = { "sleeper-1": "repair", "sleeper-5": "repair" };
+
+    expect(failingPods(ship, MIXED)).toEqual(["sleeper-1", "sleeper-5"]);
+    expect(podRepairCost(ship.cryo.sleepers[0]!)).toBe(0);
+    expect(podRepairCost(ship.cryo.sleepers[4]!)).toBe(POD_REPAIR_FUEL);
+
+    ship.resources.fuel = POD_REPAIR_FUEL - 1;
+    expect(podChoicesRefusal(ship, MIXED, pods, [])).toBe(
+      "the repairs need 300 fuel and the ship holds 299",
+    );
+
+    ship.resources.fuel = POD_REPAIR_FUEL;
+    expect(podChoicesRefusal(ship, MIXED, pods, [])).toBeNull();
+
+    const settled = settlePods(ship, MIXED, pods, []);
+
+    expect(settled.ship.resources.fuel).toBe(0);
+    expect(settled.ship.cryo.sleepers.map((sleeper) => [sleeper.id, sleeper.pod])).toEqual([
+      ["sleeper-1", "awaiting-splice"],
+      ["sleeper-2", "damaged"],
+      ["sleeper-3", "sound"],
+      ["sleeper-4", "sound"],
+      ["sleeper-5", "awaiting-splice"],
+    ]);
+
+    // Alone, the repeat repair needs no fuel at all.
+    ship.resources.fuel = 0;
+    expect(
+      podChoicesRefusal(ship, MIXED, { "sleeper-1": "repair", "sleeper-5": "let-go" }, []),
+    ).toBeNull();
+  });
+
+  // docs/adr/0014 with docs/adr/0016: a pod alarm that ran out on a pod still
+  // awaiting its splice fails it without the roll; its repair is still free.
+  test("a pod awaiting its splice whose alarm ran out fails on every seed, and its repair is free", () => {
+    const base = awaitingPodOne();
+    const sleepers = base.cryo.sleepers.map((sleeper) => {
+      if (sleeper.id === "sleeper-1") {
+        return { ...sleeper, alarmRanOut: true };
+      }
+
+      return sleeper;
+    });
+    const ship = {
+      ...base,
+      resources: { ...base.resources, fuel: 0 },
+      cryo: { ...base.cryo, sleepers },
+    };
+
+    for (let seed = 1; seed <= 40; seed += 1) {
+      expect(failingPods(ship, seed), `seed ${seed}`).toContain("sleeper-1");
+    }
+
+    const seed = 1;
+    const pods: PodChoices = Object.fromEntries(
+      failingPods(ship, seed).map((id) => [id, id === "sleeper-1" ? "repair" : "let-go"]),
+    );
+
+    expect(podChoicesRefusal(ship, seed, pods, [])).toBeNull();
+
+    const settled = settlePods(ship, seed, pods, []);
+    const one = settled.ship.cryo.sleepers.find((sleeper) => sleeper.id === "sleeper-1");
+
+    expect(settled.ship.resources.fuel).toBe(0);
+    expect(one?.pod).toBe("awaiting-splice");
+    expect(one?.alarmRanOut).toBe(false);
+  });
+
+  test("a pod awaiting its splice woken or let go leaves no splice behind", () => {
+    const ship = awaitingPodOne();
+
+    for (const choice of ["wake", "let-go"] as const) {
+      const settled = settlePods(ship, MIXED, { "sleeper-1": choice, "sleeper-5": "let-go" }, []);
+      const start = wakeSleepers(settled.ship, settled.wake);
+      const watch = startWatch(start, 7);
+
+      expect(start.cryo.sleepers.some((sleeper) => sleeper.id === "sleeper-1")).toBe(false);
+      expect(watch.tasks.some((task) => task.kind === "pod-splice")).toBe(false);
+    }
+  });
+
   test("refuses repairs the fuel can't pay for, and accepts exactly enough", () => {
     const ship = opening();
     const pods: PodChoices = { "sleeper-1": "repair", "sleeper-5": "repair" };
@@ -178,13 +289,13 @@ describe("podChoicesRefusal", () => {
 });
 
 describe("settlePods", () => {
-  test("repairs pay fuel and leave the pod sound; a let-go sleeper leaves the bank", () => {
+  test("repairs pay fuel and leave the pod awaiting its splice; a let-go sleeper leaves the bank", () => {
     const ship = opening();
     const settled = settlePods(ship, MIXED, answered(), []);
 
     expect(settled.ship.resources.fuel).toBe(ship.resources.fuel - POD_REPAIR_FUEL);
     expect(settled.ship.cryo.sleepers.map((sleeper) => [sleeper.id, sleeper.pod])).toEqual([
-      ["sleeper-1", "sound"],
+      ["sleeper-1", "awaiting-splice"],
       ["sleeper-2", "damaged"],
       ["sleeper-3", "sound"],
       ["sleeper-4", "sound"],
@@ -346,9 +457,9 @@ describe("passGeneration with failing pods", () => {
       ["sleeper-2", "let-go", null],
       ["sleeper-5", "wake", "crew-12"],
     ]);
-    // Pod 1 sleeps on, sound; pod 2's sleeper is gone; 3 and 5 woke.
+    // Pod 1 sleeps on, awaiting its splice; pod 2's sleeper is gone; 3 and 5 woke.
     expect(outcome.ship.cryo.sleepers.map((sleeper) => [sleeper.id, sleeper.pod])).toEqual([
-      ["sleeper-1", "sound"],
+      ["sleeper-1", "awaiting-splice"],
       ["sleeper-4", "sound"],
     ]);
     // The repair's fuel came first, then the years' burn.
@@ -386,7 +497,7 @@ describe("passGeneration with failing pods", () => {
 
     expect(outcome.expedition).toBe(target.kind);
     expect(outcome.ship.cryo.sleepers.find((s) => s.id === repaired?.sleeper.id)?.pod).toBe(
-      "sound",
+      "awaiting-splice",
     );
     expect(outcome.yearsBurned).toBe(0);
     expect(outcome.ship.resources.fuel).toBe(0);
@@ -540,7 +651,7 @@ describe("passGeneration with failing pods", () => {
       expect(hit.capacity).toBe(0);
       expect(hit.ship.roomCondition.hydroponics).toEqual({ status: "repairing", progress: 0 });
       expect(quiet.capacity).toBe(0.5);
-      expect(quiet.ship.roomCondition.hydroponics).toEqual({ status: "online" });
+      expect(quiet.ship.roomCondition.hydroponics).toEqual({ status: "awaiting-commission" });
     });
 
     test("letting them go instead leaves no one to integrate and no one to build", () => {

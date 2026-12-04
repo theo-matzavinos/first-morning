@@ -1,6 +1,8 @@
 import {
   ARCHIVE_RECORDS,
+  reachesStar,
   type ArchiveRecordId,
+  type Restore,
   type Person,
   type Ship,
   type SkillKind,
@@ -11,17 +13,13 @@ import { JOURNEYMAN } from "./teaching";
 // The ship AI's decaying memory. Each generation turn its dying cells take half
 // of what is left; the player chooses which half survives. Records the ray
 // corrupted (Ship.corrupted) aren't held: they wait outside the decay until a
-// turn restores one (docs/adr/0008-corrupted-records-wait-outside-the-archive.md).
+// turn restores one and a historian splices it in the next watch
+// (docs/adr/0008-corrupted-records-wait-outside-the-archive.md, docs/adr/0014).
 
-export type { ArchiveRecordId };
+export type { ArchiveRecordId, Restore };
 
 // The records still held, in FULL_ARCHIVE order.
 export type Archive = readonly ArchiveRecordId[];
-
-// What a turn can restore through the archive: a corrupted record, or the
-// navigation record, which brings navigation back and never joins the held
-// archive (docs/adr/0010).
-export type Restore = ArchiveRecordId | "navigation";
 
 export const FULL_ARCHIVE: Archive = ARCHIVE_RECORDS;
 
@@ -44,8 +42,10 @@ export function keepCount(archive: Archive, bays: Ship["bays"]): number {
 }
 
 // Why this can't be restored this turn, or null: only a corrupted record, or
-// the navigation record while navigation is damaged, and only while the
-// archive room works as the turn starts.
+// the navigation record while navigation is damaged, only while the archive
+// room is online as the turn starts, one at a time, and never on the approach,
+// which no watch follows to splice it. Pass the ship after turnStart, so a
+// record spliced last watch has joined and frees the restore.
 export function restoreRefusal(ship: Ship, record: Restore): string | null {
   const room = ship.roomCondition.archive;
 
@@ -55,6 +55,20 @@ export function restoreRefusal(ship: Ship, record: Restore): string | null {
 
   if (room.status === "repairing") {
     return "the archive room is still being repaired";
+  }
+
+  if (room.status === "awaiting-commission") {
+    return "the archive room awaits commissioning";
+  }
+
+  const restoring = ship.restoring;
+
+  if (restoring !== null && !restoring.spliced) {
+    return `the ${restoreName(restoring.record)} awaits its splice`;
+  }
+
+  if (reachesStar(ship)) {
+    return "no watch follows to splice it";
   }
 
   if (record === "navigation") {
@@ -72,25 +86,18 @@ export function restoreRefusal(ship: Ship, record: Restore): string | null {
   return null;
 }
 
-// The systems as the turn starts, with this turn's restore applied: restoring
-// the navigation record brings navigation back at once, so the distance shows
-// and the drive can be repaired in the same turn. Call it with a restore
-// restoreRefusal accepts.
-export function systemsForTurn(ship: Ship, restore: Restore | null): Ship["systems"] {
-  if (restore !== "navigation") {
-    return ship.systems;
+// "navigation record", "Earth culture record", "history manual": a restore as
+// a sentence names it.
+export function restoreName(record: Restore): string {
+  if (record === "navigation") {
+    return "navigation record";
   }
 
-  return { ...ship.systems, navigation: { status: "working" } };
-}
-
-// The record a restore brings into the held archive: none for navigation.
-export function restoredRecord(restore: Restore | null): ArchiveRecordId | null {
-  if (restore === "navigation") {
-    return null;
+  if (record === "earth-culture") {
+    return "Earth culture record";
   }
 
-  return restore;
+  return `${record.slice("manual:".length)} manual`;
 }
 
 // Who brought a lost skill back by the turn's end: a woken sleeper still alive

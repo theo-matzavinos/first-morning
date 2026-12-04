@@ -1,5 +1,7 @@
 # Failing pods force a choice: wake, repair for fuel, or let go
 
+Superseded in part by [ADR 0014](0014-live-steps-commission-the-turns-work.md): a repaired pod awaits an engineer's splice in the next watch and is sound only once spliced. Until then it rolls like a damaged pod, and repairing it again if it fails costs nothing. A watch now changes `pod`, through the splice alone.
+
 The ray damages three of the cryo bank's five pods (`RAY.damagedPods`, `Sleeper.pod`, src/sim/ray.ts), from a stream of their own, so no other opening roll moves. In every generation turn, the approach included, each damaged pod still holding its sleeper fails with a 1 in 2 chance (`failingPods`, src/generation/pods.ts), or without its roll when its pod alarm ran out in the watch before (docs/adr/0016). Each pod rolls from its own salt off the turn seed, so one pod's answer never moves another's roll. A failing pod needs one explicit answer before the years can pass (`TurnChoices.pods`), and nothing is picked by default:
 
 - **Wake them now.** The sleeper joins the wakes and goes through `wakeSleepers` with them, so they wake earthborn and unintegrated (docs/adr/0009), and the wake needs a place in life support like any other.

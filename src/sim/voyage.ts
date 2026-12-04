@@ -16,10 +16,11 @@ export const COAST_DISTANCE = 4;
 // The drive settings a generation turn chooses from once the drive works
 // (docs/adr/0010): the distance a turn's twenty years cover at each, and the
 // fuel the drive burns for it on top of the years' burn. Coasting is free and
-// is all a turn can do before the drive is repaired. Distances are the P4
-// balance's (prototype-1): pushing from turn 3 reaches the star on turn 6,
-// cruising on turn 8, coasting on turn 10. The push costs 900 since the P8
-// balance pass (docs/adr/0012); to tune by play.
+// is all a turn can do until the repaired drive is commissioned. Distances
+// are the P4 balance's (prototype-1): there, pushing from turn 3 reached the
+// star on turn 6, cruising on turn 8, coasting on turn 10. Since live steps
+// (docs/adr/0014) the earliest push is turn 4, arriving on turn 7. The push
+// costs 900 since the P8 balance pass (docs/adr/0012); to tune by play.
 export const BURNS = Object.freeze({
   coast: Object.freeze({ distance: COAST_DISTANCE, fuel: 0 }),
   cruise: Object.freeze({ distance: 6, fuel: 300 }),

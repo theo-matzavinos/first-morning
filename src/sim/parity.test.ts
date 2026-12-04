@@ -41,7 +41,7 @@ const MAX_TICKS = 3_000;
 
 type Recorder = { lines: string[]; scenario: string; seed: number };
 
-// Keys D4, P1, P2, P3, P6, P7 and W1 added, at their exact paths; nothing else is dropped.
+// Keys D4, P1, P2, P3, P6, P7, W1 and W2 added, at their exact paths; nothing else is dropped.
 function oldShape(value: Watch | Ship): unknown {
   const copy = structuredClone(value) as Record<string, unknown>;
 
@@ -60,6 +60,8 @@ function oldShape(value: Watch | Ship): unknown {
   // W1's keys.
   delete copy["tasks"];
   delete copy["taskRng"];
+  // W2's key, on the Watch and the Ship.
+  delete copy["restoring"];
 
   if (Array.isArray(copy["crew"])) {
     for (const member of copy["crew"] as Record<string, unknown>[]) {

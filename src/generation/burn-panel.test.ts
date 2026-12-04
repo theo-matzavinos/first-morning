@@ -1,24 +1,17 @@
 import { describe, expect, test } from "vitest";
 
 import { afterTheRay, createShip, type Burn, type Ship, type TargetKind } from "../sim";
-import { withSoundPods } from "../sim/testing";
-import {
-  keepCount,
-  openingArchive,
-  restoredRecord,
-  systemsForTurn,
-  type Archive,
-  type Restore,
-} from "./archive";
+import { withLiveStepsDone, withSoundPods } from "../sim/testing";
+import { keepCount, openingArchive, restoreRefusal, type Archive } from "./archive";
 import { burnLine, burnWithExpedition, describeBurn, driveNote } from "./burn-panel";
 import { evenCurriculum } from "./curriculum";
-import { archiveForTurn } from "./expedition";
+import { turnStart } from "./expedition";
 import { describeLeft } from "./expedition-offer";
 import { burnRefusal } from "./fuel";
 import { fuelLines } from "./fuel-panel";
 import { distanceLine, turnLede } from "./generation-turn";
-import { driveRepairRefusal, type RefitPlan, type RefitProgress } from "./refit";
-import { describeProgress, describeSystems, driveRepairNote, planWithRestore } from "./refit-panel";
+import { driveRepairRefusal, type RefitProgress } from "./refit";
+import { describeProgress, describeSystems, driveRepairNote } from "./refit-panel";
 import { passGeneration, type TurnOutcome } from "./turn";
 
 const WORKING = { status: "working" } as const;
@@ -102,12 +95,43 @@ describe("the drive's note while it offers no burn", () => {
           systems: { drive: { status: "repairing", progress: 0.25 }, navigation: WORKING },
         }),
       ),
-    ).toBe("The drive is being repaired: the ship coasts until the repair is done.");
+    ).toBe(
+      "The drive is being repaired: the ship coasts until the repair is done and an engineer commissions it.",
+    );
+    expect(
+      driveNote(
+        shipWith({ systems: { drive: { status: "awaiting-commission" }, navigation: WORKING } }),
+      ),
+    ).toBe(
+      "The drive is repaired but awaits commissioning: the ship coasts until an engineer commissions it in a watch.",
+    );
   });
 });
 
 describe("the systems note under Work", () => {
-  test("per condition, with this turn's restore applied", () => {
+  test("on the approach no watch follows to splice navigation's record", () => {
+    const blind = shipWith({ systems: { drive: DAMAGED, navigation: DAMAGED } });
+
+    expect(describeSystems(blind, true)).toBe(
+      "Navigation is damaged: no watch follows to splice its record.",
+    );
+    expect(
+      describeSystems(shipWith({ systems: { drive: WORKING, navigation: DAMAGED } }), true),
+    ).toBe("Navigation is damaged: no watch follows to splice its record.");
+  });
+
+  test("on the approach a drive awaiting commissioning is promised no watch", () => {
+    expect(
+      describeSystems(
+        shipWith({ systems: { drive: { status: "awaiting-commission" }, navigation: WORKING } }),
+        true,
+      ),
+    ).toBe(
+      "The drive is repaired but awaits commissioning, and no watch follows to commission it: the approach coasts.",
+    );
+  });
+
+  test("per condition, as the turn starts", () => {
     expect(describeSystems(shipWith({ systems: { drive: DAMAGED, navigation: DAMAGED } }))).toBe(
       "Navigation and the drive are damaged: the drive's repair needs navigation, whose record the archive can restore.",
     );
@@ -124,6 +148,13 @@ describe("the systems note under Work", () => {
         }),
       ),
     ).toBeNull();
+    expect(
+      describeSystems(
+        shipWith({ systems: { drive: { status: "awaiting-commission" }, navigation: WORKING } }),
+      ),
+    ).toBe(
+      "The drive is repaired but awaits commissioning: the ship can only coast until an engineer commissions it in a watch.",
+    );
     expect(describeSystems(shipWith())).toBeNull();
   });
 });
@@ -191,7 +222,8 @@ describe("what the drive's repair promises", () => {
 
   const note = (distance: number, engineers: readonly number[], isLastTurn = false) =>
     driveRepairNote(crewedWith(shipWith({ systems: seeing, distance }), engineers), isLastTurn);
-  const PROMISE = "unlocks cruise and push from the turn after it is repaired";
+  const PROMISE =
+    "unlocks cruise and push once it is repaired and an engineer commissions it in the watch after";
   const APPROACH_NEXT =
     "too late to burn: once it is repaired at this crew's pace, the next turn is the approach, which always coasts";
   const NOT_IN_TIME =
@@ -199,7 +231,7 @@ describe("what the drive's repair promises", () => {
   const NO_GAIN =
     "too late to arrive sooner: once it is repaired at this crew's pace, no burn reaches the star sooner than coasting";
 
-  test("cruise and push from the turn after it is repaired, while a burn still gains a turn", () => {
+  test("cruise and push once repaired and commissioned, while a burn still gains a turn", () => {
     expect(note(40, [0.8])).toBe(PROMISE);
     // A journeyman repairs it this turn: 0.9 ly left, a push arrives in 2, coasting in 3.
     expect(note(13, [0.8])).toBe(PROMISE);
@@ -241,10 +273,13 @@ describe("what the drive's repair promises", () => {
     const done: RefitProgress = { system: "drive", progress: 0.5, work: 0.5, gained: 0.5 };
 
     expect(describeProgress(done, 0.5, false, null, false)).toBe(
-      "The crew repaired the drive: it can cruise or push from the next turn.",
+      "The crew repaired the drive: once commissioned in the next watch, it can cruise or push.",
     );
     expect(describeProgress(done, 0.5, false, null, true)).toBe(
-      "The crew repaired the drive, but no turn before the star is left to burn: the approach always coasts.",
+      "The crew repaired the drive: it awaits commissioning in the next watch, but no turn before the star is left to burn: the approach always coasts.",
+    );
+    expect(describeProgress(done, 0.5, true)).toBe(
+      "The crew repaired the drive: it reaches the star awaiting commissioning.",
     );
   });
 });
@@ -349,87 +384,75 @@ describe("the turn screen's fall-backs", () => {
   };
   const archive: Archive = openingArchive(opening);
 
-  function staged(restore: Restore | null): Ship {
-    return { ...turnTwo, systems: systemsForTurn(turnTwo, restore) };
+  // The ship the turn screen stages from: turnStart's, with no restore applied.
+  function staged(ship: Ship, held: Archive, seed: number): Ship {
+    return turnStart(ship, held, seed).ship;
   }
 
-  function heldWith(restore: Restore | null): Archive {
-    return archiveForTurn(turnTwo, archive, SEED, restoredRecord(restore)).archive;
+  function keep(held: Archive, ship: Ship): Archive {
+    return held.slice(0, keepCount(held, ship.bays));
   }
 
-  test("D2: navigation chosen, the drive planned, the restore switched away and back", () => {
-    // 1. Restore navigation: the distance and the ETA show, the drive can be planned.
-    let restore: Restore | null = "navigation";
-    let plan: RefitPlan | null = null;
-
-    expect(heldWith(restore)).toEqual(archive);
-    expect(distanceLine(staged(restore), "coast")).toBe(
-      "3.6 ly to the star: 9 turns of coasting, this one included.",
-    );
-    expect(fuelLines(staged(restore), null).ahead).toMatch(/^The 8 turns after this one need/);
-    expect(driveRepairRefusal(staged(restore))).toBeNull();
-
-    // 2. Plan the drive's repair.
-    plan = { system: "drive" };
-    expect(driveRepairRefusal(staged(restore))).toBeNull();
-
-    // 3. Switch the restore to a manual: the manual is held, the keep count
-    // follows ADR 0008, the drive job goes with its note, the screen is blind.
-    restore = "manual:engineering";
-
-    let next = planWithRestore(turnTwo, plan, restore);
-
-    plan = next.plan;
-    expect(next).toEqual({ plan: null, note: "Unplanned the drive repair: it needs navigation." });
-    expect(heldWith(restore)).toContain("manual:engineering");
-    expect(heldWith(restore)).toHaveLength(archive.length + 1);
-    expect(keepCount(heldWith(restore), turnTwo.bays)).toBe(Math.ceil((archive.length + 1) / 2));
-    expect(distanceLine(staged(restore), "coast")).toBe(
+  test("the splice workflow: navigation restored, spliced in the watch, then the drive repaired, commissioned and burned", () => {
+    // Turn 2: restore navigation. The screen stays blind, the drive can't be
+    // planned, and nothing joins the archive.
+    expect(staged(turnTwo, archive, SEED).systems.navigation).toEqual(DAMAGED);
+    expect(distanceLine(staged(turnTwo, archive, SEED), "coast")).toBe(
       "Navigation is down: the distance to the star is unknown.",
     );
-    expect(fuelLines(staged(restore), null).ahead).toMatch(/^How many turns are left is unknown/);
-    expect(driveRepairRefusal(staged(restore))).toBe("needs navigation");
+    expect(driveRepairRefusal(staged(turnTwo, archive, SEED))).toBe("needs navigation");
+    expect(turnStart(turnTwo, archive, SEED).archive).toEqual(archive);
 
-    // 4. Switch to none: still blind, no job, nothing more dropped.
-    restore = null;
-    next = planWithRestore(turnTwo, plan, restore);
-    expect(next).toEqual({ plan: null, note: "" });
-    expect(heldWith(restore)).toEqual(archive);
-    expect(distanceLine(staged(restore), "coast")).toBe(
-      "Navigation is down: the distance to the star is unknown.",
-    );
-
-    // 5. Back to navigation, reselect the drive, pass.
-    restore = "navigation";
-    expect(planWithRestore(turnTwo, plan, restore)).toEqual({ plan: null, note: "" });
-    expect(driveRepairRefusal(staged(restore))).toBeNull();
-    plan = { system: "drive" };
-
-    const outcome = passGeneration(
+    const restored = passGeneration(
       turnTwo,
       archive,
-      {
-        curriculum: evenCurriculum(),
-        kept: heldWith(restore).slice(0, keepCount(heldWith(restore), turnTwo.bays)),
-        restore,
-        refit: plan,
-      },
+      { curriculum: evenCurriculum(), kept: keep(archive, turnTwo), restore: "navigation" },
       SEED,
     );
 
-    expect(outcome.navigationRestored).toBe(true);
-    expect(outcome.ship.systems.navigation).toEqual(WORKING);
-    expect(outcome.refits.some((refit) => "system" in refit)).toBe(true);
-    expect(outcome.ship.resources.feedstock).toBe(20);
+    expect(restored.ship.restoring).toEqual({ record: "navigation", spliced: false });
+    expect(restored.ship.systems.navigation).toEqual(DAMAGED);
+
+    // Watch: a historian splices it. Turn 3: the distance shows and the drive
+    // can be planned.
+    const turnThree = withLiveStepsDone(restored.ship);
+
+    expect(turnThree.systems.navigation).toEqual(WORKING);
+    expect(distanceLine(staged(turnThree, restored.archive, SEED + 1), "coast")).toMatch(
+      /^3\.\d ly to the star: \d+ turns of coasting, this one included\.$/,
+    );
+    expect(fuelLines(staged(turnThree, restored.archive, SEED + 1), null).ahead).toMatch(
+      /^The \d+ turns after this one need/,
+    );
+    expect(driveRepairRefusal(staged(turnThree, restored.archive, SEED + 1))).toBeNull();
+
+    const repaired = passGeneration(
+      turnThree,
+      restored.archive,
+      {
+        curriculum: evenCurriculum(),
+        kept: keep(restored.archive, turnThree),
+        refit: { system: "drive" },
+      },
+      SEED + 1,
+    );
+
+    expect(repaired.ship.systems.drive).toEqual({ status: "awaiting-commission" });
+    expect(burnRefusal(repaired.ship, "push", null)).toBe("the drive awaits commissioning");
+
+    // Watch: an engineer commissions it. Turn 4 can push.
+    const turnFour = withLiveStepsDone(repaired.ship);
+
+    expect(burnRefusal(staged(turnFour, repaired.archive, SEED + 2), "push", null)).toBeNull();
   });
 
-  test("navigation is still offered after every corrupted record is restored", () => {
+  test("navigation is still offered after every corrupted record is restored, and stays down until its splice", () => {
     const allRestored: Ship = { ...turnTwo, corrupted: [] };
 
-    expect(planWithRestore(allRestored, null, "navigation")).toEqual({ plan: null, note: "" });
-    expect(
-      distanceLine({ ...allRestored, systems: systemsForTurn(allRestored, "navigation") }, "coast"),
-    ).toBe("3.6 ly to the star: 9 turns of coasting, this one included.");
+    expect(restoreRefusal(staged(allRestored, archive, SEED), "navigation")).toBeNull();
+    expect(distanceLine(staged(allRestored, archive, SEED), "coast")).toBe(
+      "Navigation is down: the distance to the star is unknown.",
+    );
   });
 
   describe("D5: the expedition wins over a burn it leaves too little for", () => {

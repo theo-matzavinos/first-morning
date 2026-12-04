@@ -19,7 +19,8 @@ import { MODULE_NAMES } from "./refit-panel";
 // turnFuel, the rule passGeneration applies.
 
 type FuelPanelProps = {
-  // The ship as the turn starts, this turn's restore applied.
+  // The ship as the turn starts (turnStart), its failing pods answered and
+  // its wakes woken.
   ship: Ship;
   // The target chosen so far; one expeditionRefusal accepts, or null.
   expedition: TargetKind | null;

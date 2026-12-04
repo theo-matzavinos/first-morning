@@ -13,6 +13,12 @@ _Avoid_: order, job (a job is the turn's refit or repair)
 **Incident**: A task with a clock. It escalates when the clock runs out, and End watch waits while one is pending (raised but not yet open) or open. Usually a problem the ship's state raises during a watch.
 _Avoid_: event, emergency
 
+**Live step**: A task without a clock: the hands-on part of a generation turn's work, done aboard in the next watch. As a watch starts, the ship's state raises one for each thing waiting: a commission, or a splice for a repaired pod or a restore. Done, its effect shows in that watch: its condition changes in the snapshot where the work completes, and its fuel draw and air effects follow from the next tick. It never holds End watch; one left undone waits, and the next watch raises it again from no work. One nobody aboard can do waits too.
+
+**Commission**: The live step that switches on a job the years finished: a module, a room repair or the drive's repair. An engineer of any level does it in 20 crew-seconds: a module from the room north of its bay, a room repair in its own room, the drive's from the reactor. Until then the job awaits commissioning: a module works not at all (no power draw, no places, no switch), a room stays offline, the drive can't burn.
+
+**Splice**: The live step that finishes a pod repair or a restore. An engineer splices a repaired pod from the medbay in 15 crew-seconds, and the pod is sound. A historian splices a restored record in the archive room in 20 crew-seconds: the nav record brings navigation back at once, and any other record joins the archive as the next turn starts.
+
 **Escalation**: What an incident becomes when its clock runs out, its kind's consequence; the incident is closed and its crew go back to their needs.
 
 **Sickness**: An incident about one crew member, the patient, raised as a watch starts while a medic is aboard: 3 in 10, or 1 in 2 when the medbay isn't online. A medic, the patient too if they are one, treats it at a station in the medbay within 2:00; when the watch starts with the medbay's breach still unpatched, the station is in the quarters for the whole watch. The patient carries on as usual; if the clock runs out they die wherever they are: walking to the airlock, they never went; outside, they are lost with what they carried.
@@ -80,12 +86,12 @@ _Avoid_: teacher (that's the role, not the rank), expert
 **Apprentice**: A person born during a generation turn, from an embryo or as a natural birth, who survives childhood and is trained in one skill by the turn's end, if the curriculum gave time to a skill that could be taught; otherwise untrained.
 _Avoid_: kid, student
 
-**Lost skill**: A skill nobody can be taught: no journeyman holds it and its manual is gone from the archive, or corrupted. It comes back only if a sleeper who holds it is woken, or its manual returns to the archive (an expedition brings a copy home, or its corrupted manual is restored) and the archive keeps it.
+**Lost skill**: A skill nobody can be taught: no journeyman holds it and its manual is gone from the archive, or corrupted. It comes back only if a sleeper who holds it is woken, or its manual returns to the archive (an expedition brings a copy home, or its corrupted manual is restored and spliced) and the archive keeps it.
 _Avoid_: forgotten skill
 
 **Drone**: A craft that works from outside the hull: in a breach watch it patches the breach, one dispatched at a time; in an expedition watch it covers the EVA team, one at a time.
 
-**Run**: One voyage, opening after the ray: watches and generation turns in turn until a turn covers the last of the distance to the star (ten of each when the ship coasts all the way, as few as six when it pushes) and it ends at the epilogue, fewer when a watch fails first and the ship goes quiet. Restart or New run begins a new run.
+**Run**: One voyage, opening after the ray: watches and generation turns in turn until a turn covers the last of the distance to the star (ten of each when the ship coasts all the way, as few as seven when it pushes) and it ends at the epilogue, fewer when a watch fails first and the ship goes quiet. Restart or New run begins a new run.
 _Avoid_: game, playthrough
 
 **Braking reserve**: The least fuel the ship must still hold after the last generation turn to land at the star (800). The deceleration check compares fuel against it and the landing grades above it: below the reserve the ship overshoots: it slows, but not enough, or with a dry tank not at all.
@@ -100,10 +106,10 @@ _Avoid_: rating, rank
 **Colony score**: What a landing with someone awake delivers to the new world, multiplied by the landing grade: 10 for each awake crew member, 30 for each skill (once per skill) that at least one living integrated journeyman holds (a skill only unintegrated earthborn hold scores nothing as a skill, though they count as crew), 60 for each archive record kept, 20 for each sleeper and 5 for each embryo still in the cryo bank at the star, the total rounded once after the multiplier. Shown in the epilogue; an overshoot or an arrival with nobody awake to land founds no colony, whatever is still in the cryo bank.
 _Avoid_: points, high score
 
-**Years' burn**: The fuel a generation turn burns over its twenty years: the rooms' standing charge (all seven, offline ones included) and the built modules that draw power. Fuel only: the years add no food or air.
+**Years' burn**: The fuel a generation turn burns over its twenty years: the rooms' standing charge (all seven, offline ones included) and the working modules that draw power (not one awaiting commissioning). Fuel only: the years add no food or air.
 _Avoid_: upkeep, maintenance
 
-**Epilogue**: The screen after the last generation turn that tells how the voyage ended: arrived (the landing grade, who landed, the skills, archive and modules they kept, and, when someone awake is aboard to land, the colony score; an arrival with nobody awake to land founds no colony) or overshot (the star went by, no colony). Every ending says what was still in the cryo bank and which records were still corrupted.
+**Epilogue**: The screen after the last generation turn that tells how the voyage ended: arrived (the landing grade, who landed, the skills, archive and modules they kept, naming a module that reaches the star awaiting commissioning as built but never commissioned, and, when someone awake is aboard to land, the colony score; an arrival with nobody awake to land founds no colony) or overshot (the star went by, no colony). Every ending says what was still in the cryo bank and which records were still corrupted.
 _Avoid_: game over, victory screen
 
 **Feedstock**: Raw mass the ship can build with. The ray leaves 40 salvaged; more arrives only through expeditions. Spent on refits and room repairs.
@@ -115,10 +121,10 @@ _Avoid_: slot, empty room
 **Module**: A buildable room fitted into a bay: hydroponics bay, air scrubber, school or archive vault.
 _Avoid_: building, structure
 
-**Refit**: Building a module into a bay. Planned in a generation turn, built by the crew over the following years. It shares the crew's work with room repairs and the drive's repair: one new job a turn, in the turn screen's Work section.
+**Refit**: Building a module into a bay. Planned in a generation turn, built by the crew over the following years, and working once commissioned in the next watch. It shares the crew's work with room repairs and the drive's repair: one new job a turn, in the turn screen's Work section.
 _Avoid_: construction, upgrade
 
-**Cryo bank**: The ship's frozen cargo: sleepers and embryos. It travels with the ship unchanged through watches, except that a pod alarm left to run out marks its pod, which fails next turn unless it is sound by then; a generation turn wakes sleepers from it, thaws an embryo for each embryo birth, and loses a sleeper whose failing pod is let go. What is still in it at the star counts toward the colony score, if someone awake lands the ship.
+**Cryo bank**: The ship's frozen cargo: sleepers and embryos. It travels with the ship through watches, which change it only by splicing a repaired pod, or by a pod alarm left to run out, which marks its pod to fail next turn unless it is sound by then; a generation turn wakes sleepers from it, thaws an embryo for each embryo birth, and loses a sleeper whose failing pod is let go. What is still in it at the star counts toward the colony score, if someone awake lands the ship.
 _Avoid_: cryo storage, freezer
 
 **Sleeper**: An earthborn adult frozen in the cryo bank, a journeyman of one skill. Ages only once woken; woken in a generation turn, they join the crew as the turn starts, unintegrated, and age and can die that turn; they can teach their skill where the curriculum gives it hours, and build if they know engineering, unless a schism keeps them apart. A woken sleeper can't go back.
@@ -127,7 +133,7 @@ _Avoid_: frozen crew, colonist
 **Embryo**: One unit of the cryo bank's embryo count. Every embryo birth thaws one and widens the gene pool; with none left, only natural births are possible.
 _Avoid_: egg, gamete
 
-**Life support capacity**: How many people can be awake after a generation turn's wakes and births: the online rooms' places plus those of each built hydroponics bay and air scrubber. An offline room, or one being repaired, gives none. Judged from the rooms and bays as the turn starts; not a watch rule (a watch's air and power don't read it).
+**Life support capacity**: How many people can be awake after a generation turn's wakes and births: the online rooms' places plus those of each working hydroponics bay and air scrubber. An offline room, one being repaired or one awaiting commissioning gives none, nor does a module awaiting commissioning. Judged from the rooms and bays as the turn starts; not a watch rule (a watch's air and power don't read it).
 _Avoid_: population cap, beds
 
 **Refill target**: The crew size a generation turn's births refill to, set by the player each turn (10 by default, or the life support capacity if lower, so 7 at the ray's opening; 0 or 1 for no births, since anyone who survives meets 1, and 2 for no natural births, since their two parents already meet it), never above life support capacity. Births stop at it or at capacity, and embryo births also when the embryos run out; a child who dies in childhood counts toward it.
@@ -139,46 +145,46 @@ _Avoid_: genetic diversity, bloodline
 **Natural birth**: A birth among the crew that thaws no embryo: it needs two adults who survive the years and narrows the gene pool. Chosen per generation turn instead of embryo births; below a gene pool of 40 the child may die in childhood.
 _Avoid_: organic birth, pregnancy
 
-**Cryo vault**: Where the deck shows the cryo bank in a watch: a sealed fitting south of the bays with one pod per sleeper, dark once its sleeper is woken or lost, amber glass with a crack while damaged, and the embryo store. Like a module it is outside the room network; crew never enter it, and it draws no power.
+**Cryo vault**: Where the deck shows the cryo bank in a watch: a sealed fitting south of the bays with one pod per sleeper, dark once its sleeper is woken or lost, amber glass with a crack while damaged, a mend band across that glass once repaired and awaiting its splice, and the embryo store. Like a module it is outside the room network; crew never enter it, and it draws no power.
 
-**Damaged pod**: A cryo pod the ray damaged: three of the five. Its sleeper stays banked, but in every generation turn, the approach included, a damaged pod still holding its sleeper has a 1 in 2 chance to be failing. A pod repair makes it sound for good; a pod emptied by a wake or a sleeper let go is never failing again.
+**Damaged pod**: A cryo pod the ray damaged: three of the five. Its sleeper stays banked, but in every generation turn, the approach included, a damaged pod still holding its sleeper has a 1 in 2 chance to be failing. A pod repair makes it sound for good once spliced; until then it rolls like a damaged pod; a pod emptied by a wake or a sleeper let go is never failing again.
 
-**Failing pod**: A damaged pod that fails this generation turn. Before the years can pass it needs one answer: wake its sleeper now (under the same rules as any wake, so it needs a place in life support), a pod repair, or let the sleeper go, who leaves the cryo bank and never scores. Which pods fail is rolled per pod from the turn's seed, so the screen and the turn agree; it is never stored, except that a pod alarm that ran out in the watch before makes its pod fail without the roll, unless the pod is sound by the turn.
+**Failing pod**: A damaged pod, or a repaired one awaiting its splice, that fails this generation turn. Before the years can pass it needs one answer: wake its sleeper now (under the same rules as any wake, so it needs a place in life support), a pod repair, or let the sleeper go, who leaves the cryo bank and never scores. Which pods fail is rolled per pod from the turn's seed, so the screen and the turn agree; it is never stored, except that a pod alarm that ran out in the watch before makes its pod fail without the roll, unless the pod is sound by the turn.
 
-**Pod repair**: Mending a failing pod for 300 fuel, paid as the turn starts, before the expedition, the drive's burn and the years. The pod is sound for the rest of the voyage. Not a refit: no feedstock and no crew work.
+**Pod repair**: Mending a failing pod for 300 fuel, paid as the turn starts, before the expedition, the drive's burn and the years. The pod then awaits its splice in the next watch (on the approach none follows, and its sleeper reaches the star in it), and is sound for the rest of the voyage once spliced. If it fails again before then, repairing it costs nothing: it was paid for. Not a refit: no feedstock and no work over the years.
 _Avoid_: cryo room, cryo bay
 
 **The ray**: The cosmic-ray strike every run opens after, told on its own screen before the first watch. It leaves five of the crew awake (the rest aren't aboard), three of the cryo bank's five pods damaged, three rooms offline, three archive records corrupted, the drive and navigation damaged, and 40 feedstock salvaged.
 _Avoid_: the accident, the disaster, the event
 
-**Offline room**: A room the ray put out of action. Unpowered all watch, it can't be switched on, and it's drawn dark and striped on the deck. It still holds air, and crew can cross it. Its life support places don't count until it is repaired.
+**Offline room**: A room the ray put out of action. Unpowered all watch, it can't be switched on, and it's drawn dark and striped on the deck. It still holds air, and crew can cross it. Its life support places don't count until it is repaired and commissioned.
 _Avoid_: broken room, damaged room, switched-off room (that's a room with a working switch turned off)
 
-**Room repair**: Bringing an offline room back online: 20 feedstock and half a module's work, planned in a generation turn as its one new job and built by the crew's engineers in the same queue as refits. While under way the room is repairing, and still unpowered. A room repaired in a turn is online from the next watch and counts for life support from the next turn.
+**Room repair**: Bringing an offline room back online: 20 feedstock and half a module's work, planned in a generation turn as its one new job and built by the crew's engineers in the same queue as refits. While under way the room is repairing, and still unpowered. Once built it awaits commissioning, still offline: it comes online and switched on as soon as an engineer commissions it in a watch, and counts for life support from the next turn.
 _Avoid_: fix, refit (that builds a module)
 
-**Corrupted record**: An archive record the ray made unreadable. It isn't held, so it isn't kept, doesn't decay, doesn't teach and doesn't score, and a derelict probe never finds one. It waits until restored.
+**Corrupted record**: An archive record the ray made unreadable. It isn't held, so it isn't kept, doesn't decay, doesn't teach and doesn't score, and a derelict probe never finds one. It waits until restored, and stays corrupted until its splice is done and the next turn admits it.
 _Avoid_: damaged record, lost record (a lost one is gone from the archive)
 
-**Restore**: Bring one corrupted record back into the archive, or bring navigation back from its nav record, at most one a generation turn, while the archive room works as the turn starts. A restored record joins the held records as the turn starts, so it counts toward that turn's keep; a restored manual, if kept, teaches. A restored record not kept is lost. The nav record never joins the held records.
+**Restore**: Bring one corrupted record back into the archive, or bring navigation back from its nav record, chosen in a generation turn while the archive room works as the turn starts. Nothing changes that turn: the record awaits its splice in the next watch. Once spliced, the nav record brings navigation back at once, and any other record joins the held records as the next turn starts, so it counts toward that turn's keep; a restored manual, if kept, teaches. A restored record not kept is lost. The nav record never joins the held records. One at a time: while a restore awaits its splice, the turn offers no other, and the approach offers none, since no watch follows to splice it.
 _Avoid_: recover (that's a probe's copy), repair (that's a room)
 
-**Damaged system**: The drive or navigation, which the ray damaged. Navigation comes back through a restore of its nav record; the drive through its repair, once navigation works. While under way the drive is repairing, and still can't burn.
+**Damaged system**: The drive or navigation, which the ray damaged. Navigation comes back through a restore of its nav record, once spliced; the drive through its repair, once navigation works, and its commissioning. While under way the drive is repairing, and until commissioned it still can't burn.
 
-**Navigation**: The system that knows where the ship is. While it is damaged, the distance to the star and the turns left are unknown on every screen; only the approach still announces itself. Restoring the nav record brings it back as the turn starts.
+**Navigation**: The system that knows where the ship is. While it is damaged, the distance to the star and the turns left are unknown on every screen; only the approach still announces itself. Restoring the nav record brings it back once the record is spliced in the next watch: the distance shows at once.
 _Avoid_: nav (in prose)
 
 **Nav record**: Navigation's stored state, which the ray left unreadable. Restored through the archive like a corrupted record, but it is not an archive record: it isn't held, kept, lost or scored.
 
-**Drive**: The ship's engine. Damaged, or under repair, the ship can only coast. Working, each turn before the approach can cruise or push. A drive repaired the turn before the approach has no turn left to burn in.
+**Drive**: The ship's engine. Damaged, under repair or awaiting commissioning, the ship can only coast. Working, each turn before the approach can cruise or push. A drive repaired the turn before the approach has no turn left to burn in.
 
-**Drive repair**: Bringing the drive back: 20 feedstock and half a module's work, planned in a generation turn as its one new job once navigation works (a nav record restored that turn counts), in the same queue as refits and room repairs. A drive repaired in a turn can burn from the next.
+**Drive repair**: Bringing the drive back: 20 feedstock and half a module's work, planned in a generation turn as its one new job once navigation works (a nav record awaiting its splice doesn't count), in the same queue as refits and room repairs. A drive repaired in a turn awaits commissioning in the next watch, and can burn from the turn after.
 
 **Burn**: What the drive does over a generation turn's twenty years: coast (0.4 ly, no extra fuel), cruise (0.6 ly for 300 fuel) or push (1.0 ly for 900 fuel). A paid burn is charged after the expedition and before the years' burn, and needs its full price in the fuel the expedition leaves; coast is always possible.
 
 **Coast / Cruise / Push**: The three burns, slowest and cheapest first.
 
-**Approach**: The generation turn that reaches the star: the one that starts 0.4 ly or less from it. It always coasts, offers no expedition and no births, and hands over to the deceleration check.
+**Approach**: The generation turn that reaches the star: the one that starts 0.4 ly or less from it. It always coasts, offers no expedition, no births and no restore (no watch follows to splice it), and hands over to the deceleration check. What its years finish reaches the star awaiting its live step.
 _Avoid_: last leg
 
 **Shipborn**: Someone born aboard, or one of the crew the ship set out with. They hold the ship's doctrine and are always integrated.

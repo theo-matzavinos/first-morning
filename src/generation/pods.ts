@@ -2,16 +2,28 @@ import type { Person, Ship, Sleeper, SleeperId } from "../sim";
 import { nextFloat, toSeed } from "../sim/rng";
 
 // Failing pods: the ray damaged some cryo pods (src/sim/ray.ts), and in every
-// generation turn, the approach included, each damaged pod still holding a
-// sleeper may fail. A failing pod needs one answer before the years pass: wake
-// the sleeper now, repair the pod for fuel (it is sound for the rest of the
-// voyage), or let the sleeper go. passGeneration and the turn screen share
-// these rules (docs/adr/0011). Numbers are the P5 balance's (prototype-1 to 3),
-// to tune by play.
+// generation turn, the approach included, each pod that isn't sound (damaged,
+// or repaired and awaiting its splice) still holding a sleeper may fail. A failing pod needs one answer before the years pass: wake
+// the sleeper now, repair the pod for fuel, or let the sleeper go. A repaired
+// pod awaits its splice in the next watch and can fail again until then; a
+// repeat repair is free, and once spliced it is sound for the rest of the
+// voyage (docs/adr/0014). passGeneration and the turn screen share these rules
+// (docs/adr/0011). Numbers are the P5 balance's (prototype-1 to 3), to tune by
+// play.
 
 export const POD_FAILURE_ODDS = 0.5;
 // Fuel, charged as the turn starts, before the expedition and the years.
 export const POD_REPAIR_FUEL = 300;
+
+// What repairing this pod costs: nothing when its repair is already paid and
+// it only awaits its splice.
+export function podRepairCost(sleeper: Pick<Sleeper, "pod">): number {
+  if (sleeper.pod === "awaiting-splice") {
+    return 0;
+  }
+
+  return POD_REPAIR_FUEL;
+}
 
 export type PodChoice = "wake" | "repair" | "let-go";
 
@@ -39,13 +51,14 @@ export function podNumber(id: SleeperId): number {
   return Number(id.slice("sleeper-".length));
 }
 
-// The sleepers whose pods fail this turn, in bank order: damaged, still
-// banked, and their pod's roll under the odds.
+// The sleepers whose pods fail this turn, in bank order: not sound (damaged,
+// or repaired and awaiting its splice), still banked, and their pod's roll
+// under the odds.
 export function failingPods(ship: Ship, seed: number): SleeperId[] {
   const failing: SleeperId[] = [];
 
   for (const sleeper of ship.cryo.sleepers) {
-    if (sleeper.pod !== "damaged") {
+    if (sleeper.pod === "sound") {
       continue;
     }
 
@@ -90,12 +103,17 @@ export function podChoicesRefusal(
   pods: PodChoices,
   wake: readonly SleeperId[],
 ): string | null {
-  const failing = failingPods(ship, seed);
-  const isFailing = new Set<string>(failing);
+  const isFailing = new Set<string>(failingPods(ship, seed));
   const answers = answersOf(pods);
-  let repairs = 0;
+  let fuel = 0;
 
-  for (const id of failing) {
+  for (const sleeper of ship.cryo.sleepers) {
+    const id = sleeper.id;
+
+    if (!isFailing.has(id)) {
+      continue;
+    }
+
     const choice = answers.get(id);
 
     if (choice === undefined) {
@@ -107,7 +125,7 @@ export function podChoicesRefusal(
     }
 
     if (choice === "repair") {
-      repairs += 1;
+      fuel += podRepairCost(sleeper);
     }
   }
 
@@ -126,8 +144,6 @@ export function podChoicesRefusal(
     }
   }
 
-  const fuel = repairs * POD_REPAIR_FUEL;
-
   if (fuel > ship.resources.fuel) {
     return `the repairs need ${fuel} fuel and the ship holds ${ship.resources.fuel}`;
   }
@@ -136,10 +152,10 @@ export function podChoicesRefusal(
 }
 
 // The ship as the turn starts once the failing pods are answered, before
-// anyone wakes: each repaired pod is sound and its fuel paid, each sleeper let
-// go has left the bank. The wake list is the elective one as submitted, then
-// the failing pods answered with a wake; wakeSleepers checks it and wakes them
-// in bank order. Only the bank and the fuel change, so it composes on top of
+// anyone wakes: each repaired pod awaits its splice, its fuel (podRepairCost)
+// paid, and each sleeper let go has left the bank. The wake list is the
+// elective one as submitted, then the failing pods answered with a wake;
+// wakeSleepers checks it and wakes them in bank order. Only the bank and the fuel change, so it composes on top of
 // any other staged ship. An unanswered failing pod is left as it is, so the
 // screen can preview before every answer is in; passGeneration refuses that.
 // Every pod alarm that ran out is answered this turn, so the bank it returns
@@ -170,8 +186,8 @@ export function settlePods(
     }
 
     if (choice === "repair") {
-      fuel -= POD_REPAIR_FUEL;
-      sleepers.push({ ...sleeper, pod: "sound" });
+      fuel -= podRepairCost(sleeper);
+      sleepers.push({ ...sleeper, pod: "awaiting-splice" });
 
       continue;
     }

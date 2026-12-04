@@ -2,7 +2,8 @@ import type { ModuleKind } from "./modules";
 
 // The deck's three bays: empty frames along its south wall where one module
 // each can be built. Their geometry is fixed data, like DECK; what each bay
-// holds is Ship state, written by the generation turn. A module is a sealed
+// holds is Ship state, written by the generation turn, except that crew
+// commission a built module in a watch (docs/adr/0014). A module is a sealed
 // fitting: crew never enter a bay and it holds no air (docs/adr/0002).
 
 export const BAY_IDS = Object.freeze(["bay-1", "bay-2", "bay-3"] as const);
@@ -22,6 +23,9 @@ export type Bay =
   // Planned in a generation turn and built over the following years; progress
   // runs from 0 to 1.
   | { status: "refitting"; module: ModuleKind; progress: number }
+  // Built over the years, but off until crew commission it in a watch
+  // (docs/adr/0014): no power, no switch, no effect.
+  | { status: "awaiting-commission"; module: ModuleKind }
   | { status: "built"; module: ModuleKind };
 
 //  x: 0       8       16      24

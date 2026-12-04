@@ -1,10 +1,11 @@
 import { isBreathable } from "./air";
+import { clone } from "./clone";
 import { issue } from "./commands";
 import { doorsOf, ROOM_IDS } from "./deck";
 import { isRoomShorted } from "./fault";
 import type { CrewId, Ship } from "./ship";
-import { canSendCrew, isIncident } from "./tasks";
-import type { Breach, Watch } from "./watch";
+import { canSendCrew, isIncident, TASK_KINDS, type Task } from "./tasks";
+import { startWatch, type Breach, type Watch } from "./watch";
 
 // Test support, not part of the sim's API (index.ts doesn't export it).
 
@@ -66,6 +67,48 @@ export function respondToIncidents(watch: Watch): Watch {
   }
 
   return current;
+}
+
+const LIVE_STEP_KINDS: ReadonlySet<Task["kind"]> = new Set([
+  "commission",
+  "pod-splice",
+  "record-splice",
+]);
+
+// The ship as a watch hands it back once crew have finished every live step it
+// raised (docs/adr/0014), and nothing else: each step's own done hook, for
+// rule tests that need the turn's work commissioned and its pods and record
+// spliced without playing the watch. It runs the hooks whoever is aboard, so a
+// test that needs to know crew could do the work plays the watch instead. A
+// commissioned room comes back switched on, as End watch hands it over.
+export function withLiveStepsDone(ship: Ship): Ship {
+  const watch = startWatch(ship, 0);
+
+  for (const task of clone(watch.tasks)) {
+    if (LIVE_STEP_KINDS.has(task.kind)) {
+      TASK_KINDS[task.kind].done?.(watch, task);
+    }
+  }
+
+  const roomPower = { ...ship.roomPower };
+
+  for (const roomId of ROOM_IDS) {
+    const wasWaiting = ship.roomCondition[roomId].status === "awaiting-commission";
+
+    if (wasWaiting && watch.rooms[roomId].powered) {
+      roomPower[roomId] = true;
+    }
+  }
+
+  return {
+    ...ship,
+    roomPower,
+    bays: watch.bays,
+    roomCondition: watch.roomCondition,
+    systems: watch.systems,
+    cryo: watch.cryo,
+    restoring: watch.restoring,
+  };
 }
 
 // The ship with every cryo pod sound, for tests about something other than

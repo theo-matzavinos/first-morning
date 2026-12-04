@@ -1,7 +1,8 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 
 import {
   breachStatus,
+  canEndWatch,
   createShip,
   doorsOf,
   endWatch,
@@ -9,6 +10,7 @@ import {
   issue,
   startWatch,
   step,
+  TASK_KINDS,
   type Person,
   type Ship,
   type Skill,
@@ -19,6 +21,7 @@ import { evenCurriculum, type Curriculum } from "./curriculum";
 import { yearsBurn } from "./fuel";
 import { isTeachable, teachingSources } from "./teaching";
 import { DEFAULT_CREW_TARGET } from "./cryo";
+import { failingPods, POD_REPAIR_FUEL } from "./pods";
 import { deathOdds, passGeneration, type TurnChoices, type TurnOutcome } from "./turn";
 import { breachOf } from "../sim/testing";
 
@@ -84,6 +87,26 @@ describe("passGeneration", () => {
     expect(second).toEqual(first);
     expect(ship).toEqual(shipBefore);
     expect(archive).toEqual(archiveBefore);
+  });
+
+  test("an outcome shares no corruption or pending restore with its input or a sibling", () => {
+    const ship: Ship = {
+      ...createShip(5),
+      corrupted: ["manual:history", "earth-culture"],
+      restoring: { record: "navigation", spliced: false },
+    };
+    const kept = choices(["manual:engineering", "manual:medicine"]);
+    const held: Archive = FULL_ARCHIVE.filter((record) => !ship.corrupted.includes(record));
+    const first = passGeneration(ship, held, kept, 42);
+    const second = passGeneration(ship, held, kept, 42);
+
+    first.ship.corrupted.pop();
+    first.ship.restoring!.spliced = true;
+
+    expect(ship.corrupted).toEqual(["manual:history", "earth-culture"]);
+    expect(ship.restoring).toEqual({ record: "navigation", spliced: false });
+    expect(second.ship.corrupted).toEqual(["manual:history", "earth-culture"]);
+    expect(second.ship.restoring).toEqual({ record: "navigation", spliced: false });
   });
 
   test.each([
@@ -631,7 +654,7 @@ describe("passGeneration", () => {
     ]);
     expect(outcome.ship.bays).toEqual({
       "bay-1": { status: "built", module: "air-scrubber" },
-      "bay-2": { status: "built", module: "school" },
+      "bay-2": { status: "awaiting-commission", module: "school" },
       "bay-3": { status: "empty" },
     });
     expect(ended.bays).toEqual(ship.bays);
@@ -703,5 +726,144 @@ describe("passGeneration", () => {
     expect(() => passGeneration(withoutBay, FULL_ARCHIVE, { ...choices(), wake }, 1012)).toThrow(
       "life support",
     );
+  });
+});
+
+// docs/adr/0014 decision 8: a live step worked partway and left undone at End
+// watch waits through the turn and comes back in the next watch from no work.
+describe("a missed live step across a turn", () => {
+  test("partial work on a record splice and a pod splice is dropped, the steps carried and reseeded at 0", ({
+    onTestFinished,
+  }) => {
+    // About the live steps alone: no incident holds End watch.
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+    });
+    vi.spyOn(TASK_KINDS.sickness, "seed").mockReturnValue([]);
+    vi.spyOn(TASK_KINDS.friction, "seed").mockReturnValue([]);
+    vi.spyOn(TASK_KINDS.fault, "seed").mockReturnValue([]);
+    vi.spyOn(TASK_KINDS["pod-alarm"], "seed").mockReturnValue([]);
+
+    const seed = 1;
+    const base = createShip(seed);
+    const crew = base.crew.map((member, index) => {
+      if (index === 0) {
+        return { ...member, skill: { kind: "engineering" as const, level: 0.3 } };
+      }
+
+      if (index === 1) {
+        return { ...member, skill: { kind: "history" as const, level: 0.3 } };
+      }
+
+      return member;
+    });
+    const sleepers = base.cryo.sleepers.map((sleeper) => {
+      if (sleeper.id === "sleeper-2") {
+        return { ...sleeper, pod: "awaiting-splice" as const };
+      }
+
+      return sleeper;
+    });
+    // A comet watch: no breach holds End watch.
+    const ship: Ship = {
+      ...base,
+      crew,
+      cryo: { ...base.cryo, sleepers },
+      expedition: "comet",
+      systems: { ...base.systems, navigation: { status: "damaged" } },
+      restoring: { record: "navigation", spliced: false },
+    };
+    let watch = startWatch(ship, seed);
+    const splice = watch.tasks.find((task) => task.kind === "record-splice");
+    const pod = watch.tasks.find((task) => task.kind === "pod-splice");
+
+    if (splice === undefined || pod === undefined) {
+      throw new Error("both splices are raised");
+    }
+
+    watch = issue(watch, { type: "sendCrew", taskId: splice.id, crewIds: ["crew-2"] });
+    watch = issue(watch, { type: "sendCrew", taskId: pod.id, crewIds: ["crew-1"] });
+
+    const workOf = (id: string) => watch.tasks.find((task) => task.id === id)?.work ?? 0;
+
+    for (let tick = 0; tick < 3_000 && (workOf(splice.id) < 5 || workOf(pod.id) < 5); tick += 1) {
+      watch = step(watch);
+    }
+
+    // Worked partway, then recalled: open, with work in, never done.
+    expect(workOf(splice.id)).toBeGreaterThanOrEqual(5);
+    expect(workOf(pod.id)).toBeGreaterThanOrEqual(5);
+    watch = issue(watch, { type: "recallCrew", crewIds: ["crew-1", "crew-2"] });
+    expect(watch.tasks.filter((task) => task.state === "open").map((task) => task.id)).toEqual([
+      pod.id,
+      splice.id,
+    ]);
+    expect(canEndWatch(watch)).toBe(true);
+
+    const ended = endWatch(watch);
+
+    expect(ended.restoring).toEqual({ record: "navigation", spliced: false });
+    expect(ended.systems.navigation).toEqual({ status: "damaged" });
+
+    // On turn seed 2 pod 2 holds: nothing to answer.
+    const turnSeed = seed + 1;
+
+    expect(failingPods(ended, turnSeed)).toEqual([]);
+
+    const outcome = passGeneration(ended, FULL_ARCHIVE, choices(), turnSeed);
+
+    expect(outcome.ship.restoring).toEqual({ record: "navigation", spliced: false });
+    expect(outcome.ship.cryo.sleepers.find((sleeper) => sleeper.id === "sleeper-2")?.pod).toBe(
+      "awaiting-splice",
+    );
+
+    const next = startWatch(outcome.ship, seed + 2);
+
+    expect(
+      next.tasks
+        .filter((task) => task.kind === "record-splice" || task.kind === "pod-splice")
+        .map((task) => [task.kind, task.subject, task.state, task.work]),
+    ).toEqual([
+      ["pod-splice", "sleeper-2", "open", 0],
+      ["record-splice", "navigation", "open", 0],
+    ]);
+
+    // On turn seed 4 pod 2 fails again. Repaired through Pass it costs
+    // nothing and still awaits its splice: exactly one repair's fuel more is
+    // left than for the same pod failing damaged.
+    const failSeed = 4;
+    const repair = { ...choices(), pods: { "sleeper-2": "repair" as const } };
+    const damaged: Ship = {
+      ...ended,
+      cryo: {
+        ...ended.cryo,
+        sleepers: ended.cryo.sleepers.map((sleeper) => {
+          if (sleeper.id === "sleeper-2") {
+            return { ...sleeper, pod: "damaged" as const };
+          }
+
+          return sleeper;
+        }),
+      },
+    };
+
+    expect(failingPods(ended, failSeed)).toEqual(["sleeper-2"]);
+    expect(failingPods(damaged, failSeed)).toEqual(["sleeper-2"]);
+
+    const repeat = passGeneration(ended, FULL_ARCHIVE, repair, failSeed);
+    const first = passGeneration(damaged, FULL_ARCHIVE, repair, failSeed);
+
+    expect(repeat.pods.map((pod) => [pod.sleeper.id, pod.choice])).toEqual([
+      ["sleeper-2", "repair"],
+    ]);
+    expect(repeat.ship.resources.fuel - first.ship.resources.fuel).toBeCloseTo(POD_REPAIR_FUEL, 9);
+    expect(repeat.ship.cryo.sleepers.find((sleeper) => sleeper.id === "sleeper-2")?.pod).toBe(
+      "awaiting-splice",
+    );
+    expect(
+      startWatch(repeat.ship, seed + 2)
+        .tasks.filter((task) => task.kind === "pod-splice")
+        .map((task) => [task.subject, task.state, task.work]),
+    ).toEqual([["sleeper-2", "open", 0]]);
   });
 });

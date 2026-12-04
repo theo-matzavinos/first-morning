@@ -17,9 +17,7 @@ import { nextFloat, nextInt, pick, toSeed, type RngSource } from "../sim/rng";
 import {
   FULL_ARCHIVE,
   keepCount,
-  restoredRecord,
   restoreRefusal,
-  systemsForTurn,
   type Archive,
   type ArchiveRecordId,
   type Restore,
@@ -32,7 +30,7 @@ import {
   wakeSleepers,
 } from "./cryo";
 import { apportion, CURRICULUM_POINTS, teachablePoints, type Curriculum } from "./curriculum";
-import { archiveForTurn, expeditionRefusal } from "./expedition";
+import { expeditionRefusal, turnStart } from "./expedition";
 import { burnRefusal, turnFuel } from "./fuel";
 import { childhoodDeathOdds, genePoolAfter, NATURAL_PARENTS, type BirthSource } from "./gene-pool";
 import { integrationFor } from "./integration";
@@ -86,8 +84,9 @@ export type TurnChoices = {
   // One of this turn's offered targets, met in the next watch; omitted or null
   // meets none.
   expedition?: TargetKind | null;
-  // One corrupted record, or the navigation record, to restore as the turn
-  // starts (restoreRefusal); omitted or null restores none.
+  // One corrupted record, or the navigation record, to restore: a historian
+  // splices it in the next watch (restoreRefusal, docs/adr/0014); omitted or
+  // null restores none.
   restore?: Restore | null;
   // How hard the drive burns over the twenty years (burnRefusal); omitted is
   // coast, the only burn before the drive works and on the approach.
@@ -171,12 +170,9 @@ export type TurnOutcome = {
   expedition: TargetKind | null;
   // The record a derelict probe's EVA brought home, back in the archive this turn.
   recovered: ArchiveRecordId | null;
-  // The corrupted record restored as this turn started; kept or dropped like
-  // any other held record. A navigation restore is navigationRestored instead.
+  // The record spliced in the last watch, joining the archive as this turn
+  // started (turnStart); kept or dropped like any other held record.
   restored: ArchiveRecordId | null;
-  // The navigation record was restored as this turn started: navigation works
-  // from this turn on.
-  navigationRestored: boolean;
   // The fuel the twenty years burned after the expedition's (yearsBurn's total,
   // or less when the tank ran dry).
   yearsBurned: number;
@@ -215,25 +211,27 @@ export function deathOdds(ageAtTurnEnd: number): number {
 }
 
 export function passGeneration(
-  ship: Ship,
+  incoming: Ship,
   archive: Archive,
   choices: TurnChoices,
   seed: number,
 ): TurnOutcome {
   const { restore = null } = choices;
+  // A probe's record and the record spliced last watch are held this turn, so
+  // they count toward the keep rule. Everything after reads the ship with that
+  // record admitted, as the turn screen does.
+  const { archive: held, recovered, restored, ship } = turnStart(incoming, archive, seed);
 
   validateRestore(ship, restore);
 
-  // A recovered or restored record is held this turn, so it counts toward the
-  // keep rule; the navigation record isn't one.
-  const {
-    archive: held,
-    recovered,
-    restored,
-  } = archiveForTurn(ship, archive, seed, restoredRecord(restore));
-  // The ship as the turn starts, its navigation restored if that was the
-  // choice: the drive's repair can be planned on it this turn.
-  const staged: Ship = { ...ship, systems: systemsForTurn(ship, restore) };
+  // The restore chosen now waits for its splice; otherwise one still waiting
+  // carries on.
+  let restoring = ship.restoring;
+
+  if (restore !== null) {
+    restoring = { record: restore, spliced: false };
+  }
+
   const nextArchive = validateKept(held, choices.kept, keepCount(held, ship.bays));
   const {
     refit = null,
@@ -250,14 +248,14 @@ export function passGeneration(
   const pods: PodChoices = Object.fromEntries(Object.entries(given));
 
   validateCurriculum(choices.curriculum);
-  validatePods(staged, seed, pods, wake);
+  validatePods(ship, seed, pods, wake);
 
-  // The failing pods are answered first, on the staged ship: a repair's fuel
-  // is paid before the expedition, the drive's burn and the years, and a pod
-  // answered with a wake joins the wakes.
-  const settled = settlePods(staged, seed, pods, wake);
+  // The failing pods are answered first: a repair's fuel is paid before the
+  // expedition, the drive's burn and the years, and a pod answered with a wake
+  // joins the wakes.
+  const settled = settlePods(ship, seed, pods, wake);
 
-  validateRefit(staged, refit);
+  validateRefit(ship, refit);
   validateExpedition(settled.ship, expedition, seed);
   validateCrewTarget(ship, crewTarget);
   validateBirthSource(ship, birthSource);
@@ -265,8 +263,8 @@ export function passGeneration(
 
   // The woken join before anything else happens: they age and can die this
   // turn, and teach and build unless a schism keeps them apart. Life support
-  // is judged once, here; a module finishing this turn adds its places from
-  // the next, as does a room repaired this turn.
+  // is judged once, here; a module or room repair finishing this turn adds its
+  // places once commissioned in the next watch.
   const start = wakeSleepers(settled.ship, settled.wake);
   const woken = start.crew.slice(ship.crew.length);
   const lifeSupport = lifeSupportCapacity(ship);
@@ -294,16 +292,16 @@ export function passGeneration(
 
   const integratedIds = new Set(integration.integrating.map((person) => person.id));
   // Judged at the turn's start, like teaching: crew who die in the skip still
-  // build, and modules finishing this turn work from the next one.
+  // build, and modules finishing this turn work once commissioned.
   const teaching = teachingSources(contributors, nextArchive);
   // The expedition first, then the drive's burn, then the years, from the bays
   // as the turn starts, after the pod repairs.
   const fuel = turnFuel(settled.ship, expedition, burn);
   const travelled = travel(ship, burn);
-  // The schism's capacity builds the jobs on the ship as the turn starts, its
-  // navigation restore applied, so a drive repair planned on it is built.
+  // The schism's capacity builds the jobs under way and the new one; a job
+  // finished awaits commissioning in the next watch.
   const capacity = buildCapacity(contributors);
-  const built = buildRefits(staged, refit, capacity);
+  const built = buildRefits(ship, refit, capacity);
   let manualOnlyRate = MANUAL_ONLY_RATE;
 
   if (hasModule(ship.bays, "school")) {
@@ -406,7 +404,10 @@ export function passGeneration(
       distance: ship.distance - travelled,
       roomCondition: built.roomCondition,
       systems: built.systems,
-      corrupted: ship.corrupted.filter((record) => record !== restored),
+      // A restored record stays corrupted until its splice is admitted. Both
+      // are copied, so no outcome shares the incoming ship's state.
+      corrupted: [...ship.corrupted],
+      restoring: restoring === null ? null : { ...restoring },
     },
     archive: nextArchive,
     woken: structuredClone(woken),
@@ -430,7 +431,6 @@ export function passGeneration(
     expedition,
     recovered,
     restored,
-    navigationRestored: restore === "navigation",
     yearsBurned: fuel.years,
     burn,
     travelled,
@@ -690,17 +690,17 @@ function validateBirthSource(ship: Ship, birthSource: BirthSource): void {
   }
 }
 
-// A record restore is checked where archiveForTurn takes it; the navigation
-// record is checked here, against the ship as the turn starts.
+// Checked against the ship after turnStart, so a record spliced last watch
+// frees the restore for another this turn and can't be restored again.
 function validateRestore(ship: Ship, restore: Restore | null): void {
-  if (restore !== "navigation") {
+  if (restore === null) {
     return;
   }
 
   const reason = restoreRefusal(ship, restore);
 
   if (reason !== null) {
-    throw new Error(`can't restore navigation: ${reason}`);
+    throw new Error(`can't restore ${restore}: ${reason}`);
   }
 }
 
