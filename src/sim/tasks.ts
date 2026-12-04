@@ -1,6 +1,7 @@
 import { isBreathable } from "./air";
-import { DECK, type DoorId, type RoomId } from "./deck";
+import { BREACH } from "./breach";
 import { COMMISSION } from "./commission";
+import { DECK, type DoorId, type RoomId } from "./deck";
 import { DRILL } from "./drill";
 import { FAULT } from "./fault";
 import { FRICTION } from "./friction";
@@ -24,7 +25,14 @@ import type { CrewMember, Watch } from "./watch";
 
 export type TaskId = `task-${number}`;
 
-export type TaskState = "pending" | "open" | "done" | "escalated";
+// "cleared": closed without work or escalation, once what it is about is gone
+// (its kind's `cleared`).
+export type TaskState = "pending" | "open" | "done" | "escalated" | "cleared";
+
+// What a watch's own seeding has placed before the kinds seed: a kind keeps
+// clear of this watch's breach room (airless once it opens, so nobody could
+// work there).
+export type SeedContext = { breachRoom: RoomId | null };
 
 export type TaskKindSpec = {
   // Shown in the task panel.
@@ -49,13 +57,25 @@ export type TaskKindSpec = {
   // randomness draws from the task stream too, and writes it back:
   // `const source = { rng: draft.taskRng }; …; draft.taskRng = source.rng`
   // (`nextFloat(draft)` would draw from the watch's own stream).
-  seed?(ship: Ship, source: RngSource): TaskSeed[];
+  seed?(ship: Ship, source: RngSource, context: SeedContext): TaskSeed[];
+  // Stands in when no kind seeded an incident, so every watch has one
+  // (docs/adr/0015): startWatch asks each kind that has it, in registry order,
+  // and places the first it gets. Only the breach and the power trip have it.
+  // Null when this kind has no room for one. Draws from the task stream, like
+  // `seed`.
+  fallback?(ship: Ship, source: RngSource, context: SeedContext): TaskSeed | null;
   // Run once when the work is finished, before its crew are released.
   done?(draft: Watch, task: Task): void;
   // Run once when the clock reaches 0, before its crew are released. A hook
   // that kills or removes a member calls releaseCrew for them; a hook that
   // raises a follow-on task calls addTask, and a chain of them must end.
   escalate?(draft: Watch, task: Task): void;
+  // What the task is about is gone (a patient dead, a pod made sound): checked
+  // on a pending or open task at the start of its turn in each pass, before it
+  // opens, gains work or loses clock, so an event earlier in the tick beats
+  // its last clock tick. True closes it "cleared" and releases its crew; no
+  // hook runs. Pure: read the draft, never change it.
+  cleared?(watch: Watch, task: Task): boolean;
   // While a task of this kind is open in a room, no task of a kind without
   // haltsRoom there gains work; once one has escalated there, none does for
   // the rest of the watch (friction). Tasks of halting kinds work on.
@@ -96,8 +116,14 @@ export type Task = TaskSeed & {
 //
 // Order matters where hooks meet: seedTasks lists tasks in this order and
 // runTasks runs them in list order, so sickness comes before friction and a
-// patient's death is seen by a quarrel's spread on the same tick.
+// patient's death is seen by a quarrel's spread on the same tick, a breach that
+// runs out clears a commission of its room on that tick, and a pod's splice
+// clears its alarm on the tick it finishes.
 export const TASK_KINDS = {
+  // startWatch rolls it (breach.ts rollBreach), first, before the kinds seed.
+  get breach() {
+    return BREACH;
+  },
   get drill() {
     return DRILL;
   },
@@ -110,15 +136,18 @@ export const TASK_KINDS = {
   get fault() {
     return FAULT;
   },
-  get "pod-alarm"() {
-    return POD_ALARM;
-  },
-  // W2's live steps (docs/adr/0014).
+  // W2's live steps (docs/adr/0014), with the pod alarm after the splice. The
+  // commission and the splices draw nothing from the task stream; the alarm,
+  // like the kinds above, does, in this order. The breach is first in the task
+  // list because startWatch places it there, not because of this order.
   get commission() {
     return COMMISSION;
   },
   get "pod-splice"() {
     return POD_SPLICE;
+  },
+  get "pod-alarm"() {
+    return POD_ALARM;
   },
   get "record-splice"() {
     return RECORD_SPLICE;
@@ -157,21 +186,20 @@ export function addTask(tasks: Task[], seed: TaskSeed, snapshotTick: number): Ta
   return task;
 }
 
-// Every kind's seed, in registry order.
-export function seedTasks(ship: Ship, source: RngSource): Task[] {
-  const tasks: Task[] = [];
+// Every kind's seeds, in registry order; startWatch arranges them with the
+// breach and gives them ids.
+export function seedTasks(ship: Ship, source: RngSource, context: SeedContext): TaskSeed[] {
+  const seeds: TaskSeed[] = [];
 
   for (const kind of Object.values(TASK_KINDS)) {
     if (kind.seed === undefined) {
       continue;
     }
 
-    for (const seed of kind.seed(ship, source)) {
-      addTask(tasks, seed, 0);
-    }
+    seeds.push(...kind.seed(ship, source, context));
   }
 
-  return tasks;
+  return seeds;
 }
 
 export function isIncident(task: Pick<Task, "kind">): boolean {
@@ -193,7 +221,8 @@ export function blocksEndWatch(watch: Watch): boolean {
 }
 
 // One tick of every task, in list order, building the snapshot after
-// draft.tick: a pending task opens with its full clock (charged from the next
+// draft.tick: a pending or open task whose kind finds it cleared closes
+// "cleared"; otherwise a pending task opens with its full clock (charged from the next
 // tick); an open one gains 1 work for each living member on their slot in a
 // breathable room whose task isn't halted, then is done once the work is in, or else loses a tick of
 // clock and escalates at 0. Work counts before the clock, so finishing on the
@@ -215,6 +244,15 @@ export function runTasks(draft: Watch): void {
     const task = draft.tasks[index];
 
     if (task === undefined) {
+      continue;
+    }
+
+    const isUnresolved = task.state === "pending" || task.state === "open";
+
+    if (isUnresolved && TASK_KINDS[task.kind].cleared?.(draft, task) === true) {
+      task.state = "cleared";
+      releaseTaskCrew(draft, task.id);
+
       continue;
     }
 

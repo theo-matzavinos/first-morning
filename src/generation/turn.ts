@@ -393,7 +393,6 @@ export function passGeneration(
       resources: { ...ship.resources, feedstock: built.feedstock, fuel: fuel.after },
       roomPower: eachRoom(() => true),
       doorOpen: eachDoor(() => true),
-      breachedRoom: null,
       bays: built.bays,
       modulePower: eachBay(() => true),
       expedition,

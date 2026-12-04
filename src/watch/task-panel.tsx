@@ -47,10 +47,8 @@ export function TaskPanel(props: TaskPanelProps) {
   let tasksHeading: HTMLHeadingElement | undefined;
   const taskHeadings = new Map<TaskId, HTMLHeadingElement>();
 
-  const openTasks = createMemo(() => props.watch.tasks.filter((task) => task.state === "open"));
-  const pendingCount = createMemo(
-    () => props.watch.tasks.filter((task) => task.state === "pending").length,
-  );
+  const openTasks = createMemo(() => panelTasks(props.watch, "open"));
+  const pendingCount = createMemo(() => panelTasks(props.watch, "pending").length);
   const isShown = () => openTasks().length > 0 || pendingCount() > 0;
 
   // Who the player has picked for each task, in pick order: UI state until
@@ -354,7 +352,7 @@ export function taskTransitions(previous: Watch | null, watch: Watch): string {
   for (const task of watch.tasks) {
     const before = previous?.tasks.find((candidate) => candidate.id === task.id);
 
-    if (before?.state === task.state) {
+    if (!isPanelTask(task) || before?.state === task.state) {
       continue;
     }
 
@@ -366,6 +364,12 @@ export function taskTransitions(previous: Watch | null, watch: Watch): string {
 
     if (task.state === "done") {
       closings.push(`${where} done`);
+    } else if (task.state === "cleared") {
+      // Only one the player saw open: a task cleared before it opened, or
+      // inside one batch of ticks, closes silently (docs/adr/0015).
+      if (before?.state === "open") {
+        closings.push(`${where} cleared`);
+      }
     } else if (task.state === "escalated" && TASK_KINDS[task.kind].haltsRoom === true) {
       closings.push(`${where} ran out, the ${task.roomId} stays halted`);
     } else if (task.state === "escalated") {
@@ -378,6 +382,17 @@ export function taskTransitions(previous: Watch | null, watch: Watch): string {
   }
 
   return [...closings, ...openings].join(" · ");
+}
+
+// Every task but the breach, which nobody can be sent to: the sidebar's breach
+// line and the deck's red marker show it instead (hud.tsx, deck-scene.ts).
+// The panel's rows (open) and its expected line (pending), without the breach.
+export function panelTasks(watch: Watch, state: "open" | "pending"): Task[] {
+  return watch.tasks.filter((task) => isPanelTask(task) && task.state === state);
+}
+
+export function isPanelTask(task: Task): boolean {
+  return task.kind !== "breach";
 }
 
 // Working while the sim counts their work; walking while the way to the slot
@@ -437,8 +452,8 @@ export function prunePicks(
 
 // What is still to come: one task by name, more by count. Pending tasks show
 // neither clock nor room.
-function expectedLine(watch: Watch): string {
-  const pending = watch.tasks.filter((task) => task.state === "pending");
+export function expectedLine(watch: Watch): string {
+  const pending = panelTasks(watch, "pending");
   const first = pending[0];
 
   if (pending.length === 1 && first !== undefined) {

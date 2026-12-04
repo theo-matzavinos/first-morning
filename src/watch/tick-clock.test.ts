@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 import type * as sim from "../sim";
-import { createShip, doorsOf, startWatch, step, type Watch } from "../sim";
+import { createShip, startWatch, step, type Watch } from "../sim";
 import { dueTicks, runTicks, type Speed } from "./tick-clock";
 
 // Counts the steps runTicks takes; a failed watch returns itself from step, so
@@ -31,17 +31,10 @@ function ticksPerSecond(speed: Speed, frameMs: number): number {
   return ticks;
 }
 
-// A watch that starts with a sealed galley breach (carried from an earlier
-// watch, so already airless) and an all but empty air reserve: its first tick
-// runs the air out.
+// A watch that starts with an all but empty air reserve: its first tick runs
+// the air out.
 function failsOnFirstTick(): Watch {
   const ship = createShip(52);
-
-  ship.breachedRoom = "galley";
-
-  for (const door of doorsOf("galley")) {
-    ship.doorOpen[door.id] = false;
-  }
 
   ship.resources.airReserve = 0.01;
 

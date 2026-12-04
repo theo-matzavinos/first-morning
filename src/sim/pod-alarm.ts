@@ -2,7 +2,7 @@ import type { CryoBank, SleeperId } from "./cryo";
 import { DECK } from "./deck";
 import { nextFloat, nextInt, pick, type RngSource } from "./rng";
 import type { Ship } from "./ship";
-import type { TaskKindSpec, TaskSeed } from "./tasks";
+import type { SeedContext, TaskKindSpec, TaskSeed } from "./tasks";
 import { TICKS_PER_SECOND } from "./ticks";
 
 // A pod alarm (docs/adr/0016): a cryo pod that isn't sound alarms during a
@@ -33,7 +33,15 @@ export const POD_ALARM: TaskKindSpec = {
   work: 20 * TICKS_PER_SECOND,
   clock: 60 * TICKS_PER_SECOND,
   seed: seedAlarm,
-  // A pod made sound during the watch has nothing left to fail.
+  // A pod made sound during the watch (W2's splice) clears its alarm
+  // (docs/adr/0015).
+  cleared(watch, task) {
+    const sleeper = watch.cryo.sleepers.find((candidate) => candidate.id === task.subject);
+
+    return sleeper === undefined || sleeper.pod === "sound";
+  },
+  // A pod made sound on the tick it would run out is cleared first; this
+  // stays as the total rule.
   escalate(draft, task) {
     for (const sleeper of draft.cryo.sleepers) {
       if (sleeper.id === task.subject && sleeper.pod !== "sound") {
@@ -44,9 +52,10 @@ export const POD_ALARM: TaskKindSpec = {
 };
 
 // The chance is drawn every watch. On a hit, a pod that isn't sound and still
-// holds its sleeper is picked, unless none is or the medbay is the carried
-// breach (airless, so nobody could work it); then nothing more is drawn.
-function seedAlarm(ship: Ship, source: RngSource): TaskSeed[] {
+// holds its sleeper is picked, unless none is or the medbay is this watch's
+// breach (airless once it opens, so nobody could work it); then nothing more is
+// drawn.
+function seedAlarm(ship: Ship, source: RngSource, { breachRoom }: SeedContext): TaskSeed[] {
   const sounds = nextFloat(source) < ALARM_CHANCE;
   const unsound: SleeperId[] = [];
 
@@ -56,7 +65,7 @@ function seedAlarm(ship: Ship, source: RngSource): TaskSeed[] {
     }
   }
 
-  const isMedbayAirless = ship.breachedRoom === "medbay";
+  const isMedbayAirless = breachRoom === "medbay";
 
   if (!sounds || unsound.length === 0 || isMedbayAirless) {
     return [];

@@ -3,6 +3,9 @@ import { createSignal, onSettled, Show } from "solid-js";
 import "../app/theme.css";
 import {
   afterTheRay,
+  breachStatus,
+  breachTask,
+  canDispatchDrone,
   canEndWatch,
   canSendCrew,
   COAST_DISTANCE,
@@ -10,6 +13,7 @@ import {
   GENE_POOL_MAX,
   ROOM_IDS,
   STARTING_EMBRYOS,
+  TICKS_PER_SECOND,
   decelerationCheck,
   doorsOf,
   endWatch,
@@ -28,7 +32,7 @@ import { isBreathable } from "../sim/air";
 import { toSeed } from "../sim/rng";
 import { GenerationTurn, openingArchive, type Archive } from ".";
 
-// Dev-only page: plays real watches headlessly to a sealed end and mounts a
+// Dev-only page: plays real watches headlessly to their end and mounts a
 // generation turn between them, turn after turn, until the turn that reaches
 // the star hands over to the deceleration check. ?seed=<n> picks the run.
 // The first turn can be staged: ?pool=<n> sets the gene pool, ?embryos=<n> the
@@ -130,25 +134,15 @@ function seedFor(turnNumber: number, offset: number): number {
 // gives up rather than spin.
 const MAX_WATCH_TICKS = 10_000;
 
-// Plays the watch like a player who seals the breach as it starts (closing
-// every door of the breached room), sends every free crew member who can work
-// an incident to it as it opens, and ends the watch once End watch allows;
-// stops at a failure instead. An expedition watch sends nobody out.
+// Plays the watch like a player who answers every incident as it opens
+// (answerIncidents) and ends the watch once End watch allows; stops at a
+// failure instead. An expedition watch sends nobody out.
 function playWatch(ship: Ship, seed: number): Ship | Failure {
   let watch = startWatch(ship, seed);
-  const breach = watch.breach;
 
   for (let count = 0; ; count += 1) {
     if (watch.failure !== null) {
       return watch.failure;
-    }
-
-    if (breach !== null && watch.tick === breach.startTick) {
-      for (const door of doorsOf(breach.roomId)) {
-        if (watch.doors[door.id].open) {
-          watch = issue(watch, { type: "toggleDoor", doorId: door.id });
-        }
-      }
     }
 
     if (canEndWatch(watch)) {
@@ -169,6 +163,29 @@ function playWatch(ship: Ship, seed: number): Ship | Failure {
 // (src/sim/testing.ts) plays the same way.
 function answerIncidents(watch: Watch): Watch {
   let current = watch;
+
+  // A breach (breach.ts) gets a drone as it opens, and its doors are closed
+  // once nobody alive is inside, or 15 s after it opened even if someone is.
+  const breach = current.breach;
+
+  if (canDispatchDrone(current)) {
+    current = issue(current, { type: "dispatchDrone" });
+  }
+
+  if (breach !== null && breachStatus(current) === "venting") {
+    const isOccupied = current.crew.some(
+      (member) => member.alive && member.roomId === breach.roomId,
+    );
+    const sinceOpening = current.tick - breachTask(current).opensAt;
+
+    if (!isOccupied || sinceOpening >= SEAL_ANYWAY_TICKS) {
+      for (const door of doorsOf(breach.roomId)) {
+        if (current.doors[door.id].open) {
+          current = issue(current, { type: "toggleDoor", doorId: door.id });
+        }
+      }
+    }
+  }
 
   for (const task of current.tasks) {
     const isUnattended = !current.crew.some((member) => member.task === task.id);
@@ -212,6 +229,8 @@ function answerIncidents(watch: Watch): Watch {
 
   return current;
 }
+
+const SEAL_ANYWAY_TICKS = 15 * TICKS_PER_SECOND;
 
 function Preview() {
   const [turn, setTurn] = createSignal<Turn | null>(null);

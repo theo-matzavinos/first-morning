@@ -8,13 +8,19 @@ import { TICKS_PER_SECOND } from "./ticks";
 // generation turn built awaits commissioning; the next watch raises one of
 // these for each, and once an engineer has worked it the job works at once.
 // Without a clock it never holds End watch: one left undone waits for the
-// following watch, from no work.
+// following watch, from no work. A room's job clears once the room no longer
+// awaits it: a breach that ran out there lost the repair (docs/adr/0015).
 export const COMMISSION: TaskKindSpec = {
   name: "Commission",
   label: (task, watch) => commissionLabel(task.subject, watch.bays),
   canWork: (member) => member.skill?.kind === "engineering",
   work: 20 * TICKS_PER_SECOND,
   clock: null,
+  cleared(watch, task) {
+    const roomId = roomOf(task.subject);
+
+    return roomId !== undefined && watch.roomCondition[roomId].status !== "awaiting-commission";
+  },
   seed(ship) {
     const seeds: TaskSeed[] = [];
 
@@ -57,11 +63,12 @@ export const COMMISSION: TaskKindSpec = {
       return;
     }
 
-    const roomId = ROOM_IDS.find((candidate) => candidate === subject);
+    const roomId = roomOf(subject);
 
     // The turn switched every room on (Ship.roomPower); a room that wasn't
     // online started the watch unpowered, so it powers up with its condition.
-    if (roomId !== undefined) {
+    // A room lost since then stays offline (cleared above clears it first).
+    if (roomId !== undefined && draft.roomCondition[roomId].status === "awaiting-commission") {
       draft.roomCondition[roomId] = { status: "online" };
       draft.rooms[roomId].powered = true;
     }
@@ -69,6 +76,12 @@ export const COMMISSION: TaskKindSpec = {
 };
 
 const DRIVE = "drive";
+
+// The room a room job is about; undefined for a bay's or the drive's, whose
+// work site (a room) is not what they commission.
+function roomOf(subject: string | null): RoomId | undefined {
+  return ROOM_IDS.find((candidate) => candidate === subject);
+}
 
 // Crew can't enter a bay, so a module is commissioned from the room north of it.
 const BAY_ROOMS: Readonly<Record<BayId, RoomId>> = Object.freeze({

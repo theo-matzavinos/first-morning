@@ -1,30 +1,98 @@
 import { isBreathable } from "./air";
+import { breachStatus, breachTask } from "./breach";
 import { clone } from "./clone";
 import { issue } from "./commands";
-import { doorsOf, ROOM_IDS } from "./deck";
+import { DECK, doorsOf, ROOM_IDS, type RoomId } from "./deck";
+import { canDispatchDrone } from "./drones";
 import { isRoomShorted } from "./fault";
 import type { CrewId, Ship } from "./ship";
-import { canSendCrew, isIncident, TASK_KINDS, type Task } from "./tasks";
+import { addTask, canSendCrew, isIncident, TASK_KINDS, type Task } from "./tasks";
+import { TICKS_PER_SECOND } from "./ticks";
 import { startWatch, type Breach, type Watch } from "./watch";
 
 // Test support, not part of the sim's API (index.ts doesn't export it).
 
-// A breach watch's breach; throws for an expedition watch.
+// The watch's breach; throws for a watch without one.
 export function breachOf(watch: Watch): Breach {
   if (watch.breach === null) {
-    throw new Error("a breach watch needs a breach");
+    throw new Error("the watch has no breach");
   }
 
   return watch.breach;
 }
 
-// A scripted player's answer to incidents, for a test's loop to call before
-// each step: in task order, each open incident in a breathable room that nobody
-// is on gets every free member its kind accepts (one member, one task). An
-// incident whose room has no air is left to run out. A shorted room is sealed
-// once it is empty, as a player seals a breach.
-export function respondToIncidents(watch: Watch): Watch {
+// Moves the draft's breach, or gives it one, into `roomId`, opening in the
+// snapshot being built from it (draft.tick) with its full clock: a breach
+// staged mid-watch. The draft keeps a single breach incident.
+export function stageBreach(draft: Watch, roomId: RoomId): Task {
+  const room = DECK.rooms[roomId];
+  const seed = {
+    kind: "breach" as const,
+    roomId,
+    x: room.x + room.width / 2,
+    y: room.y + room.height / 2,
+    opensAt: draft.tick,
+    subject: null,
+  };
+  const existing = draft.tasks.find((task) => task.id === draft.breach?.taskId);
+  let task: Task;
+
+  if (existing === undefined) {
+    task = addTask(draft.tasks, seed, draft.tick);
+  } else {
+    task = Object.assign(existing, seed, {
+      work: 0,
+      clock: TASK_KINDS.breach.clock,
+      state: "open" as const,
+    });
+  }
+
+  draft.breach = { roomId, taskId: task.id, patched: false };
+
+  return task;
+}
+
+// A scripted player's answer to the breach (breach.ts), for a test's loop to
+// call before each step: a drone as it opens, and its doors closed once nobody
+// alive is inside, or 15 s after it opened even if someone is. The preview's
+// answerIncidents (src/generation/preview.tsx) plays the same way.
+export function respondToBreach(watch: Watch): Watch {
   let current = watch;
+  const breach = current.breach;
+
+  if (canDispatchDrone(current)) {
+    current = issue(current, { type: "dispatchDrone" });
+  }
+
+  if (breach === null || breachStatus(current) !== "venting") {
+    return current;
+  }
+
+  const isOccupied = current.crew.some((member) => member.alive && member.roomId === breach.roomId);
+  const sinceOpening = current.tick - breachTask(current).opensAt;
+
+  if (isOccupied && sinceOpening < SEAL_ANYWAY_TICKS) {
+    return current;
+  }
+
+  for (const door of doorsOf(breach.roomId)) {
+    if (current.doors[door.id].open) {
+      current = issue(current, { type: "toggleDoor", doorId: door.id });
+    }
+  }
+
+  return current;
+}
+
+// A scripted player's answer to incidents, for a test's loop to call before
+// each step: the breach as respondToBreach answers it, then in task order,
+// each open incident in a breathable room that nobody is on gets every free
+// member its kind accepts (one member, one task). An incident whose room has no
+// air is left to run out. A shorted room is sealed once it is empty, as a
+// player seals a breach. The preview's answerIncidents
+// (src/generation/preview.tsx) plays the same way.
+export function respondToIncidents(watch: Watch): Watch {
+  let current = respondToBreach(watch);
 
   for (const task of current.tasks) {
     const isUnattended = !current.crew.some((member) => member.task === task.id);
@@ -68,6 +136,8 @@ export function respondToIncidents(watch: Watch): Watch {
 
   return current;
 }
+
+const SEAL_ANYWAY_TICKS = 15 * TICKS_PER_SECOND;
 
 const LIVE_STEP_KINDS: ReadonlySet<Task["kind"]> = new Set([
   "commission",

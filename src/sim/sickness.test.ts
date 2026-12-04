@@ -5,6 +5,8 @@ import {
   afterTheRay,
   canEndWatch,
   createShip,
+  DECK,
+  doorsOf,
   endWatch,
   isInRange,
   issue,
@@ -19,14 +21,18 @@ import {
   type TaskId,
   type Watch,
 } from "./index";
+import { SUFFOCATION_TICKS } from "./crew";
 import { nextFloat, toSeed } from "./rng";
 import { TASK_SALT } from "./tasks";
 
 // About sickness alone: no fault (fault.ts) or pod alarm (pod-alarm.ts) draws
-// after it from the task stream, trips a room or holds End watch.
+// after it from the task stream, trips a room or holds End watch, and no
+// fallback incident (docs/adr/0015) fills a watch without one.
 beforeEach(() => {
   vi.spyOn(TASK_KINDS.fault, "seed").mockReturnValue([]);
   vi.spyOn(TASK_KINDS["pod-alarm"], "seed").mockReturnValue([]);
+  vi.spyOn(TASK_KINDS.breach, "fallback").mockReturnValue(null);
+  vi.spyOn(TASK_KINDS.fault, "fallback").mockReturnValue(null);
 });
 
 afterEach(() => {
@@ -141,7 +147,7 @@ describe("seeding", () => {
     for (const state of SEEDS) {
       const source = { rng: toSeed(state ^ TASK_SALT) };
 
-      expect(seed(ship, source)).toEqual([]);
+      expect(seed(ship, source, { breachRoom: null })).toEqual([]);
       expect(source.rng).toBe(toSeed(state ^ TASK_SALT));
     }
   });
@@ -159,9 +165,9 @@ describe("seeding", () => {
       throw new Error("sickness seeds");
     }
 
-    expect(seed(SHIP, { rng: between })).toEqual([]);
-    expect(seed(offline, { rng: between })).toHaveLength(1);
-    expect(seed(SHIP, { rng: below })).toHaveLength(1);
+    expect(seed(SHIP, { rng: between }, { breachRoom: null })).toEqual([]);
+    expect(seed(offline, { rng: between }, { breachRoom: null })).toHaveLength(1);
+    expect(seed(SHIP, { rng: below }, { breachRoom: null })).toHaveLength(1);
   });
 
   test("a seeded sickness names a living member, sits in the medbay and opens 20 s to 2 min in", () => {
@@ -197,15 +203,14 @@ describe("seeding", () => {
     }
   });
 
-  test("a medbay left airless by a sealed breach moves the station to the quarters", () => {
-    const breached: Ship = { ...SHIP, breachedRoom: "medbay" };
+  test("a medbay breached this watch moves the station to the quarters", () => {
     const seed = TASK_KINDS.sickness.seed;
 
     if (seed === undefined) {
       throw new Error("sickness seeds");
     }
 
-    const [task] = seed(breached, { rng: rngWhere((draw) => draw < 0.3) });
+    const [task] = seed(SHIP, { rng: rngWhere((draw) => draw < 0.3) }, { breachRoom: "medbay" });
 
     expect(task?.roomId).toBe("quarters");
   });
@@ -297,8 +302,10 @@ describe("treatment", () => {
     expect(taskOf(after, drill.id).state).toBe("open");
     expect(after.crew.some((member) => member.task === drill.id)).toBe(false);
   });
-  test("a patient already dead of something else: it runs on, labelled dead, and closing it does nothing more", () => {
-    const watch = edit(sickWatch({ ...SHIP, expedition: "comet" }, 1, PATIENT), (draft) => {
+  test("a patient dead of something else clears it on the next tick, the medic released and nobody else touched", () => {
+    const sick = sickWatch({ ...SHIP, expedition: "comet" }, 1, PATIENT);
+    const sent = issue(sick, { type: "sendCrew", taskId: sicknessOf(sick).id, crewIds: [MEDIC] });
+    const watch = edit(sent, (draft) => {
       crewOf(draft, PATIENT).alive = false;
     });
     const label = TASK_KINDS.sickness.label;
@@ -306,10 +313,63 @@ describe("treatment", () => {
     expect(canEndWatch(watch)).toBe(false);
     expect(label?.(sicknessOf(watch), watch)).toBe(`${crewOf(watch, PATIENT).name}, dead`);
 
-    const after = expire(watch);
+    const after = step(watch);
 
-    expect(after.crew).toEqual(step(watch).crew);
+    expect(sicknessOf(after).state).toBe("cleared");
+    expect(crewOf(after, MEDIC)).toMatchObject({ alive: true, task: null });
+    expect(after.crew.filter((member) => !member.alive).map((member) => member.id)).toEqual([
+      PATIENT,
+    ]);
     expect(canEndWatch(after)).toBe(true);
+  });
+
+  test("a patient who suffocates on the clock's last tick clears it rather than escalating it", () => {
+    // Crew breathe before tasks run (step.ts), so a death on this tick is seen
+    // by the sickness's own last tick.
+    const sick = sickWatch({ ...SHIP, expedition: "comet" }, 1, PATIENT);
+    const sent = issue(sick, { type: "sendCrew", taskId: sicknessOf(sick).id, crewIds: [MEDIC] });
+    const before = edit(sent, (draft) => {
+      const archive = DECK.rooms.archive;
+
+      Object.assign(crewOf(draft, PATIENT), {
+        roomId: "archive",
+        x: archive.x + archive.width / 2,
+        y: archive.y + archive.height / 2,
+        activity: "idle",
+        target: null,
+        route: [],
+        ticksWithoutAir: SUFFOCATION_TICKS - 1,
+      });
+
+      for (const door of doorsOf("archive")) {
+        draft.doors[door.id].open = false;
+      }
+
+      draft.rooms.archive.air = 0;
+      draft.rooms.archive.powered = false;
+      sicknessOf(draft).clock = 1;
+    });
+
+    expect(crewOf(before, PATIENT).alive).toBe(true);
+    expect(crewOf(before, MEDIC).task).toBe(sicknessOf(before).id);
+
+    const after = step(before);
+
+    expect(crewOf(after, PATIENT)).toMatchObject({ alive: false, roomId: "archive" });
+    expect(sicknessOf(after).state).toBe("cleared");
+    expect(crewOf(after, MEDIC)).toMatchObject({ alive: true, task: null });
+    expect(canEndWatch(after)).toBe(true);
+  });
+
+  test("a sickness still pending clears if its patient dies before it opens", () => {
+    const watch = edit(sickWatch({ ...SHIP, expedition: "comet" }, 1, PATIENT), (draft) => {
+      sicknessOf(draft).opensAt = 50;
+      sicknessOf(draft).state = "pending";
+      crewOf(draft, PATIENT).alive = false;
+    });
+
+    expect(sicknessOf(watch).state).toBe("pending");
+    expect(sicknessOf(step(watch)).state).toBe("cleared");
   });
 
   test("the label names the patient, or their id once they aren't in the watch", () => {

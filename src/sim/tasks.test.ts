@@ -23,6 +23,7 @@ import {
 } from "./index";
 import { nextFloat, toSeed } from "./rng";
 import { TASK_SALT } from "./tasks";
+import { rollBreach } from "./breach";
 import { breachOf } from "./testing";
 
 const SEEDS = [1, 2, 3, 5, 8, 13, 21, 34];
@@ -100,6 +101,8 @@ beforeEach(() => {
   vi.spyOn(TASK_KINDS.friction, "seed").mockReturnValue([]);
   vi.spyOn(TASK_KINDS.fault, "seed").mockReturnValue([]);
   vi.spyOn(TASK_KINDS["pod-alarm"], "seed").mockReturnValue([]);
+  vi.spyOn(TASK_KINDS.breach, "fallback").mockReturnValue(null);
+  vi.spyOn(TASK_KINDS.fault, "fallback").mockReturnValue(null);
 });
 
 afterEach(() => {
@@ -108,12 +111,12 @@ afterEach(() => {
 
 describe("the task stream", () => {
   // 9 600 steps, so like parity.test.ts it gets room for a loaded machine.
-  test("a drill nobody works leaves a breach watch's own stream, crew and rooms unchanged", () => {
+  test("a drill nobody works leaves a watch with a breach its own stream, crew and rooms unchanged", () => {
     for (const seed of SEEDS) {
-      let plain = startWatch(createShip(seed), seed);
-      let drilled = startWatch(createShip(seed), seed, { drill: true });
+      let plain = startWatch(createShip(seed), seed, { breach: true });
+      let drilled = startWatch(createShip(seed), seed, { breach: true, drill: true });
 
-      expect(drilled.tasks).toHaveLength(1);
+      expect(drilled.tasks.map((task) => task.kind)).toEqual(["breach", "drill"]);
       expect(drilled.taskRng).not.toBe(toSeed(seed ^ TASK_SALT));
 
       for (let tick = 0; tick <= 600; tick += 1) {
@@ -154,8 +157,9 @@ describe("the task stream", () => {
   }, 60_000);
 
   test("a kind's seed draws from the task stream, never the watch's", () => {
+    // An expedition rolls no breach, so the drill's seed is the first draw.
     const seed = 5;
-    const control = startWatch(createShip(seed), seed);
+    const control = startWatch(comet(seed), seed);
     let drawn = 0;
     const seedHook = vi.fn((_ship: Ship, source: { rng: number }): TaskSeed[] => {
       drawn = nextFloat(source);
@@ -166,7 +170,7 @@ describe("the task stream", () => {
     TASK_KINDS.drill.seed = seedHook;
 
     try {
-      const watch = startWatch(createShip(seed), seed);
+      const watch = startWatch(comet(seed), seed);
       const expected = { rng: toSeed(seed ^ TASK_SALT) };
 
       expect(nextFloat(expected)).toBe(drawn);
@@ -192,13 +196,35 @@ describe("the task stream", () => {
     }
   });
 
+  test("on an ordinary watch the kinds seed from the task stream right after the breach's roll", () => {
+    const seed = 5;
+    let handed = 0;
+
+    TASK_KINDS.drill.seed = (_ship, source) => {
+      handed = source.rng;
+
+      return [];
+    };
+
+    try {
+      startWatch(createShip(seed), seed);
+
+      const afterRoll = { rng: toSeed(seed ^ TASK_SALT) };
+
+      rollBreach(createShip(seed), afterRoll);
+      expect(handed).toBe(afterRoll.rng);
+    } finally {
+      delete TASK_KINDS.drill.seed;
+    }
+  });
+
   test("a task that opens at 0 is open as the watch starts", () => {
     TASK_KINDS.drill.seed = () => [
       { kind: "drill", roomId: "galley", x: 10, y: 2, opensAt: 0, subject: null },
     ];
 
     try {
-      const watch = startWatch(createShip(1), 1);
+      const watch = startWatch(comet(1), 1);
 
       expect(watch.tasks[0]?.state).toBe("open");
       expect(watch.tasks[0]?.clock).toBe(TASK_KINDS.drill.clock);
@@ -208,17 +234,18 @@ describe("the task stream", () => {
   });
 
   test("the drill never lands in the breach's room", () => {
-    // Without the rule, the drill would land in the breach's room on 15 and 18.
-    for (const seed of [...SEEDS, 15, 18]) {
-      const watch = startWatch(createShip(seed), seed, { drill: true });
+    // Without the rule, the drill would land in the breach's room on 3, 34 and 38.
+    for (const seed of [...SEEDS, 38]) {
+      const watch = startWatch(createShip(seed), seed, { breach: true, drill: true });
+      const drill = watch.tasks.find((task) => task.kind === "drill");
 
-      expect(watch.tasks, `seed ${seed}`).toHaveLength(1);
-      expect(watch.tasks[0]?.roomId, `seed ${seed}`).not.toBe(breachOf(watch).roomId);
+      expect(watch.tasks, `seed ${seed}`).toHaveLength(2);
+      expect(drill?.roomId, `seed ${seed}`).not.toBe(breachOf(watch).roomId);
     }
   });
 
   test("the drill opens 10 s in with a 60 s clock and 15 s of work", () => {
-    const [drill] = startWatch(createShip(1), 1, { drill: true }).tasks;
+    const [drill] = startWatch(comet(1), 1, { drill: true }).tasks;
 
     expect(drill).toMatchObject({
       id: "task-1",
@@ -232,8 +259,8 @@ describe("the task stream", () => {
     expect(TASK_KINDS.drill.work).toBe(150);
   });
 
-  test("a watch without the drill has no tasks", () => {
-    expect(startWatch(createShip(1), 1).tasks).toEqual([]);
+  test("a watch without the drill or a breach has no tasks", () => {
+    expect(startWatch(comet(1), 1).tasks).toEqual([]);
   });
 });
 
@@ -646,6 +673,67 @@ describe("running tasks", () => {
     } finally {
       delete TASK_KINDS.drill.done;
       delete TASK_KINDS.drill.escalate;
+    }
+  });
+
+  test("a cleared task runs no hook, keeps its work, releases its crew and frees End watch", () => {
+    const done = vi.fn();
+    const escalate = vi.fn();
+    const cleared = vi.fn(() => true);
+
+    TASK_KINDS.drill.done = done;
+    TASK_KINDS.drill.escalate = escalate;
+    TASK_KINDS.drill.cleared = cleared;
+
+    try {
+      // Its last tick, one stride from finishing: clearing still comes first.
+      const closing = edit(onSlot(openDrill(), "crew-1"), (draft) => {
+        const task = taskOf(draft, "task-1");
+
+        task.work = TASK_KINDS.drill.work - 1;
+        task.clock = 1;
+      });
+      const after = step(closing);
+
+      expect(taskOf(after, "task-1")).toMatchObject({
+        state: "cleared",
+        work: TASK_KINDS.drill.work - 1,
+      });
+      expect(done).not.toHaveBeenCalled();
+      expect(escalate).not.toHaveBeenCalled();
+      expect(crewOf(after, "crew-1")).toMatchObject({ task: null, activity: "idle", target: null });
+      expect(canEndWatch(after)).toBe(true);
+
+      steps(after, 5);
+      expect(cleared).toHaveBeenCalledTimes(1);
+    } finally {
+      delete TASK_KINDS.drill.done;
+      delete TASK_KINDS.drill.escalate;
+      delete TASK_KINDS.drill.cleared;
+    }
+  });
+
+  test("a pending task clears before it opens, and a closed one is never cleared", () => {
+    const pending = startWatch(comet(1), 1, { drill: true });
+
+    expect(taskOf(pending, "task-1").state).toBe("pending");
+    TASK_KINDS.drill.cleared = () => true;
+
+    try {
+      expect(taskOf(step(pending), "task-1").state).toBe("cleared");
+    } finally {
+      delete TASK_KINDS.drill.cleared;
+    }
+
+    const escalated = drillAt(701);
+
+    expect(taskOf(escalated, "task-1").state).toBe("escalated");
+    TASK_KINDS.drill.cleared = () => true;
+
+    try {
+      expect(taskOf(step(escalated), "task-1").state).toBe("escalated");
+    } finally {
+      delete TASK_KINDS.drill.cleared;
     }
   });
 

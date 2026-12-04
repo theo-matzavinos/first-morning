@@ -58,6 +58,10 @@ function sourceWhose(hits: boolean): RngSource {
 
 describe("seeding", () => {
   test("draws only from the task stream: the watch's own stream, crew and rooms are as without alarms", () => {
+    // Compared seeding alone: no fallback fills the watch without alarms.
+    vi.spyOn(TASK_KINDS.breach, "fallback").mockReturnValue(null);
+    vi.spyOn(TASK_KINDS.fault, "fallback").mockReturnValue(null);
+
     let seeded = 0;
 
     for (const run of RUNS.slice(0, 50)) {
@@ -123,25 +127,24 @@ describe("seeding", () => {
     }
   });
 
-  test("the chance is drawn every watch; with the medbay the carried breach, nothing more is drawn or placed", () => {
-    const ship: Ship = { ...opening(1), breachedRoom: "medbay" };
+  test("the chance is drawn every watch; with the medbay this watch's breach, nothing more is drawn or placed", () => {
     const source = sourceWhose(true);
     const oneDraw = { rng: source.rng };
 
     nextFloat(oneDraw);
 
-    expect(POD_ALARM.seed?.(ship, source)).toEqual([]);
+    expect(POD_ALARM.seed?.(opening(1), source, { breachRoom: "medbay" })).toEqual([]);
     expect(source.rng).toBe(oneDraw.rng);
 
     // The same draw places one in the medbay when it isn't breached.
-    expect(POD_ALARM.seed?.(opening(1), sourceWhose(true))).toHaveLength(1);
+    expect(POD_ALARM.seed?.(opening(1), sourceWhose(true), { breachRoom: null })).toHaveLength(1);
 
     const miss = sourceWhose(false);
     const missDraw = { rng: miss.rng };
 
     nextFloat(missDraw);
 
-    expect(POD_ALARM.seed?.(opening(1), miss)).toEqual([]);
+    expect(POD_ALARM.seed?.(opening(1), miss, { breachRoom: null })).toEqual([]);
     expect(miss.rng).toBe(missDraw.rng);
   });
 
@@ -152,7 +155,7 @@ describe("seeding", () => {
 
       nextFloat(oneDraw);
 
-      expect(POD_ALARM.seed?.(createShip(1), source)).toEqual([]);
+      expect(POD_ALARM.seed?.(createShip(1), source, { breachRoom: null })).toEqual([]);
       expect(source.rng).toBe(oneDraw.rng);
     }
   });
@@ -172,7 +175,7 @@ describe("seeding", () => {
     for (let seed = 1; seed <= 200; seed += 1) {
       const source: RngSource = { rng: toSeed(seed) };
       const replay: RngSource = { rng: toSeed(seed) };
-      const [alarm] = POD_ALARM.seed?.(ship, source) ?? [];
+      const [alarm] = POD_ALARM.seed?.(ship, source, { breachRoom: null }) ?? [];
 
       if (nextFloat(replay) >= 1 / 2) {
         expect(alarm).toBeUndefined();
@@ -277,10 +280,12 @@ describe("the task", () => {
 function alarmOnPod2(clock: number): Watch {
   const faults = vi.spyOn(TASK_KINDS.fault, "seed").mockReturnValue([]);
   const alarms = vi.spyOn(TASK_KINDS["pod-alarm"], "seed").mockReturnValue([]);
+  const trip = vi.spyOn(TASK_KINDS.fault, "fallback").mockReturnValue(null);
   const watch = structuredClone(startWatch({ ...opening(1), expedition: "comet" }, 1));
 
   faults.mockRestore();
   alarms.mockRestore();
+  trip.mockRestore();
 
   const medbay = DECK.rooms.medbay;
   const alarm = addTask(
@@ -364,18 +369,41 @@ describe("running out", () => {
     ).toMatchObject({ pod: "damaged", alarmRanOut: false });
   });
 
-  test("a pod spliced sound before it runs out is not flagged, and the alarm still holds End watch until then", () => {
-    const watch = spliced(alarmOnPod2(2));
-    const held = step(watch);
+  test("a pod spliced sound clears its alarm on the next tick, even its last, releasing its crew", () => {
+    const sent = structuredClone(alarmOnPod2(1));
+    const [member] = sent.crew;
+    const [alarm] = sent.tasks;
 
-    expect(held.tasks[0]?.state).toBe("open");
-    expect(canEndWatch(held)).toBe(false);
+    if (member === undefined || alarm === undefined) {
+      throw new Error("expected a crew member and the alarm");
+    }
 
-    const ranOut = step(held);
+    member.skill = { kind: "medicine", level: 0.5 };
 
-    expect(ranOut.tasks[0]?.state).toBe("escalated");
-    expect(flagOf(ranOut, "sleeper-2")).toBe(false);
-    expect(canEndWatch(ranOut)).toBe(true);
+    const watch = spliced(
+      issue(sent, { type: "sendCrew", taskId: alarm.id, crewIds: [member.id] }),
+    );
+
+    expect(canEndWatch(watch)).toBe(false);
+
+    const after = step(watch);
+
+    expect(after.tasks[0]?.state).toBe("cleared");
+    expect(after.crew[0]?.task).toBeNull();
+    expect(flagOf(after, "sleeper-2")).toBe(false);
+    expect(canEndWatch(after)).toBe(true);
+  });
+
+  test("an alarm stays open while its own pod is damaged, whatever the other pods are", () => {
+    const watch = structuredClone(alarmOnPod2(2));
+
+    for (const sleeper of watch.cryo.sleepers) {
+      if (sleeper.id !== "sleeper-2") {
+        sleeper.pod = "sound";
+      }
+    }
+
+    expect(step(watch).tasks[0]?.state).toBe("open");
   });
 
   test("a pod spliced sound after it ran out keeps its flag, which a sound pod ignores", () => {

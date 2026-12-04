@@ -2,6 +2,7 @@ import { expect, test, vi } from "vitest";
 
 import fixture from "./parity.fixture.txt?raw";
 import {
+  breachTask,
   canEndWatch,
   createShip,
   doorsOf,
@@ -15,13 +16,15 @@ import {
   type Watch,
 } from "./index";
 
-// Breach watches must behave exactly as they did before expeditions (D4). The
-// fixture holds a hash of every labelled snapshot along scripted breach runs,
-// recorded from the sim at main 0944ee4 before D4 touched it; its first line
-// names that commit. Each run replays here, with only the keys D4 added
-// stripped, and must hash the same. A normal run only reads the fixture.
+// Watches with a breach must behave exactly as at W3 (docs/adr/0015). The
+// fixture holds a hash of every labelled snapshot along scripted runs, each
+// forcing a breach, recorded from the sim at the commit its first line names.
+// Each run replays here, whole, and must hash the same. A normal run only
+// reads the fixture. Before W3 the fixture was recorded at main 0944ee4 with
+// the keys later slices added stripped; W3 moved the breach's draws to the
+// task stream and changed how it ends, so it was regenerated.
 //
-// Regenerate only for an intended breach-watch change, and say so in the
+// Regenerate only for an intended change to these runs, and say so in the
 // commit. Generate from a clean checkout of the commit whose behaviour is the
 // reference, with this file copied in, never from a tree under change:
 //
@@ -40,48 +43,6 @@ const SNAPSHOT_EVERY = 100;
 const MAX_TICKS = 3_000;
 
 type Recorder = { lines: string[]; scenario: string; seed: number };
-
-// Keys D4, P1, P2, P3, P6, P7, W1 and W2 added, at their exact paths; nothing else is dropped.
-function oldShape(value: Watch | Ship): unknown {
-  const copy = structuredClone(value) as Record<string, unknown>;
-
-  delete copy["expedition"];
-  delete copy["recoveredRecord"];
-  // P1's key.
-  delete copy["distance"];
-  // P2's key.
-  delete copy["cryo"];
-  // P6's key.
-  delete copy["genePool"];
-  // P3's keys.
-  delete copy["roomCondition"];
-  delete copy["systems"];
-  delete copy["corrupted"];
-  // W1's keys.
-  delete copy["tasks"];
-  delete copy["taskRng"];
-  // W2's key, on the Watch and the Ship.
-  delete copy["restoring"];
-
-  if (Array.isArray(copy["crew"])) {
-    for (const member of copy["crew"] as Record<string, unknown>[]) {
-      delete member["eva"];
-      // P7's keys.
-      delete member["origin"];
-      delete member["integrated"];
-      // W1's key.
-      delete member["task"];
-    }
-  }
-
-  if (Array.isArray(copy["drones"])) {
-    for (const drone of copy["drones"] as Record<string, unknown>[]) {
-      delete drone["task"];
-    }
-  }
-
-  return copy;
-}
 
 // JSON with object keys sorted, so key order never changes a hash.
 function stableJson(value: unknown): string {
@@ -122,7 +83,7 @@ function hash(text: string): string {
 
 function record(recorder: Recorder, watch: Watch, note: string): void {
   const label = `${recorder.scenario}/${recorder.seed}/${watch.tick}/${note}`;
-  const state = { watch: oldShape(watch), canEnd: canEndWatch(watch), failure: watch.failure };
+  const state = { watch, canEnd: canEndWatch(watch), failure: watch.failure };
 
   recorder.lines.push(`${label} ${hash(stableJson(state))}`);
 }
@@ -157,10 +118,10 @@ function run(recorder: Recorder, start: Watch, until: (watch: Watch) => boolean)
 
 function breachStart(watch: Watch): number {
   if (watch.breach === null) {
-    throw new Error("a breach watch needs a breach");
+    throw new Error("the watch has no breach");
   }
 
-  return watch.breach.startTick;
+  return breachTask(watch).opensAt;
 }
 
 // Every scenario samples the watch as it starts, before any tick.
@@ -186,31 +147,85 @@ function seal(recorder: Recorder, start: Watch): Watch {
   return watch;
 }
 
+// Every scenario that calls this reaches End watch on every seed, so a
+// regeneration can't record a run cut short.
 function finish(recorder: Recorder, watch: Watch): void {
   if (!canEndWatch(watch)) {
-    return;
+    throw new Error(
+      `${recorder.scenario}/${recorder.seed}: End watch refused at tick ${watch.tick} (${watch.failure ?? "no failure"})`,
+    );
   }
 
   recorder.lines.push(
-    `${recorder.scenario}/${recorder.seed}/${watch.tick}/endWatch ${hash(stableJson(oldShape(endWatch(watch))))}`,
+    `${recorder.scenario}/${recorder.seed}/${watch.tick}/endWatch ${hash(stableJson(endWatch(watch)))}`,
   );
 }
 
+// A watch on a fresh ship with its breach forced.
+function breached(seed: number, ship: Ship = createShip(seed)): Watch {
+  return startWatch(ship, seed, { breach: true });
+}
+
+// A drone dispatched, run until it has patched and docked.
+function patch(recorder: Recorder, start: Watch): Watch {
+  const watch = command(recorder, start, { type: "dispatchDrone" }, "dispatch");
+
+  return saved(
+    recorder,
+    run(recorder, watch, (current) => current.drones.every((drone) => drone.phase === "docked")),
+  );
+}
+
+// A scenario that patches is meant to save the room: a patch landing after
+// the clock ran out would still reach End watch, so regeneration checks the
+// hole is patched, its incident cleared and its room still online (its
+// condition, not its switch: rooms-off switches rooms off).
+function saved(recorder: Recorder, watch: Watch): Watch {
+  const at = `${recorder.scenario}/${recorder.seed}`;
+
+  if (watch.breach === null || !watch.breach.patched || breachTask(watch).state !== "cleared") {
+    throw new Error(`${at}: the patch didn't clear the breach in time`);
+  }
+
+  if (watch.roomCondition[watch.breach.roomId].status !== "online") {
+    throw new Error(`${at}: the ${watch.breach.roomId} isn't online after its patch`);
+  }
+
+  if (!watch.drones.every((drone) => drone.phase === "docked")) {
+    throw new Error(`${at}: ended before the drone docked`);
+  }
+
+  return watch;
+}
+
 const SCENARIOS: Record<string, (recorder: Recorder, seed: number) => void> = {
-  // Nobody acts: the breach vents until the run fails or the cap.
+  // Nobody acts: the breach vents, runs out and vents on until the run fails
+  // or the cap.
   venting: (recorder, seed) => {
-    run(recorder, begin(recorder, startWatch(createShip(seed), seed)), () => false);
+    const watch = run(recorder, begin(recorder, breached(seed)), () => false);
+
+    // What the scenario is for: the hole ran out unpatched and vented on until
+    // the run failed or reached the cap, not a run cut short at expiry.
+    if (watch.breach === null || watch.breach.patched || breachTask(watch).state !== "escalated") {
+      throw new Error(`venting/${seed}: the breach didn't run out unpatched`);
+    }
+
+    if (watch.failure === null && watch.tick < MAX_TICKS) {
+      throw new Error(
+        `venting/${seed}: stopped at tick ${watch.tick}, before a failure or the cap`,
+      );
+    }
   },
-  // Sealed at the breach, then a while longer, then End watch.
+  // Sealed at the breach, then a while longer, then patched and ended.
   sealed: (recorder, seed) => {
-    const watch = seal(recorder, begin(recorder, startWatch(createShip(seed), seed)));
+    const watch = seal(recorder, begin(recorder, breached(seed)));
     const later = run(recorder, watch, (current) => current.tick >= watch.tick + 300);
 
-    finish(recorder, later);
+    finish(recorder, patch(recorder, later));
   },
   // A drone dispatched as the breach starts, run until it has patched and docked.
   patched: (recorder, seed) => {
-    let watch = run(recorder, begin(recorder, startWatch(createShip(seed), seed)), (current) => {
+    let watch = run(recorder, begin(recorder, breached(seed)), (current) => {
       return current.tick > breachStart(current);
     });
 
@@ -219,37 +234,55 @@ const SCENARIOS: Record<string, (recorder: Recorder, seed: number) => void> = {
     watch = run(recorder, watch, (current) =>
       current.drones.every((drone) => drone.phase === "docked"),
     );
-    finish(recorder, watch);
+    finish(recorder, saved(recorder, watch));
   },
-  // Rooms switched off at the start, then sealed.
+  // Rooms switched off at the start, then sealed and patched.
   "rooms-off": (recorder, seed) => {
-    let watch = begin(recorder, startWatch(createShip(seed), seed));
+    let watch = begin(recorder, breached(seed));
 
     watch = command(recorder, watch, { type: "toggleRoomPower", roomId: "reactor" }, "reactor off");
     watch = command(recorder, watch, { type: "toggleRoomPower", roomId: "galley" }, "galley off");
     watch = seal(recorder, watch);
     finish(
       recorder,
-      run(recorder, watch, (current) => current.tick >= watch.tick + 200),
+      patch(
+        recorder,
+        run(recorder, watch, (current) => current.tick >= watch.tick + 200),
+      ),
     );
   },
-  // A sealed breach carried into the next watch, patched there.
-  carried: (recorder, seed) => {
-    const first = seal({ lines: [], scenario: "", seed }, startWatch(createShip(seed), seed));
+  // Sealed and left to run out, ended with the room lost, and the next watch
+  // started on that ship, its own breach patched.
+  lost: (recorder, seed) => {
+    const sealed = seal(recorder, begin(recorder, breached(seed)));
+    const first = run(recorder, sealed, canEndWatch);
 
-    if (!canEndWatch(first)) {
-      return;
+    finish(recorder, first);
+
+    // What the scenario is for, checked apart from End watch: the breach ran
+    // out and its room crosses into the next watch offline.
+    const handed = endWatch(first);
+    const roomId = first.breach?.roomId;
+
+    if (roomId === undefined || breachTask(first).state !== "escalated") {
+      throw new Error(`lost/${seed}: the breach didn't run out before End watch`);
     }
 
-    let watch = begin(recorder, startWatch(endWatch(first), seed + 7));
+    if (handed.roomCondition[roomId].status !== "offline") {
+      throw new Error(`lost/${seed}: the ${roomId} wasn't handed back offline`);
+    }
 
-    watch = command(recorder, watch, { type: "dispatchDrone" }, "dispatch");
-    watch = run(recorder, watch, (current) =>
-      current.drones.every((drone) => drone.phase === "docked"),
+    const watch = begin(recorder, breached(seed + 7, handed));
+
+    finish(
+      recorder,
+      patch(
+        recorder,
+        run(recorder, watch, (current) => current.tick > breachStart(current)),
+      ),
     );
-    finish(recorder, watch);
   },
-  // Built modules, one switched off and on, then sealed.
+  // Built modules, one switched off and on, then sealed and patched.
   modules: (recorder, seed) => {
     const fresh = createShip(seed);
     const ship: Ship = {
@@ -263,7 +296,7 @@ const SCENARIOS: Record<string, (recorder: Recorder, seed: number) => void> = {
     };
     let watch = run(
       recorder,
-      begin(recorder, startWatch(ship, seed)),
+      begin(recorder, breached(seed, ship)),
       (current) => current.tick >= 150,
     );
 
@@ -273,7 +306,10 @@ const SCENARIOS: Record<string, (recorder: Recorder, seed: number) => void> = {
     watch = seal(recorder, watch);
     finish(
       recorder,
-      run(recorder, watch, (current) => current.tick >= watch.tick + 200),
+      patch(
+        recorder,
+        run(recorder, watch, (current) => current.tick >= watch.tick + 200),
+      ),
     );
   },
 };
@@ -295,16 +331,20 @@ function replay(source: string): string {
   return `${lines.join("\n")}\n`;
 }
 
-// The recorded runs predate incidents the ship's state seeds, so recording and
-// replay both run without them: every kind with a `seed` seeds nothing (none,
-// at a reference from before the task registry). sickness.test.ts checks an
-// untouched sickness against such a run.
+// The runs are about the breach, so recording and replay both run without the
+// incidents the ship's state seeds: every kind with a `seed` seeds nothing and
+// no fallback places one. sickness.test.ts checks an untouched sickness
+// against such a run.
 function withoutSeededIncidents<T>(run: () => T): T {
   const stubs: { mockRestore(): void }[] = [];
 
   for (const kind of Object.values(TASK_KINDS ?? {})) {
     if (kind.seed !== undefined) {
       stubs.push(vi.spyOn(kind, "seed").mockReturnValue([]));
+    }
+
+    if (kind.fallback !== undefined) {
+      stubs.push(vi.spyOn(kind, "fallback").mockReturnValue(null));
     }
   }
 
@@ -317,7 +357,7 @@ function withoutSeededIncidents<T>(run: () => T): T {
   }
 }
 
-test("breach watches replay exactly as before expeditions", async () => {
+test("watches with a breach replay exactly as recorded", async () => {
   const generateFrom = import.meta.env["GENERATE_PARITY"];
 
   if (typeof generateFrom === "string" && generateFrom !== "") {

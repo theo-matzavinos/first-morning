@@ -125,7 +125,7 @@ export function recallTeam(draft: Watch): void {
 // One tick outside, for each living member on EVA in crew order: move, work,
 // hazard, then suit air. A walker who reached the airlock this tick leaves
 // through it and starts crossing next tick. Only an expedition watch draws
-// from the RNG here, so a breach watch steps exactly as before.
+// from the RNG here, so any other watch steps exactly as before.
 export function runEva(draft: Watch): void {
   const expedition = draft.expedition;
 

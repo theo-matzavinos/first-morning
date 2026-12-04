@@ -16,6 +16,7 @@ import {
   type Watch,
 } from "./index";
 import { routesFrom } from "./pathing";
+import { breachTask } from "./breach";
 import { breachOf } from "./testing";
 
 type Rectangle = { x: number; y: number; width: number; height: number };
@@ -40,7 +41,7 @@ function withBays(ship: Ship, bays: Partial<Ship["bays"]>): Ship {
 function toBreach(start: Watch): Watch {
   let watch = start;
 
-  while (watch.tick < breachOf(start).startTick) {
+  while (watch.tick < breachTask(start).opensAt) {
     const next = step(watch);
 
     expect(next.tick).toBe(watch.tick + 1);
@@ -53,14 +54,24 @@ function toBreach(start: Watch): Watch {
   return watch;
 }
 
-function sealBreach(watch: Watch): Watch {
-  let sealed = watch;
+// Seals the open breach and has a drone patch it (250 ticks), which closes its
+// incident so End watch can be offered.
+function patchBreach(watch: Watch): Watch {
+  let patched = watch;
 
-  for (const door of doorsOf(breachOf(sealed).roomId)) {
-    sealed = issue(sealed, { type: "toggleDoor", doorId: door.id });
+  for (const door of doorsOf(breachOf(patched).roomId)) {
+    patched = issue(patched, { type: "toggleDoor", doorId: door.id });
   }
 
-  return sealed;
+  patched = issue(patched, { type: "dispatchDrone" });
+
+  for (let tick = 0; tick < 250; tick += 1) {
+    patched = step(patched);
+  }
+
+  expect(breachStatus(patched)).toBe("patched");
+
+  return patched;
 }
 
 // A ship with modules that leave food and water alone, so meals can't differ
@@ -149,25 +160,25 @@ test("bays and feedstock pass through a watch, sharing nothing across either bou
       "bay-2": { status: "refitting", module: "school", progress: 0.5 },
     },
   );
-  const started = startWatch(ship, 3);
+  const started = startWatch(ship, 3, { breach: true });
 
   expect(started.bays).toEqual(ship.bays);
   expect(started.bays).not.toBe(ship.bays);
   expect(started.bays["bay-2"]).not.toBe(ship.bays["bay-2"]);
 
-  const sealed = sealBreach(toBreach(started));
-  const ended = endWatch(sealed);
+  const patched = patchBreach(toBreach(started));
+  const ended = endWatch(patched);
 
   expect(ended.bays).toEqual(ship.bays);
   expect(ended.resources.feedstock).toBe(25);
-  expect(ended.bays).not.toBe(sealed.bays);
-  expect(ended.bays["bay-2"]).not.toBe(sealed.bays["bay-2"]);
+  expect(ended.bays).not.toBe(patched.bays);
+  expect(ended.bays["bay-2"]).not.toBe(patched.bays["bay-2"]);
 });
 
 test("built modules leave every route unchanged", () => {
   const ship = shipWithModules(1);
-  let withModules = startWatch(ship, 1);
-  let control = startWatch(withoutBays(ship), 1);
+  let withModules = startWatch(ship, 1, { breach: true });
+  let control = startWatch(withoutBays(ship), 1, { breach: true });
 
   const expectSameRoutes = (when: string): void => {
     for (const roomId of ROOM_IDS) {
@@ -182,7 +193,7 @@ test("built modules leave every route unchanged", () => {
   expectSameRoutes("at the start");
 
   // Then with the breach venting and a door closed.
-  const ventingTick = breachOf(control).startTick + 20;
+  const ventingTick = breachTask(control).opensAt + 20;
 
   while (control.tick < ventingTick) {
     const tick = control.tick + 1;
@@ -211,8 +222,8 @@ test("built modules leave every route unchanged", () => {
 // modules' intended effects through resources, not a change to the layout.
 test("built modules change only resources while no resource runs short", () => {
   const ship = shipWithModules(1);
-  let withModules = startWatch(ship, 1);
-  let control = startWatch(withoutBays(ship), 1);
+  let withModules = startWatch(ship, 1, { breach: true });
+  let control = startWatch(withoutBays(ship), 1, { breach: true });
   const breachRoom = breachOf(control).roomId;
   let hasVented = false;
 

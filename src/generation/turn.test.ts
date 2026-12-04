@@ -1,6 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
 
 import {
+  afterTheRay,
   breachStatus,
   canEndWatch,
   createShip,
@@ -8,22 +9,26 @@ import {
   endWatch,
   isModulePowered,
   issue,
+  RAY,
   startWatch,
   step,
   TASK_KINDS,
   type Person,
   type Ship,
   type Skill,
+  type Watch,
 } from "../sim";
 import { nextFloat, toSeed } from "../sim/rng";
 import { FULL_ARCHIVE, type Archive, type ArchiveRecordId } from "./archive";
 import { evenCurriculum, type Curriculum } from "./curriculum";
-import { yearsBurn } from "./fuel";
 import { isTeachable, teachingSources } from "./teaching";
 import { DEFAULT_CREW_TARGET } from "./cryo";
 import { failingPods, POD_REPAIR_FUEL } from "./pods";
 import { deathOdds, passGeneration, type TurnChoices, type TurnOutcome } from "./turn";
-import { breachOf } from "../sim/testing";
+import { breachTask } from "../sim/breach";
+import { DOOR_IDS, SIDE_ROOM_IDS } from "../sim/deck";
+import { turnSeed, watchSeed } from "../app/flow";
+import { breachOf, respondToIncidents, withSoundPods } from "../sim/testing";
 
 const KEEP_THREE: ArchiveRecordId[] = ["manual:engineering", "manual:medicine", "earth-culture"];
 
@@ -538,62 +543,88 @@ describe("passGeneration", () => {
     ).toThrow();
   });
 
-  test("a sealed watch's ship comes back repaired, and the next watch has a fresh breach", () => {
-    let watch = startWatch(createShip(11), 1011);
+  test("a breach left to run out hands the room over offline, for the turn to repair like the ray's damage", () => {
+    // About the breach alone: no other incident holds the watch open.
+    vi.spyOn(TASK_KINDS.sickness, "seed").mockReturnValue([]);
+    vi.spyOn(TASK_KINDS.friction, "seed").mockReturnValue([]);
+    vi.spyOn(TASK_KINDS.fault, "seed").mockReturnValue([]);
+    vi.spyOn(TASK_KINDS["pod-alarm"], "seed").mockReturnValue([]);
+    vi.spyOn(TASK_KINDS.breach, "fallback").mockReturnValue(null);
+    vi.spyOn(TASK_KINDS.fault, "fallback").mockReturnValue(null);
 
-    while (breachStatus(watch) === "pending") {
-      watch = step(watch);
+    try {
+      let watch = startWatch(createShip(11), 1011, { breach: true });
+
+      while (!canEndWatch(watch)) {
+        const next = step(watch);
+
+        expect(next.tick).toBe(watch.tick + 1);
+        watch = next;
+      }
+
+      const roomId = breachOf(watch).roomId;
+
+      expect(breachTask(watch).state).toBe("escalated");
+      expect(breachStatus(watch)).toBe("venting");
+
+      // An unrelated door shut and online room switched off cross End watch,
+      // and the turn opens and switches them back on.
+      const otherRoom = SIDE_ROOM_IDS.find(
+        (candidate) => candidate !== roomId && watch.roomCondition[candidate].status === "online",
+      );
+      const otherDoor = DOOR_IDS.find(
+        (doorId) => !doorsOf(roomId).some((door) => door.id === doorId),
+      );
+
+      if (otherRoom === undefined || otherDoor === undefined) {
+        throw new Error("expected another online room and another door");
+      }
+
+      watch = issue(watch, { type: "toggleRoomPower", roomId: otherRoom });
+      watch = issue(watch, { type: "toggleDoor", doorId: otherDoor });
+
+      const ended = endWatch(watch);
+
+      expect(ended.roomCondition[roomId]).toEqual({ status: "offline" });
+      expect(ended.roomPower[otherRoom]).toBe(false);
+      expect(ended.doorOpen[otherDoor]).toBe(false);
+
+      const repaired = passGeneration(
+        { ...ended, resources: { ...ended.resources, feedstock: 25 } },
+        FULL_ARCHIVE,
+        { ...choices(), refit: { roomId } },
+        1012,
+      );
+
+      expect(repaired.ship.roomCondition[roomId].status).not.toBe("offline");
+      expect(repaired.ship.resources.feedstock).toBe(5);
+
+      const left = passGeneration(ended, FULL_ARCHIVE, choices(), 1012);
+
+      expect(Object.values(left.ship.roomPower).every(Boolean)).toBe(true);
+      expect(Object.values(left.ship.doorOpen).every(Boolean)).toBe(true);
+      expect(left.ship.roomCondition[roomId]).toEqual({ status: "offline" });
+      expect(startWatch(left.ship, 2011).rooms[roomId].powered).toBe(false);
+    } finally {
+      vi.restoreAllMocks();
     }
-
-    watch = issue(watch, { type: "toggleRoomPower", roomId: "galley" });
-
-    for (const door of doorsOf(breachOf(watch).roomId)) {
-      watch = issue(watch, { type: "toggleDoor", doorId: door.id });
-    }
-
-    const ended = endWatch(watch);
-
-    expect(ended.breachedRoom).toBe(breachOf(watch).roomId);
-    expect(ended.roomPower.galley).toBe(false);
-    expect(Object.values(ended.doorOpen)).toContain(false);
-
-    const outcome = passGeneration(ended, FULL_ARCHIVE, choices(), 1012);
-    const next = startWatch(outcome.ship, 2011);
-
-    expect(outcome.ship.breachedRoom).toBeNull();
-    expect(Object.values(outcome.ship.roomPower).every(Boolean)).toBe(true);
-    expect(Object.values(outcome.ship.doorOpen).every(Boolean)).toBe(true);
-    expect(outcome.ship.resources).toEqual({
-      ...ended.resources,
-      fuel: ended.resources.fuel - yearsBurn(ended.bays),
-    });
-    expect(next.failure).toBeNull();
-    expect(breachStatus(next)).toBe("pending");
-    expect(breachOf(next).startTick).toBeGreaterThan(0);
   });
 
-  // Plays a watch from the ship to its breach, seals it and ends the watch.
-  function endSealedWatch(ship: Ship, seed: number): Ship {
-    const started = startWatch(ship, seed);
-    let watch = started;
+  // Plays a watch from the ship as the scripted player does
+  // (respondToIncidents) until End watch is offered, and ends it.
+  function playedWatch(ship: Ship, seed: number): Watch {
+    let watch = startWatch(ship, seed);
 
     // Each step must advance, so a watch that fails early (and stops changing)
     // fails here instead of looping forever.
-    while (watch.tick < breachOf(started).startTick) {
-      const next = step(watch);
+    while (!canEndWatch(watch)) {
+      const next = step(respondToIncidents(watch));
 
       expect(next.tick).toBe(watch.tick + 1);
       watch = next;
     }
 
-    expect(watch.failure).toBeNull();
-    expect(breachStatus(watch)).toBe("venting");
-
-    for (const door of doorsOf(breachOf(watch).roomId)) {
-      watch = issue(watch, { type: "toggleDoor", doorId: door.id });
-    }
-
-    return endWatch(watch);
+    return watch;
   }
 
   // Seed 11's crew has one engineering journeyman: 0.5 of a refit a turn.
@@ -622,7 +653,12 @@ describe("passGeneration", () => {
         return member;
       }),
     );
-    const outcome = passGeneration(endSealedWatch(ship, 1011), FULL_ARCHIVE, choices(), 1012);
+    const outcome = passGeneration(
+      endWatch(playedWatch(ship, 1011)),
+      FULL_ARCHIVE,
+      choices(),
+      1012,
+    );
     const next = startWatch(outcome.ship, 2011);
     const nextWithoutScrubber = startWatch(
       { ...outcome.ship, bays: { ...outcome.ship.bays, "bay-1": { status: "empty" } } },
@@ -644,7 +680,7 @@ describe("passGeneration", () => {
 
   test("a refit under way builds over the turn without a new plan or a second charge", () => {
     const ship = shipWithBays();
-    const ended = endSealedWatch(ship, 1011);
+    const ended = endWatch(playedWatch(ship, 1011));
     const outcome = passGeneration(ended, FULL_ARCHIVE, choices(), 1012);
     const next = startWatch(outcome.ship, 2011);
 
@@ -668,20 +704,7 @@ describe("passGeneration", () => {
       ...fresh,
       bays: { ...fresh.bays, "bay-2": { status: "built", module: "air-scrubber" } },
     };
-    const started = startWatch(ship, 1011);
-    let watch = started;
-
-    while (watch.tick < breachOf(started).startTick) {
-      const next = step(watch);
-
-      expect(next.tick).toBe(watch.tick + 1);
-      watch = next;
-    }
-
-    for (const door of doorsOf(breachOf(watch).roomId)) {
-      watch = issue(watch, { type: "toggleDoor", doorId: door.id });
-    }
-
+    const watch = playedWatch(ship, 1011);
     const ended = endWatch(issue(watch, { type: "toggleModulePower", bayId: "bay-2" }));
     const outcome = passGeneration(ended, FULL_ARCHIVE, choices(), 1012);
     const next = startWatch(outcome.ship, 2011);
@@ -697,20 +720,7 @@ describe("passGeneration", () => {
       ...fresh,
       bays: { ...fresh.bays, "bay-2": { status: "built", module: "hydroponics-bay" } },
     };
-    const started = startWatch(ship, 1011);
-    let watch = started;
-
-    while (watch.tick < breachOf(started).startTick) {
-      const next = step(watch);
-
-      expect(next.tick).toBe(watch.tick + 1);
-      watch = next;
-    }
-
-    for (const door of doorsOf(breachOf(watch).roomId)) {
-      watch = issue(watch, { type: "toggleDoor", doorId: door.id });
-    }
-
+    const watch = playedWatch(ship, 1011);
     const ended = endWatch(issue(watch, { type: "toggleModulePower", bayId: "bay-2" }));
     // The places beyond the rooms' 11 are the bay's.
     const wake = ended.cryo.sleepers
@@ -743,6 +753,8 @@ describe("a missed live step across a turn", () => {
     vi.spyOn(TASK_KINDS.friction, "seed").mockReturnValue([]);
     vi.spyOn(TASK_KINDS.fault, "seed").mockReturnValue([]);
     vi.spyOn(TASK_KINDS["pod-alarm"], "seed").mockReturnValue([]);
+    vi.spyOn(TASK_KINDS.breach, "fallback").mockReturnValue(null);
+    vi.spyOn(TASK_KINDS.fault, "fallback").mockReturnValue(null);
 
     const seed = 1;
     const base = createShip(seed);
@@ -865,5 +877,72 @@ describe("a missed live step across a turn", () => {
         .tasks.filter((task) => task.kind === "pod-splice")
         .map((task) => [task.subject, task.state, task.work]),
     ).toEqual([["sleeper-2", "open", 0]]);
+  });
+});
+
+describe("a ship with no room left for an incident", () => {
+  test("once breaches left to run out have taken every online side room, a watch starts without one", () => {
+    // Nothing the ship's state seeds, so each watch's incident is its breach.
+    vi.spyOn(TASK_KINDS.sickness, "seed").mockReturnValue([]);
+    vi.spyOn(TASK_KINDS.friction, "seed").mockReturnValue([]);
+    vi.spyOn(TASK_KINDS.fault, "seed").mockReturnValue([]);
+    vi.spyOn(TASK_KINDS["pod-alarm"], "seed").mockReturnValue([]);
+
+    try {
+      let ship = withSoundPods(afterTheRay(createShip(11), 11));
+      const lost: string[] = [];
+
+      for (let turn = 1; turn <= 3; turn += 1) {
+        let watch = startWatch(ship, watchSeed(11, turn));
+        const roomId = breachOf(watch).roomId;
+
+        // Sealed once empty and never patched: the clock runs out.
+        while (!canEndWatch(watch)) {
+          const isEmpty = !watch.crew.some((member) => member.alive && member.roomId === roomId);
+
+          if (breachStatus(watch) === "venting" && isEmpty) {
+            for (const door of doorsOf(roomId)) {
+              if (watch.doors[door.id].open) {
+                watch = issue(watch, { type: "toggleDoor", doorId: door.id });
+              }
+            }
+          }
+
+          const next = step(watch);
+
+          expect(next.tick).toBe(watch.tick + 1);
+          watch = next;
+        }
+
+        expect(breachTask(watch).state).toBe("escalated");
+        lost.push(roomId);
+        ship = passGeneration(endWatch(watch), FULL_ARCHIVE, choices(), turnSeed(11, turn)).ship;
+      }
+
+      expect(lost.sort()).toEqual(
+        SIDE_ROOM_IDS.filter((roomId) => !RAY.offline.some((offline) => offline === roomId)).sort(),
+      );
+
+      const waived = startWatch(ship, watchSeed(11, 4));
+
+      expect(waived.breach).toBeNull();
+      expect(waived.tasks.filter((task) => task.clock !== null)).toEqual([]);
+      expect(canEndWatch(waived)).toBe(true);
+
+      // With no room for a fallback, an incident the ship's state seeds still
+      // comes through.
+      vi.spyOn(TASK_KINDS.sickness, "seed").mockReturnValue([
+        { kind: "sickness", roomId: "medbay", x: 12, y: 8, opensAt: 300, subject: "crew-1" },
+      ]);
+
+      const sick = startWatch(ship, watchSeed(11, 4));
+
+      expect(sick.breach).toBeNull();
+      expect(sick.tasks.filter((task) => task.clock !== null).map((task) => task.kind)).toEqual([
+        "sickness",
+      ]);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });

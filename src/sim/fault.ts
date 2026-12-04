@@ -3,7 +3,7 @@ import { SIDE_ROOM_IDS, type RoomId } from "./deck";
 import { nextFloat, nextInt, pick, type RngSource } from "./rng";
 import { isOnline, isWorking } from "./rooms";
 import type { Ship } from "./ship";
-import type { TaskKindSpec, TaskSeed } from "./tasks";
+import type { SeedContext, TaskKindSpec, TaskSeed } from "./tasks";
 import { TICKS_PER_SECOND } from "./ticks";
 import type { Watch } from "./watch";
 
@@ -42,6 +42,8 @@ export const FAULT: TaskKindSpec = {
   work: 20 * TICKS_PER_SECOND,
   clock: 45 * TICKS_PER_SECOND,
   seed: seedFaults,
+  // A watch with no breach either gets a power trip (docs/adr/0015).
+  fallback: forcedTrip,
   escalate(draft, task) {
     draft.rooms[task.roomId].air = 0;
   },
@@ -49,30 +51,17 @@ export const FAULT: TaskKindSpec = {
 
 // Each roll is drawn whether or not it can be placed: a damaged drive's, then a
 // damaged navigation's, then the power trip's, which every watch rolls. A hit
-// takes a room that is online, switched on, not the carried breach (airless, so
-// nobody could work it) and not already faulted this watch: the reactor for the
-// drive, any of them otherwise. With none left it places nothing.
-function seedFaults(ship: Ship, source: RngSource): TaskSeed[] {
+// takes a room that is online, switched on, not this watch's breach (airless
+// once it opens, so nobody could work it) and not already faulted this watch:
+// the reactor for the drive, any of them otherwise. With none left it places
+// nothing.
+function seedFaults(ship: Ship, source: RngSource, context: SeedContext): TaskSeed[] {
   const faults: TaskSeed[] = [];
-  const eligible: RoomId[] = [];
-
-  for (const roomId of SIDE_ROOM_IDS) {
-    const isLive = isOnline(ship.roomCondition[roomId]) && ship.roomPower[roomId];
-
-    if (isLive && roomId !== ship.breachedRoom) {
-      eligible.push(roomId);
-    }
-  }
+  const eligible = trippableRooms(ship, context);
 
   function place(roomId: RoomId, cause: FaultCause | null): void {
     eligible.splice(eligible.indexOf(roomId), 1);
-    faults.push({
-      kind: "fault",
-      roomId,
-      ...randomSpot(source, roomId),
-      opensAt: nextInt(source, OPENS_EARLIEST, OPENS_LATEST),
-      subject: cause,
-    });
+    faults.push(faultSeed(source, roomId, cause));
   }
 
   if (!isWorking(ship.systems.drive)) {
@@ -98,6 +87,38 @@ function seedFaults(ship: Ship, source: RngSource): TaskSeed[] {
   }
 
   return faults;
+}
+
+// A power trip placed without its chance, for a watch nothing else gave an
+// incident (startWatch, docs/adr/0015): in a room a trip could take, or null
+// with none, drawing nothing then.
+export function forcedTrip(ship: Ship, source: RngSource, context: SeedContext): TaskSeed | null {
+  const eligible = trippableRooms(ship, context);
+
+  if (eligible.length === 0) {
+    return null;
+  }
+
+  return faultSeed(source, pick(source, eligible), null);
+}
+
+// Side rooms that are online, switched on and not this watch's breach.
+function trippableRooms(ship: Ship, { breachRoom }: SeedContext): RoomId[] {
+  return SIDE_ROOM_IDS.filter((roomId) => {
+    const isLive = isOnline(ship.roomCondition[roomId]) && ship.roomPower[roomId];
+
+    return isLive && roomId !== breachRoom;
+  });
+}
+
+function faultSeed(source: RngSource, roomId: RoomId, cause: FaultCause | null): TaskSeed {
+  return {
+    kind: "fault",
+    roomId,
+    ...randomSpot(source, roomId),
+    opensAt: nextInt(source, OPENS_EARLIEST, OPENS_LATEST),
+    subject: cause,
+  };
 }
 
 // A fault in the room is open or has shorted it: the room is unpowered and its

@@ -65,7 +65,8 @@ export type Ship = {
   // and a generation turn's births write it.
   genePool: number;
   // What the ray broke (rooms.ts, ray.ts). Rooms are repaired in a generation
-  // turn; a watch only commissions a repaired one (docs/adr/0014).
+  // turn; a watch commissions a repaired one (docs/adr/0014), and a breach
+  // that runs out takes its room offline (docs/adr/0015).
   roomCondition: Record<RoomId, RoomCondition>;
   // What the ray left of the drive and navigation (rooms.ts): the ray and a
   // generation turn write them; a watch only commissions the drive and
@@ -83,8 +84,6 @@ export type Ship = {
   resources: Resources;
   roomPower: Record<RoomId, boolean>;
   doorOpen: Record<DoorId, boolean>;
-  // A breach that was sealed but never patched.
-  breachedRoom: RoomId | null;
   // What each bay holds; the generation turn writes refits, a watch only
   // commissions a built one (docs/adr/0014).
   bays: Record<BayId, Bay>;
@@ -92,7 +91,7 @@ export type Ship = {
   // that draws power (canSwitchModule).
   modulePower: Record<BayId, boolean>;
   // The target the ship matched course with in a generation turn: the next
-  // watch is an expedition watch. Never set together with breachedRoom.
+  // watch is an expedition watch, which has no breach.
   expedition: TargetKind | null;
   // A lost archive record EVA crew brought home from a derelict probe; the next
   // generation turn puts it back in the archive.
@@ -172,7 +171,6 @@ export function createShip(seed: number): Ship {
     },
     roomPower: eachRoom(() => true),
     doorOpen: eachDoor(() => true),
-    breachedRoom: null,
     bays: eachBay(() => ({ status: "empty" })),
     modulePower: eachBay(() => true),
     expedition: null,

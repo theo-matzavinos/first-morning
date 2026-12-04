@@ -16,7 +16,15 @@ import {
   type TaskKindSpec,
   type Watch,
 } from "../sim";
-import { crewPhase, prunePicks, taskLine, taskTransitions } from "./task-panel";
+import {
+  crewPhase,
+  expectedLine,
+  isPanelTask,
+  panelTasks,
+  prunePicks,
+  taskLine,
+  taskTransitions,
+} from "./task-panel";
 
 // The panel's cases are built on the drill: no kind the ship's state seeds may
 // draw from the task stream before it or add tasks of its own.
@@ -25,6 +33,8 @@ beforeEach(() => {
   vi.spyOn(TASK_KINDS.friction, "seed").mockReturnValue([]);
   vi.spyOn(TASK_KINDS.fault, "seed").mockReturnValue([]);
   vi.spyOn(TASK_KINDS["pod-alarm"], "seed").mockReturnValue([]);
+  vi.spyOn(TASK_KINDS.breach, "fallback").mockReturnValue(null);
+  vi.spyOn(TASK_KINDS.fault, "fallback").mockReturnValue(null);
 });
 
 afterEach(() => {
@@ -256,6 +266,22 @@ describe("taskTransitions", () => {
     expect(taskTransitions(done, done)).toBe("");
   });
 
+  test("a task cleared while open is announced; cleared from pending, or on mount, is silent", () => {
+    const open = openDrill();
+    const cleared = structuredClone(open);
+
+    taskOf(cleared, "task-1").state = "cleared";
+
+    const pending = structuredClone(open);
+
+    taskOf(pending, "task-1").state = "pending";
+
+    expect(taskTransitions(open, cleared)).toBe("Drill in the archive cleared");
+    expect(taskTransitions(pending, cleared)).toBe("");
+    expect(taskTransitions(null, cleared)).toBe("");
+    expect(taskTransitions(cleared, cleared)).toBe("");
+  });
+
   test("one batch lists every change, closings first", () => {
     const before = twoDrills();
 
@@ -402,5 +428,51 @@ describe("prunePicks", () => {
     taskOf(watch, "task-1").state = "done";
 
     expect(prunePicks(new Map([["task-1", ["crew-2"]]] as const), watch).size).toBe(0);
+  });
+});
+
+describe("the breach", () => {
+  test("the panel never announces it opening or running out", () => {
+    const pending = startWatch(createShip(1), 1, { breach: true });
+    const breach = pending.tasks.find((task) => task.kind === "breach");
+
+    expect(breach?.state).toBe("pending");
+    expect(isPanelTask(breach!)).toBe(false);
+
+    const opened = structuredClone(pending);
+    const task = opened.tasks.find((candidate) => candidate.kind === "breach")!;
+
+    task.state = "open";
+
+    const ranOut = structuredClone(opened);
+
+    ranOut.tasks.find((candidate) => candidate.kind === "breach")!.state = "escalated";
+
+    expect(taskTransitions(null, opened)).toBe("");
+    expect(taskTransitions(pending, opened)).toBe("");
+    expect(taskTransitions(opened, ranOut)).toBe("");
+  });
+
+  test("beside another task, it is neither a row nor counted as expected", () => {
+    const watch = structuredClone(startWatch(createShip(1), 1, { breach: true }));
+
+    addTask(
+      watch.tasks,
+      { kind: "drill", roomId: "medbay", x: 3, y: 3, opensAt: 9999, subject: null },
+      0,
+    );
+
+    const drill = watch.tasks.find((task) => task.kind === "drill")!;
+    const breach = watch.tasks.find((task) => task.kind === "breach")!;
+
+    expect(breach.state).toBe("pending");
+    expect(drill.state).toBe("pending");
+    expect(expectedLine(watch)).toBe("Drill expected");
+
+    breach.state = "open";
+    drill.state = "open";
+
+    expect(panelTasks(watch, "open").map((task) => task.id)).toEqual([drill.id]);
+    expect(panelTasks(watch, "pending")).toEqual([]);
   });
 });

@@ -33,3 +33,7 @@ End watch also needs nobody alive outside, so it reads the latest snapshot here 
 ## Update (2026-12-03): the last turn is the one that reaches the star
 
 The open voyage (progression slice P1) drops the fixed six turns. The ship carries a distance to the star (`Ship.distance`, 4.0 light-years on a fresh ship); a watch hands it on unchanged, both ways, and each generation turn covers 0.4 of it. "The last turn" above is now the turn whose twenty years cover what is left (`reachesStar`), whatever its number: it hands its ship to the deceleration check and the epilogue instead of a watch, ten turns into a voyage coasted all the way. The fuel it leaves grades the landing (docs/adr/0005).
+
+## Update (2026-12-05): sealing no longer ends a watch
+
+Since W3 (docs/adr/0015) the breach is an incident that only a drone's patch clears, so End watch waits for the patch or for its clock to run out, not for a seal, and no breach crosses End watch: `Ship.breachedRoom` is gone. The handoff cases above about sealing and ending at once, and about a sealed breach carried into the next watch, no longer arise; a breach that runs out leaves its room offline for the turn instead.

@@ -157,3 +157,13 @@ describe("what the bays and the vault are redrawn on", () => {
     );
   });
 });
+
+describe("the deck's task markers", () => {
+  test("the breach has none: its own red marker shows it", () => {
+    const breach: Task = { ...drill("task-1", 12, 2), kind: "breach" };
+
+    expect([...taskMarkerSpots([breach, drill("task-2", 9, 3)])]).toEqual([
+      ["task-2", { x: 9, y: 3 }],
+    ]);
+  });
+});

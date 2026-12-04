@@ -1,19 +1,18 @@
 # Glossary: First Morning
 
-**Watch**: A real-time play session aboard the ship, built around one event: a breach or an expedition. Ends when the player ends it (a breach watch once its breach is sealed or patched; an expedition watch once nobody alive is outside, so crew who died outside don't hold it open; in either, not while an incident is pending or open), or when the run fails.
+**Watch**: A real-time play session aboard the ship, between generation turns, with at least one incident, unless nothing raised one and no room could take the fallback (a ship whose side rooms are all lost, or an expedition with no side room online and switched on). Ends when the player ends it (not while an incident is pending or open, nor in an expedition watch while anyone alive is outside, so crew who died outside don't hold it open), or when the run fails.
 _Avoid_: shift, round
 
-**Breach watch**: A watch built around a breach. Every watch is one unless the generation turn before it chose a target.
+**Expedition watch**: A watch where the target the generation turn chose comes in range and the player sends crew out on EVA. It never has a breach.
+_Avoid_: breach watch (retired: a watch may or may not have a breach; say "a watch with a breach")
 
-**Expedition watch**: A watch built around an expedition instead of a breach: the target comes in range and the player sends crew out on EVA.
-
-**Task**: Work on the deck that the player sends chosen crew to: an incident, or a live step. Sent crew put their needs on hold, walk to it and work it until they are released: it is done or escalates, the player recalls them from it (a task's recall, not the EVA team's Recall) or sends them to another, they go on EVA, or their room loses air. Everyone else stays autonomous.
+**Task**: Work on the deck with a lifecycle in the watch: an incident, or a live step. The player sends chosen crew to most tasks; nobody can be sent to a breach, which only a drone's patch clears. Sent crew put their needs on hold, walk to it and work it until they are released: it is done, escalates or is cleared, the player recalls them from it (a task's recall, not the EVA team's Recall) or sends them to another, they go on EVA, or their room loses air. Everyone else stays autonomous.
 _Avoid_: order, job (a job is the turn's refit or repair)
 
-**Incident**: A task with a clock. It escalates when the clock runs out, and End watch waits while one is pending (raised but not yet open) or open. Usually a problem the ship's state raises during a watch.
+**Incident**: A task with a clock. It escalates when the clock runs out, and End watch waits while one is pending (raised but not yet open) or open. Usually a problem the ship's state raises during a watch. It also closes, cleared, without anyone's work once what it is about is gone: a breach patched before its clock runs out, a sick patient gone or dead of something else, an alarming pod made sound or its sleeper gone, and likewise a room's commission once a breach has lost the room. A watch that nothing else gave one gets a breach, or on an expedition a power trip, when a room can take it; with no such room it has none.
 _Avoid_: event, emergency
 
-**Live step**: A task without a clock: the hands-on part of a generation turn's work, done aboard in the next watch. As a watch starts, the ship's state raises one for each thing waiting: a commission, or a splice for a repaired pod or a restore. Done, its effect shows in that watch: its condition changes in the snapshot where the work completes, and its fuel draw and air effects follow from the next tick. It never holds End watch; one left undone waits, and the next watch raises it again from no work. One nobody aboard can do waits too.
+**Live step**: A task without a clock: the hands-on part of a generation turn's work, done aboard in the next watch. As a watch starts, the ship's state raises one for each thing waiting: a commission, or a splice for a repaired pod or a restore. Done, its effect shows in that watch: its condition changes in the snapshot where the work completes, and its fuel draw and air effects follow from the next tick. It never holds End watch; one left undone waits, and the next watch raises it again from no work. The exception is a room repair awaiting commissioning: if a breach runs out in that room, the room goes offline and the repair is lost, not waiting. Other steps worked from that room (a bay's commission, a pod splice) still wait. One nobody aboard can do waits too.
 
 **Commission**: The live step that switches on a job the years finished: a module, a room repair or the drive's repair. An engineer of any level does it in 20 crew-seconds: a module from the room north of its bay, a room repair in its own room, the drive's from the reactor. Until then the job awaits commissioning: a module works not at all (no power draw, no places, no switch), a room stays offline, the drive can't burn.
 
@@ -21,7 +20,7 @@ _Avoid_: event, emergency
 
 **Escalation**: What an incident becomes when its clock runs out, its kind's consequence; the incident is closed and its crew go back to their needs.
 
-**Sickness**: An incident about one crew member, the patient, raised as a watch starts while a medic is aboard: 3 in 10, or 1 in 2 when the medbay isn't online. A medic, the patient too if they are one, treats it at a station in the medbay within 2:00; when the watch starts with the medbay's breach still unpatched, the station is in the quarters for the whole watch. The patient carries on as usual; if the clock runs out they die wherever they are: walking to the airlock, they never went; outside, they are lost with what they carried.
+**Sickness**: An incident about one crew member, the patient, raised as a watch starts while a medic is aboard: 3 in 10, or 1 in 2 when the medbay isn't online. A medic, the patient too if they are one, treats it at a station in the medbay within 2:00; when the watch's breach is in the medbay, the station is in the quarters for the whole watch. The patient carries on as usual; if the clock runs out they die wherever they are: walking to the airlock, they never went; outside, they are lost with what they carried.
 _Avoid_: illness, disease (in the UI, "died of illness outside" names the cause)
 
 **Friction**: An incident: an earthborn not yet integrated quarrels in a side room. Raised as a watch starts when the crew holds two or more people, someone unintegrated and someone who can settle it, 1 in 4 for each unintegrated, up to 3 in 4. An integrated doctrine journeyman settles it within 1:00. While it is open its room is a halted room. If it runs out, the room stays halted for the rest of the watch and the quarrel spreads to another side room that has air, has had no quarrel and holds no unpatched breach, three rooms a watch at most, while two or more crew live and someone unintegrated is still aboard. Not a schism: it costs the watch, not the turn.
@@ -29,11 +28,11 @@ _Avoid_: quarrel (fine in prose, not as the term), conflict
 
 **Halted room**: A room where friction stops every other task's work: while the quarrel there is open, and for the rest of the watch once it has run out. Crew on those tasks stay on them and keep the work done (those on their slot in air read "halted"; losing air still sends them off as anywhere); settling an open quarrel lets them go on.
 
-**Fault**: An incident the ship's state raises in a watch: a drive that isn't working sparking in the reactor, a navigation that isn't working sparking in a side room, or a side room's power tripping. It only lands in a side room that is online, switched on, not a carried breach and not already faulted. While it is open its room is tripped: dark whatever its switch says, with no life support and no needs served, and the switch refuses. Engineers clear it with 20 crew-seconds of work (two at work clear it in 10), counted only while they stand at their slots in a breathable room that no quarrel halts; it shorts the room if its 45-second clock, from when it opens, runs out first.
+**Fault**: An incident the ship's state raises in a watch: a drive that isn't working sparking in the reactor, a navigation that isn't working sparking in a side room, or a side room's power tripping. It only lands in a side room that is online, switched on, not the watch's breach and not already faulted. While it is open its room is tripped: dark whatever its switch says, with no life support and no needs served, and the switch refuses. Engineers clear it with 20 crew-seconds of work (two at work clear it in 10), counted only while they stand at their slots in a breathable room that no quarrel halts; it shorts the room if its 45-second clock, from when it opens, runs out first.
 
 **Short**: A fault's escalation. The room loses its air at once, then stays dark and vents to space at the breach's rate for the rest of the watch. Crew inside head for a breathable room they can reach, and with none they suffocate there; closing its doors keeps the deck's air out of it. The short itself ends with the watch, but what it cost (air the deck lost into the room, crew who died) carries on.
 
-**Pod alarm**: An incident on a cryo pod that isn't sound, raised as a watch starts: a 1 in 2 chance roll each watch, placed on one such pod still holding its sleeper, if there is one and the medbay isn't a carried breach. Engineers or medics steady it at the medbay's south wall with 20 crew-seconds of work within 1:00; steadying only closes it, and the pod keeps its usual risk. If it runs out while the pod still isn't sound, the pod becomes a failing pod in the next generation turn whatever its roll, unless it is sound by then; the sidebar's Cryo line says so ("pod 3 fails next turn") while the pod isn't sound.
+**Pod alarm**: An incident on a cryo pod that isn't sound, raised as a watch starts: a 1 in 2 chance roll each watch, placed on one such pod still holding its sleeper, if there is one and the medbay isn't the watch's breach. Engineers or medics steady it at the medbay's south wall with 20 crew-seconds of work within 1:00; steadying only closes it, and the pod keeps its usual risk. If it runs out while the pod still isn't sound, the pod becomes a failing pod in the next generation turn whatever its roll, unless it is sound by then; the sidebar's Cryo line says so ("pod 3 fails next turn") while the pod isn't sound.
 _Avoid_: pod hazard, cryo alarm
 
 **Expedition**: A trip out to a target. The generation turn chooses it and burns fuel to meet the target; the next watch is the expedition watch.
@@ -70,11 +69,12 @@ _Avoid_: file, memory
 
 **Curriculum**: The share of the next generation's training given to each skill during a generation turn: 10 hours. Each earthborn left unintegrated takes 3 of them that turn, up to all 10, and that share of the apprentices grows up untrained (see integration).
 
-**Breach**: A hull puncture that vents a room's air to space until it is patched. Sealing it stops the rest of the deck losing air through it.
+**Breach**: An incident: a hull puncture that vents a side room's air to space from when it opens until it is patched. A damaged hull seeds it, more likely the more rooms aren't online, in a side room that is online or awaiting commissioning, never in an expedition watch. Only a drone's patch before the clock clears it; sealing contains it. If its 1:30 clock runs out first, the room is lost: it vents until patched and stays offline for the rest of the watch, for a generation turn to repair, losing a repair that awaited commissioning there.
+_Avoid_: breach watch
 
-**Seal**: Close every door of a breached room. The deck stops losing air through it, but the room keeps venting until it's patched, so anyone inside risks suffocating.
+**Seal**: Close every door of a breached room. The deck stops losing air through it, but the room keeps venting until it's patched, so anyone inside risks suffocating. It doesn't close the breach.
 
-**Patch**: A drone's repair of a breach from outside the hull. It ends the breach, and the room can refill.
+**Patch**: A drone's repair of a breach from outside the hull. It ends the venting and the room can refill; before the breach's clock runs out it also clears the breach and saves the room.
 
 **Air reserve**: The ship's stored air, which life support draws on to refill rooms. When it runs out, the run fails.
 
@@ -89,7 +89,7 @@ _Avoid_: kid, student
 **Lost skill**: A skill nobody can be taught: no journeyman holds it and its manual is gone from the archive, or corrupted. It comes back only if a sleeper who holds it is woken, or its manual returns to the archive (an expedition brings a copy home, or its corrupted manual is restored and spliced) and the archive keeps it.
 _Avoid_: forgotten skill
 
-**Drone**: A craft that works from outside the hull: in a breach watch it patches the breach, one dispatched at a time; in an expedition watch it covers the EVA team, one at a time.
+**Drone**: A craft that works from outside the hull: it patches a watch's breach, one dispatched at a time; in an expedition watch it covers the EVA team, one at a time.
 
 **Run**: One voyage, opening after the ray: watches and generation turns in turn until a turn covers the last of the distance to the star (ten of each when the ship coasts all the way, as few as seven when it pushes) and it ends at the epilogue, fewer when a watch fails first and the ship goes quiet. Restart or New run begins a new run.
 _Avoid_: game, playthrough
@@ -157,7 +157,7 @@ _Avoid_: cryo room, cryo bay
 **The ray**: The cosmic-ray strike every run opens after, told on its own screen before the first watch. It leaves five of the crew awake (the rest aren't aboard), three of the cryo bank's five pods damaged, three rooms offline, three archive records corrupted, the drive and navigation damaged, and 40 feedstock salvaged.
 _Avoid_: the accident, the disaster, the event
 
-**Offline room**: A room the ray put out of action. Unpowered all watch, it can't be switched on, and it's drawn dark and striped on the deck. It still holds air, and crew can cross it. Its life support places don't count until it is repaired and commissioned.
+**Offline room**: A room out of action: put there by the ray, or lost when a breach runs out in it. Unpowered all watch, it can't be switched on, and it's drawn dark and striped on the deck. A room the ray took still holds air. A room lost to a breach vents until a drone patches the hole, and may stay without air after a late patch. Crew walk through an offline room like any other, under the usual air and door rules. The turn offers its repair like any offline room's. Its life support places don't count until it is repaired and commissioned.
 _Avoid_: broken room, damaged room, switched-off room (that's a room with a working switch turned off)
 
 **Room repair**: Bringing an offline room back online: 20 feedstock and half a module's work, planned in a generation turn as its one new job and built by the crew's engineers in the same queue as refits. While under way the room is repairing, and still unpowered. Once built it awaits commissioning, still offline: it comes online and switched on as soon as an engineer commissions it in a watch, and counts for life support from the next turn.

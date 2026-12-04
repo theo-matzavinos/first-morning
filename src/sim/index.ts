@@ -7,7 +7,7 @@ export {
   type Restoring,
 } from "./archive-records";
 export { BAY_IDS, BAYS, eachBay, type Bay, type BayId, type BayLayout } from "./bays";
-export { breachStatus, isBreachResolved, type BreachStatus } from "./breach";
+export { breachStatus, breachTask, type BreachStatus } from "./breach";
 export { issue, type Command } from "./commands";
 export {
   EMBRYO_POINTS,

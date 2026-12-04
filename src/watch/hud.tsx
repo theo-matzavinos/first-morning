@@ -4,6 +4,7 @@ import {
   BAY_IDS,
   BRAKING_RESERVE,
   breachStatus,
+  breachTask,
   canDispatchDrone,
   canEndWatch,
   canSwitchModule,
@@ -32,7 +33,7 @@ import {
   type Watch,
 } from "../sim";
 import { EvaPanel, expeditionAnnouncement, hitsAnnounced, isTeamFull } from "./eva-panel";
-import { TaskPanel } from "./task-panel";
+import { TaskPanel, taskClock } from "./task-panel";
 import { SPEEDS, type Speed } from "./tick-clock";
 
 export type Phase = "running" | "ended" | "failed";
@@ -61,8 +62,8 @@ const ROOMS = Object.values(DECK.rooms);
 
 // The sidebar beside the deck: the watch's numbers, time controls, End watch,
 // a button for every deck command (the keyboard path), and the crew. An
-// expedition watch shows its target and EVA team where a breach watch shows
-// the breach.
+// expedition watch shows its target and EVA team where another watch shows
+// its breach line.
 export function WatchHud(props: HudProps) {
   let titleHeading: HTMLHeadingElement | undefined;
   let endButton: HTMLButtonElement | undefined;
@@ -488,18 +489,42 @@ function livingCrew(watch: Watch): number {
   return living;
 }
 
-function breachLine(watch: Watch): string {
+// The breach's room, whether it is lost, how it stands, its clock while open
+// and who is inside while it vents or is sealed:
+// "Galley · venting · 1:12 left · 2 inside", "Galley · lost · sealed",
+// "Galley · patched".
+export function breachLine(watch: Watch): string {
   const status = breachStatus(watch);
-
-  if (status === "pending") {
-    return "not yet";
-  }
 
   if (watch.breach === null) {
     return "none";
   }
 
-  return `${title(watch.breach.roomId)} · ${status}`;
+  if (status === "pending") {
+    return "not yet";
+  }
+
+  const roomId = watch.breach.roomId;
+  const task = breachTask(watch);
+  const parts = [title(roomId)];
+
+  if (task.state === "escalated") {
+    parts.push("lost");
+  }
+
+  parts.push(status);
+
+  if (task.state === "open" && task.clock !== null) {
+    parts.push(`${taskClock(task).clock} left`);
+  }
+
+  const inside = watch.crew.filter((member) => member.alive && member.roomId === roomId).length;
+
+  if (status !== "patched" && inside > 0) {
+    parts.push(`${inside} inside`);
+  }
+
+  return parts.join(" · ");
 }
 
 function droneLine(drone: Drone): string {
@@ -653,6 +678,12 @@ function announcement(watch: Watch, phase: Phase, hitsBeforeEnd: number): string
     return expeditionAnnouncement(watch, watch.expedition, hitsBeforeEnd);
   }
 
+  return breachAnnouncement(watch);
+}
+
+// The breach's live line: as it opens, is sealed, is patched or runs out, and
+// every door change after; "" before it opens and on a watch without one.
+export function breachAnnouncement(watch: Watch): string {
   if (watch.breach === null) {
     return "";
   }
@@ -660,16 +691,26 @@ function announcement(watch: Watch, phase: Phase, hitsBeforeEnd: number): string
   const status = breachStatus(watch);
   const room = watch.breach.roomId;
 
+  // A lost room is said with every change, since one batch of ticks can run
+  // the clock out and land a patch together.
+  if (breachTask(watch).state === "escalated") {
+    if (status === "patched") {
+      return `The ${room} breach is patched; the ${room} is lost`;
+    }
+
+    return `The ${room} breach ran out; the ${room} is lost and ${status}`;
+  }
+
+  if (status === "patched") {
+    return `The ${room} breach is patched`;
+  }
+
   if (status === "venting") {
     return `Hull breach in the ${room}`;
   }
 
   if (status === "sealed") {
     return `The ${room} breach is sealed`;
-  }
-
-  if (status === "patched") {
-    return `The ${room} breach is patched`;
   }
 
   return "";
