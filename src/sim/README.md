@@ -54,7 +54,7 @@ canSwitchRoom(watch, "medbay"); // false: toggleRoomPower returns the same watch
 ```
 
 - `RAY` holds the numbers (5 awake, the three offline rooms, 40 salvage, 3 corrupted, 3 damaged pods). The corrupted records and the damaged pods each come from their own stream, so the opening crew and bank are the undamaged ship's first rolls (every sleeper's `pod` starts `"sound"`; the ray marks three `"damaged"`) and every watch and turn seed is unchanged. The draws within them still differ: five crew draw fewer placements and needs in a watch, and the years roll fewer deaths and lessons.
-- `RoomCondition` (src/sim/rooms.ts) is `online`, `offline` or `repairing` with `progress` (work done, up to `REPAIR_WORK`, 0.5). A room that isn't online is unpowered all watch, as if switched off for good: it holds and passes air, crew cross and flee through it, it can be breached and patched, but it gets no life-support top-up, serves no work, meal or sleep, and the hydroponics room grows nothing. A watch copies `roomCondition`, `systems` and `corrupted` and never changes them; `endWatch` hands them back. The generation turn repairs rooms (src/generation/README.md # Refits) and restores records (docs/adr/0008-corrupted-records-wait-outside-the-archive.md).
+- `RoomCondition` (src/sim/rooms.ts) is `online`, `offline` or `repairing` with `progress` (work done, up to `REPAIR_WORK`, 0.5). A room that isn't online is unpowered all watch, as if switched off for good: it holds and passes air, crew cross and flee through it, it can be breached and patched, but it gets no life-support top-up, serves no autonomous work, meal or sleep, and the hydroponics room grows nothing. Task work (# Tasks) needs only a breathable slot and no halt, so a medic treats a sickness in an offline medbay. A watch copies `roomCondition`, `systems` and `corrupted` and never changes them; `endWatch` hands them back. The generation turn repairs rooms (src/generation/README.md # Refits) and restores records (docs/adr/0008-corrupted-records-wait-outside-the-archive.md).
 - `ArchiveRecordId` and `ARCHIVE_RECORDS` live here (src/sim/archive-records.ts), since the ship carries the corrupted ones; the held archive is the generation turn's.
 - `parity.test.ts` strips the three keys, so breach watches on an undamaged ship replay as before.
 
@@ -172,7 +172,7 @@ import {
 
 const seed = 1;
 let watch = startWatch(createShip(seed), seed, { drill: true }); // a test drill in a side room, away from the breach
-const drill = watch.tasks[0]; // { id: "task-1", kind: "drill", roomId, x, y, opensAt: 100, subject: null, work: 0, clock: 600, state: "pending" }
+const drill = watch.tasks.find((task) => task.kind === "drill"); // { id: "task-<n>", kind: "drill", roomId, x, y, opensAt: 100, subject: null, work: 0, clock: 600, state: "pending" }; the ship's state may seed incidents ahead of it
 
 if (drill !== undefined) {
   isIncident(drill); // true: its kind has a clock
@@ -195,10 +195,19 @@ if (drill !== undefined) {
 }
 ```
 
-- Each tick, after crew movement and EVA, `runTasks` opens a pending task at its `opensAt` (its clock charged from the next tick), adds 1 work for each living member on their slot in a breathable room (`isAtWork`), then closes it `done` once the work is in, or takes a tick of clock and closes it `escalated` at 0. Work counts first, so a last-tick finish is done. Each hook runs once on the closed task, then its crew are released. The clock runs only while the watch steps, so not while paused.
+- Each tick, after crew movement and EVA, `runTasks` opens a pending task at its `opensAt` (its clock charged from the next tick), adds 1 work for each living member on their slot in a breathable room whose task isn't halted (`isAtWork`), then closes it `done` once the work is in, or takes a tick of clock and closes it `escalated` at 0. Work counts first, so a last-tick finish is done. Each hook runs once on the closed task, then its crew are released. The clock runs only while the watch steps, so not while paused.
 - `sendCrew` and `recallCrew` apply at once, also while paused, whole or not at all; each needs a watch that hasn't failed and one or more distinct ids. `canSendCrew` checks one open task and each member named: alive, aboard, not on EVA, allowed by the kind and not already on it (a member on another task moves over). `canRecallCrew` checks only that each member named is on some task. The task panel uses the same guards.
 - Sent crew put their needs on hold and walk a routine route to their slot (`slotRoute`; with none, a closed door or a room without air in the way, they wait). Slots are a 4 by 3 grid 0.5 tiles apart (12 by 1 in the corridor) by the task's spot, inside the room. A member whose own room loses air drops the task and flees; `launchEva` takes a member off their task and replaces their movement with the walk to the airlock.
 - Tasks draw only from their own stream, seeded `seed ^ TASK_SALT` and stored as `watch.taskRng`, so a watch whose tasks leave the ship and crew alone keeps its own draws while nobody is sent (`parity.test.ts` strips `tasks`, `taskRng` and crew `task`; `tasks.test.ts` steps an untouched drill beside a plain watch). Sending crew is play, and a hook that kills, vents or moves crew changes the ship; either changes later draws, as any command does. `endWatch` drops the tasks.
+
+- **Halted rooms** (docs/adr/0017). A kind with `haltsRoom: true` (friction) halts its room: while a task of it is open there, no task of a kind without `haltsRoom` in that room gains work, and once one has escalated there, none does for the rest of the watch. Tasks of halting kinds work on. `taskHalt(watch, task)` says what halts a task: `"escalated"`, `"open"` or `null` (the task panel reads it for "halted"). `runTasks` reads the halts as the list stood when the pass began, so a quarrel opening, settling or spreading this tick changes work from the next, whatever the list order; who is alive, on a slot and in air is still read live.
+
+### The kinds
+
+- `drill` (drill.ts): the framework's own test kind, never seeded by the ship's state; `?drill` under `pnpm dev`, or `{ drill: true }`, adds one.
+- `sickness` (sickness.ts): `subject` is the patient. Seeded only while a medic is aboard, 3 in 10 (1 in 2 with the medbay not online), at the medbay (the quarters for the whole watch if the carried, unpatched breach is there), opening 20 s to 2 min in; a medic treats it in 20 crew-seconds within 2:00. Escalating kills the patient, releasing them from any task; a walker to the airlock has their EVA cleared, someone outside loses what they carry and keeps their suit air (the EVA panel reads that as an illness death).
+- `friction` (friction.ts, `haltsRoom`): `subject` is the quarreller. Seeded only with two or more crew, someone unintegrated and an integrated doctrine journeyman aboard, 1 in 4 per unintegrated up to 3 in 4, in a side room other than the carried breach's, opening 20 s to 2 min in; an integrated doctrine journeyman settles it in 15 crew-seconds within 1:00. Escalating raises a quarrel that opens at once in another side room with air, no quarrel and no unpatched breach, about the same quarreller while they are alive, unintegrated and aboard (else another who is), while fewer than three quarrels exist, two or more crew live and someone unintegrated is aboard.
+- `TASK_KINDS` lists sickness before friction: seeding and each pass go in that order, so a patient who dies on the tick a quarrel runs out is dead before the spread looks for a quarreller.
 
 ### Adding a kind
 

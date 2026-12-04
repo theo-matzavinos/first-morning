@@ -1,4 +1,4 @@
-import { SKILLS, type Person, type SkillKind } from "../sim";
+import { JOURNEYMAN, SKILLS, type Person, type SkillKind } from "../sim";
 import type { Archive } from "./archive";
 
 // Only journeymen teach their skill; a manual teaches it slowly. A skill with
@@ -6,7 +6,9 @@ import type { Archive } from "./archive";
 // is woken, or its manual returns to the archive (an expedition brings a copy
 // home, or the corrupted one is restored) and the archive keeps it.
 
-export const JOURNEYMAN = 0.5;
+// The journeyman level lives in the sim, which friction reads too; re-exported
+// here for the generation turn's modules.
+export { JOURNEYMAN };
 
 export type Teaching = { journeymen: number; manual: boolean };
 

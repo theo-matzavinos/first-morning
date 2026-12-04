@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import {
   addTask,
@@ -17,6 +17,17 @@ import {
   type Watch,
 } from "../sim";
 import { crewPhase, prunePicks, taskLine, taskTransitions } from "./task-panel";
+
+// The panel's cases are built on the drill: no kind the ship's state seeds may
+// draw from the task stream before it or add tasks of its own.
+beforeEach(() => {
+  vi.spyOn(TASK_KINDS.sickness, "seed").mockReturnValue([]);
+  vi.spyOn(TASK_KINDS.friction, "seed").mockReturnValue([]);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 // Seed 1's comet watch with its drill (in the archive) already open.
 function openDrill(): Watch {
@@ -62,12 +73,47 @@ function twoDrills(): Watch {
   return watch;
 }
 
+// The open drill with a quarrel about Kofi (crew-8), woken earthborn not yet
+// integrated, open beside it in the archive (task-2), and Mateo (crew-1) sent
+// to the drill.
+function quarrelBeside(): Watch {
+  const watch = openDrill();
+  const drill = taskOf(watch, "task-1");
+  const kofi = crewOf(watch, "crew-8");
+
+  kofi.origin = "earthborn";
+  kofi.integrated = false;
+
+  addTask(
+    watch.tasks,
+    { kind: "friction", roomId: "archive", x: drill.x, y: drill.y, opensAt: 0, subject: "crew-8" },
+    0,
+  );
+
+  return issue(watch, { type: "sendCrew", taskId: "task-1", crewIds: ["crew-1"] });
+}
+
+// Stood on their slot, as if they had walked there.
+function onSlot(watch: Watch, id: CrewId): Watch {
+  const placed = structuredClone(watch);
+  const member = crewOf(placed, id);
+
+  if (member.target !== null) {
+    member.roomId = member.target.roomId;
+    member.x = member.target.x;
+    member.y = member.target.y;
+  }
+
+  return placed;
+}
+
 describe("taskLine", () => {
   test("a drill as it opens shows its full clock and no work", () => {
     const watch = openDrill();
 
     expect(taskLine(taskOf(watch, "task-1"), watch)).toEqual({
       title: "Drill · Archive",
+      halt: null,
       clock: "1:00",
       isShort: false,
       work: "0 / 15 s",
@@ -144,6 +190,45 @@ describe("taskLine", () => {
     } finally {
       delete kind.label;
     }
+  });
+});
+
+describe("a quarrel's halt", () => {
+  test("the heading says so while the quarrel is open, for the watch once it ran out, and nothing once settled", () => {
+    const open = quarrelBeside();
+
+    expect(taskLine(taskOf(open, "task-1"), open).halt).toBe("halted by friction");
+    expect(taskLine(taskOf(open, "task-2"), open)).toMatchObject({
+      title: "Friction (Kofi) · Archive",
+      halt: null,
+    });
+
+    const settled = structuredClone(open);
+
+    taskOf(settled, "task-2").state = "done";
+
+    expect(taskLine(taskOf(settled, "task-1"), settled).halt).toBeNull();
+
+    const ranOut = structuredClone(open);
+
+    taskOf(ranOut, "task-2").state = "escalated";
+
+    expect(taskLine(taskOf(ranOut, "task-1"), ranOut).halt).toBe("halted for this watch");
+  });
+
+  test("its running out is announced with the room that stays halted, and the spread's opening", () => {
+    const open = quarrelBeside();
+    const last = structuredClone(open);
+
+    taskOf(last, "task-2").clock = 1;
+
+    const after = step(last);
+    const spread = after.tasks.find((task) => task.id === "task-3");
+
+    expect(spread?.kind).toBe("friction");
+    expect(taskTransitions(open, after)).toBe(
+      `Friction (Kofi) in the archive ran out, the archive stays halted · Friction (Kofi) in the ${spread?.roomId}, 1:00 to act`,
+    );
   });
 });
 
@@ -238,6 +323,36 @@ describe("crewPhase", () => {
     vented.rooms.archive.air = 0;
 
     expect(crewPhase(vented, crewOf(vented, "crew-1"))).toBe("waiting");
+  });
+
+  test("on the slot under a quarrel is halted; on the way, walking or waiting as ever", () => {
+    const sent = quarrelBeside();
+
+    expect(crewPhase(sent, crewOf(sent, "crew-1"))).toBe("walking");
+
+    const shut = structuredClone(sent);
+
+    for (const door of doorsOf("archive")) {
+      shut.doors[door.id].open = false;
+    }
+
+    expect(crewPhase(shut, crewOf(shut, "crew-1"))).toBe("waiting");
+
+    const placed = onSlot(sent, "crew-1");
+
+    expect(crewPhase(placed, crewOf(placed, "crew-1"))).toBe("halted");
+
+    const vented = structuredClone(placed);
+
+    vented.rooms.archive.air = 0;
+
+    expect(crewPhase(vented, crewOf(vented, "crew-1"))).toBe("waiting");
+
+    const settled = structuredClone(placed);
+
+    taskOf(settled, "task-2").state = "done";
+
+    expect(crewPhase(settled, crewOf(settled, "crew-1"))).toBe("working");
   });
 
   test("off the slot in a room that lost its air is waiting, not walking", () => {

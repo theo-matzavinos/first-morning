@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { EAT_FOOD_PER_SECOND, EAT_WATER_PER_SECOND } from "./crew";
 import { DOOR_IDS, ROOM_IDS, SIDE_ROOM_IDS } from "./deck";
@@ -20,6 +20,7 @@ import {
   step,
   TICKS_PER_SECOND,
   type Command,
+  TASK_KINDS,
   type CrewMember,
   type RoomId,
   type Watch,
@@ -118,6 +119,10 @@ function deepFreeze<T>(value: T): T {
 
   return value;
 }
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("determinism", () => {
   // One command trace, built once around seed 1234's breach and replayed
@@ -672,6 +677,9 @@ describe("offline rooms", () => {
   });
 
   test("endWatch hands back the rooms' condition, the systems and the corrupted records", () => {
+    // About the handoff; a seeded sickness would hold End watch.
+    vi.spyOn(TASK_KINDS.sickness, "seed").mockReturnValue([]);
+
     const sealed = seal(runFor(atBreachOf(startWatch(opening, 2)), 5 * TICKS_PER_SECOND));
     const ended = endWatch(sealed);
 

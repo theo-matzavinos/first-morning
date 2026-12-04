@@ -15,6 +15,14 @@ _Avoid_: event, emergency
 
 **Escalation**: What an incident becomes when its clock runs out, its kind's consequence; the incident is closed and its crew go back to their needs.
 
+**Sickness**: An incident about one crew member, the patient, raised as a watch starts while a medic is aboard: 3 in 10, or 1 in 2 when the medbay isn't online. A medic, the patient too if they are one, treats it at a station in the medbay within 2:00; when the watch starts with the medbay's breach still unpatched, the station is in the quarters for the whole watch. The patient carries on as usual; if the clock runs out they die wherever they are: walking to the airlock, they never went; outside, they are lost with what they carried.
+_Avoid_: illness, disease (in the UI, "died of illness outside" names the cause)
+
+**Friction**: An incident: an earthborn not yet integrated quarrels in a side room. Raised as a watch starts when the crew holds two or more people, someone unintegrated and someone who can settle it, 1 in 4 for each unintegrated, up to 3 in 4. An integrated doctrine journeyman settles it within 1:00. While it is open its room is a halted room. If it runs out, the room stays halted for the rest of the watch and the quarrel spreads to another side room that has air, has had no quarrel and holds no unpatched breach, three rooms a watch at most, while two or more crew live and someone unintegrated is still aboard. Not a schism: it costs the watch, not the turn.
+_Avoid_: quarrel (fine in prose, not as the term), conflict
+
+**Halted room**: A room where friction stops every other task's work: while the quarrel there is open, and for the rest of the watch once it has run out. Crew on those tasks stay on them and keep the work done (those on their slot in air read "halted"; losing air still sends them off as anywhere); settling an open quarrel lets them go on.
+
 **Expedition**: A trip out to a target. The generation turn chooses it and burns fuel to meet the target; the next watch is the expedition watch.
 _Avoid_: mission, away team
 

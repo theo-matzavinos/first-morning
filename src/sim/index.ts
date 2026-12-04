@@ -88,6 +88,7 @@ export {
 } from "./rooms";
 export {
   createShip,
+  JOURNEYMAN,
   SKILLS,
   type CrewId,
   type Origin,
@@ -109,7 +110,9 @@ export {
   releaseCrew,
   slotRoute,
   TASK_KINDS,
+  taskHalt,
   type Task,
+  type TaskHalt,
   type TaskId,
   type TaskKind,
   type TaskKindSpec,

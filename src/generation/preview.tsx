@@ -3,6 +3,8 @@ import { createSignal, onSettled, Show } from "solid-js";
 import "../app/theme.css";
 import {
   afterTheRay,
+  canEndWatch,
+  canSendCrew,
   COAST_DISTANCE,
   createShip,
   GENE_POOL_MAX,
@@ -10,13 +12,17 @@ import {
   decelerationCheck,
   doorsOf,
   endWatch,
+  isIncident,
   issue,
   startWatch,
   step,
   type Arrival,
+  type CrewId,
   type Failure,
   type Ship,
+  type Watch,
 } from "../sim";
+import { isBreathable } from "../sim/air";
 import { toSeed } from "../sim/rng";
 import { GenerationTurn, openingArchive, type Archive } from ".";
 
@@ -119,32 +125,74 @@ function seedFor(turnNumber: number, offset: number): number {
   return toSeed(runSeed + 1000 * turnNumber + offset);
 }
 
-// Steps until the breach starts, seals it and ends the watch, like a player
-// who closes every door of the breached room; stops at a failure instead. An
-// expedition watch ends at once, nobody sent out.
+// A watch's incidents all close within a few minutes; past this the preview
+// gives up rather than spin.
+const MAX_WATCH_TICKS = 10_000;
+
+// Plays the watch like a player who seals the breach as it starts (closing
+// every door of the breached room), sends every free crew member who can work
+// an incident to it as it opens, and ends the watch once End watch allows;
+// stops at a failure instead. An expedition watch sends nobody out.
 function playWatch(ship: Ship, seed: number): Ship | Failure {
   let watch = startWatch(ship, seed);
   const breach = watch.breach;
 
-  if (breach === null) {
-    return watch.failure ?? endWatch(watch);
-  }
+  for (let count = 0; ; count += 1) {
+    if (watch.failure !== null) {
+      return watch.failure;
+    }
 
-  while (watch.failure === null && watch.tick < breach.startTick) {
-    watch = step(watch);
-  }
+    if (breach !== null && watch.tick === breach.startTick) {
+      for (const door of doorsOf(breach.roomId)) {
+        if (watch.doors[door.id].open) {
+          watch = issue(watch, { type: "toggleDoor", doorId: door.id });
+        }
+      }
+    }
 
-  if (watch.failure !== null) {
-    return watch.failure;
-  }
+    if (canEndWatch(watch)) {
+      return endWatch(watch);
+    }
 
-  for (const door of doorsOf(breach.roomId)) {
-    if (watch.doors[door.id].open) {
-      watch = issue(watch, { type: "toggleDoor", doorId: door.id });
+    if (count === MAX_WATCH_TICKS) {
+      throw new Error(`the preview's watch didn't end in ${MAX_WATCH_TICKS} ticks`);
+    }
+
+    watch = step(answerIncidents(watch));
+  }
+}
+
+// In task order, each open incident in a breathable room that nobody is on
+// gets every free member its kind accepts; one without air is left to run out.
+// The tests' respondToIncidents (src/sim/testing.ts) plays the same way.
+function answerIncidents(watch: Watch): Watch {
+  let current = watch;
+
+  for (const task of current.tasks) {
+    const isUnattended = !current.crew.some((member) => member.task === task.id);
+
+    if (task.state !== "open" || !isIncident(task) || !isUnattended) {
+      continue;
+    }
+
+    if (!isBreathable(current, task.roomId)) {
+      continue;
+    }
+
+    const crewIds: CrewId[] = [];
+
+    for (const member of current.crew) {
+      if (member.task === null && canSendCrew(current, task.id, [member.id])) {
+        crewIds.push(member.id);
+      }
+    }
+
+    if (crewIds.length > 0) {
+      current = issue(current, { type: "sendCrew", taskId: task.id, crewIds });
     }
   }
 
-  return endWatch(watch);
+  return current;
 }
 
 function Preview() {

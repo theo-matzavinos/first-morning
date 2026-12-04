@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { FULL_ARCHIVE, keepCount, openingArchive, type Archive } from "../generation/archive";
 import { evenCurriculum } from "../generation/curriculum";
@@ -19,6 +19,7 @@ import {
   issue,
   startWatch,
   step,
+  TASK_KINDS,
   type Failure,
   type Ship,
   RAY,
@@ -39,8 +40,12 @@ import {
   type TurnScreen,
   type WatchScreen,
 } from "./flow";
-import { breachOf } from "../sim/testing";
+import { breachOf, respondToIncidents } from "../sim/testing";
 import { writeEpilogue } from "./epilogue";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 // Watch 1 of a run, past the ray's opening.
 function firstWatch(seed: number): WatchScreen {
@@ -48,13 +53,17 @@ function firstWatch(seed: number): WatchScreen {
 }
 
 // Plays a watch to its breach, seals it and ends it, like a player closing the
-// breached room's doors.
+// breached room's doors, sending crew to each incident as it opens
+// (respondToIncidents) and waiting for the incidents to close before ending.
 function sealAndEnd(screen: WatchScreen): Ship {
-  let watch = startWatch(screen.ship, screen.seed);
+  return endWatch(sealAndPlay(screen));
+}
 
-  while (watch.failure === null && watch.tick < breachOf(watch).startTick) {
-    watch = step(watch);
-  }
+// sealAndEnd up to the snapshot that offers End watch.
+function sealAndPlay(screen: WatchScreen): Watch {
+  let watch = stepUntil(startWatch(screen.ship, screen.seed), (current) => {
+    return current.tick >= breachOf(current).startTick;
+  });
 
   for (const door of doorsOf(breachOf(watch).roomId)) {
     if (watch.doors[door.id].open) {
@@ -62,7 +71,7 @@ function sealAndEnd(screen: WatchScreen): Ship {
     }
   }
 
-  return endWatch(watch);
+  return stepUntil(watch, canEndWatch);
 }
 
 // afterTurn for a turn before the last, which always starts the next watch.
@@ -110,16 +119,26 @@ function keepFirst(turn: TurnScreen): TurnChoices {
   };
 }
 
+// Steps, answering incidents before each tick, until `isDone`; a watch that
+// fails or runs 10 000 ticks first fails the test with what happened.
 function stepUntil(watch: Watch, isDone: (current: Watch) => boolean): Watch {
   let current = watch;
 
-  for (let count = 0; count < 10_000 && !isDone(current); count += 1) {
-    current = step(current);
+  for (let count = 0; ; count += 1) {
+    if (current.failure !== null) {
+      throw new Error(`the watch failed at tick ${current.tick}: ${current.failure}`);
+    }
+
+    if (isDone(current)) {
+      return current;
+    }
+
+    if (count === 10_000) {
+      throw new Error(`still not done after 10 000 ticks, at tick ${current.tick}`);
+    }
+
+    current = step(respondToIncidents(current));
   }
-
-  expect(isDone(current)).toBe(true);
-
-  return current;
 }
 
 describe("the full loop with an expedition", () => {
@@ -251,6 +270,29 @@ describe("transitions", () => {
     });
     expect(turn.ship).toBe(ended);
     expect(turn.archive).toBe(watch.archive);
+  });
+
+  test("a sickness the ship's state seeds in watch 1 is treated before the hand-off, and the patient goes on", () => {
+    const seed = Array.from({ length: 100 }, (_, index) => index + 1).find((candidate) => {
+      const screen = firstWatch(candidate);
+
+      return startWatch(screen.ship, screen.seed).tasks.some((task) => task.kind === "sickness");
+    });
+
+    if (seed === undefined) {
+      throw new Error("no run of the first 100 seeds a sickness in watch 1");
+    }
+
+    const screen = firstWatch(seed);
+    const sickness = startWatch(screen.ship, screen.seed).tasks.find(
+      (task) => task.kind === "sickness",
+    );
+    const played = sealAndPlay(screen);
+    const treated = played.tasks.find((task) => task.id === sickness?.id);
+    const turn = afterWatch(screen, endWatch(played));
+
+    expect(treated?.state).toBe("done");
+    expect(turn.ship.crew.map((person) => person.id)).toContain(sickness?.subject);
   });
 
   test("a turn hands its ship and archive to the next watch", () => {
@@ -386,6 +428,11 @@ describe("the voyage", () => {
   });
 
   test("a short last leg: 0.5 ly from watch 6 is two played turns, and the year follows the turn", () => {
+    // About distance and the epilogue's year. Seed 5's watch 6 seals all five
+    // crew in the breached galley, and a sickness still to open would hold
+    // End watch until they suffocate (W3 owns that), so no incidents here.
+    vi.spyOn(TASK_KINDS.sickness, "seed").mockReturnValue([]);
+
     const fresh = firstWatch(5);
     let screen: Screen = {
       ...fresh,

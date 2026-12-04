@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import {
   addTask,
@@ -92,6 +92,13 @@ function closeDoorsOf(draft: Watch, roomId: RoomId): void {
     draft.doors[door.id].open = false;
   }
 }
+
+// These tests are about the framework and its drill: no kind the ship's state
+// seeds may draw from the task stream before the drill or add tasks of its own.
+beforeEach(() => {
+  vi.spyOn(TASK_KINDS.sickness, "seed").mockReturnValue([]);
+  vi.spyOn(TASK_KINDS.friction, "seed").mockReturnValue([]);
+});
 
 afterEach(() => {
   vi.restoreAllMocks();

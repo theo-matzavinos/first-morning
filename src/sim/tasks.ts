@@ -1,8 +1,10 @@
 import { isBreathable } from "./air";
 import { DECK, type DoorId, type RoomId } from "./deck";
 import { DRILL } from "./drill";
+import { FRICTION } from "./friction";
 import { routesFrom } from "./pathing";
 import type { RngSource } from "./rng";
+import { SICKNESS } from "./sickness";
 import type { CrewId, Ship } from "./ship";
 import type { CrewMember, Watch } from "./watch";
 
@@ -49,7 +51,16 @@ export type TaskKindSpec = {
   // that kills or removes a member calls releaseCrew for them; a hook that
   // raises a follow-on task calls addTask, and a chain of them must end.
   escalate?(draft: Watch, task: Task): void;
+  // While a task of this kind is open in a room, no task of a kind without
+  // haltsRoom there gains work; once one has escalated there, none does for
+  // the rest of the watch (friction). Tasks of halting kinds work on.
+  haltsRoom?: boolean;
 };
+
+// What stops a task's work in its room: a halting task open there ("open",
+// until it is settled) or one that escalated there ("escalated", for the rest
+// of the watch).
+export type TaskHalt = "open" | "escalated";
 
 export type TaskSeed = {
   kind: TaskKind;
@@ -77,9 +88,19 @@ export type Task = TaskSeed & {
 // kind's imports can lead back here (drill → crew → tasks), and a kind's own
 // test may import it first. The specs are not frozen, so a test can stub a
 // kind's hook and restore it.
+//
+// Order matters where hooks meet: seedTasks lists tasks in this order and
+// runTasks runs them in list order, so sickness comes before friction and a
+// patient's death is seen by a quarrel's spread on the same tick.
 export const TASK_KINDS = {
   get drill() {
     return DRILL;
+  },
+  get sickness() {
+    return SICKNESS;
+  },
+  get friction() {
+    return FRICTION;
   },
 } satisfies Record<string, TaskKindSpec>;
 
@@ -153,13 +174,21 @@ export function blocksEndWatch(watch: Watch): boolean {
 // One tick of every task, in list order, building the snapshot after
 // draft.tick: a pending task opens with its full clock (charged from the next
 // tick); an open one gains 1 work for each living member on their slot in a
-// breathable room, then is done once the work is in, or else loses a tick of
+// breathable room whose task isn't halted, then is done once the work is in, or else loses a tick of
 // clock and escalates at 0. Work counts before the clock, so finishing on the
 // last tick is done. Each hook runs once, then the task's crew are released.
 // Tasks a hook adds wait for the next tick.
 export function runTasks(draft: Watch): void {
   const snapshotTick = draft.tick + 1;
   const count = draft.tasks.length;
+  // Halts count as the tasks stood before this pass: a halting task that
+  // opens, closes or is raised this tick changes work from the next, so the
+  // order of the list never decides a halt.
+  const halts: HaltSource[] = draft.tasks.map(({ kind, roomId, state }) => ({
+    kind,
+    roomId,
+    state,
+  }));
 
   for (let index = 0; index < count; index += 1) {
     const task = draft.tasks[index];
@@ -181,7 +210,7 @@ export function runTasks(draft: Watch): void {
     }
 
     for (const member of draft.crew) {
-      if (member.task === task.id && isAtWork(draft, member)) {
+      if (member.task === task.id && isAtWorkUnder(draft, member, halts)) {
         task.work += 1;
       }
     }
@@ -211,10 +240,61 @@ export function runTasks(draft: Watch): void {
   }
 }
 
-// Earning work this tick: alive, on their slot, in a breathable room. The
-// task panel calls them working on the same rule.
+// Earning work this tick: alive, on their slot, in a breathable room, and
+// their task not halted. The task panel calls them working on the same rule.
 export function isAtWork(watch: Watch, member: CrewMember): boolean {
-  return member.alive && isOnSlot(member) && isBreathable(watch, member.roomId);
+  return isAtWorkUnder(watch, member, watch.tasks);
+}
+
+// The halt that stops this task's work, or null: its room's, unless its own
+// kind halts rooms. "escalated" wins over "open".
+export function taskHalt(watch: Pick<Watch, "tasks">, task: Task): TaskHalt | null {
+  return haltFor(watch.tasks, task);
+}
+
+type HaltSource = Pick<Task, "kind" | "roomId" | "state">;
+
+// Who is alive, on a slot and in air is read live, so a hook earlier in the
+// pass that vents a room or kills a worker stops later tasks' work this tick;
+// halts come from `halts` (runTasks passes the list as the pass began).
+function isAtWorkUnder(watch: Watch, member: CrewMember, halts: readonly HaltSource[]): boolean {
+  if (!member.alive || !isOnSlot(member) || !isBreathable(watch, member.roomId)) {
+    return false;
+  }
+
+  const task = watch.tasks.find((candidate) => candidate.id === member.task);
+
+  return task === undefined || haltFor(halts, task) === null;
+}
+
+function haltFor(
+  halts: readonly HaltSource[],
+  task: Pick<Task, "kind" | "roomId">,
+): TaskHalt | null {
+  if (TASK_KINDS[task.kind].haltsRoom === true) {
+    return null;
+  }
+
+  let halt: TaskHalt | null = null;
+
+  for (const source of halts) {
+    const isHaltingHere =
+      source.roomId === task.roomId && TASK_KINDS[source.kind].haltsRoom === true;
+
+    if (!isHaltingHere) {
+      continue;
+    }
+
+    if (source.state === "escalated") {
+      return "escalated";
+    }
+
+    if (source.state === "open") {
+      halt = "open";
+    }
+  }
+
+  return halt;
 }
 
 // Standing on their own work slot.

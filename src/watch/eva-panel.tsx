@@ -108,7 +108,7 @@ export function EvaPanel(props: EvaPanelProps) {
           partway out); recall before a working member's clock falls below it.
         </p>
         <Show when={teamOf(props.watch, props.expedition).length === 0}>
-          <p class="hud-note">The EVA was called off before anyone left.</p>
+          <p class="hud-note">Nobody left the ship.</p>
         </Show>
         <div class="hud-ship">
           <button
@@ -129,6 +129,12 @@ export function EvaPanel(props: EvaPanelProps) {
       </Show>
     </>
   );
+}
+
+// The team is full once as many picks as it holds can still go; a pick who
+// died since (as of a sickness) no longer takes a place.
+export function isTeamFull(watch: Watch, picks: readonly CrewId[]): boolean {
+  return launchable(watch, picks).length >= EVA_TEAM_MAX;
 }
 
 // The picks that can still go: alive and aboard, in pick order.
@@ -152,12 +158,16 @@ function hitsOn(expedition: Expedition, crewId: CrewId): number {
   return expedition.hazards.filter((hazard) => hazard.struck === crewId).length;
 }
 
-function memberLine(member: CrewMember, expedition: Expedition): string {
+// A team row's state: lost outside (died with their EVA on), died aboard (died
+// after coming back, as of a sickness), back aboard, or out on EVA.
+export function memberLine(member: CrewMember, expedition: Expedition): string {
   const hits = hitsOn(expedition, member.id);
   const parts: string[] = [];
   const eva = member.eva;
 
-  if (!member.alive) {
+  if (!member.alive && expedition.returned.includes(member.id)) {
+    parts.push("died aboard");
+  } else if (!member.alive) {
     parts.push("lost outside");
   } else if (eva === null) {
     parts.push("back aboard");
@@ -261,7 +271,25 @@ export function expeditionAnnouncement(
   hitsBeforeEnd: number,
 ): string {
   const lost = watch.crew.filter((member) => !member.alive && member.eva !== null);
-  const losses = lost.map((member) => `${member.name}'s suit air ran out`);
+  const diedAboard = watch.crew.filter(
+    (member) => !member.alive && expedition.returned.includes(member.id),
+  );
+  const losses: string[] = [];
+
+  // Suit air left on someone lost outside means sickness took them, not the
+  // suit; anyone who came back and died since died aboard.
+  for (const member of lost) {
+    if ((member.eva?.suitAir ?? 0) > 0) {
+      losses.push(`${member.name} died of illness outside`);
+    } else {
+      losses.push(`${member.name}'s suit air ran out`);
+    }
+  }
+
+  for (const member of diedAboard) {
+    losses.push(`${member.name} died aboard`);
+  }
+
   const newest = expedition.hazards.at(-1);
   const newestHit =
     newest === undefined
@@ -269,7 +297,7 @@ export function expeditionAnnouncement(
       : `${hitLine(watch, newest.struck, newest.kind)}, hit ${expedition.hazards.length}`;
 
   if (isSortieOver(watch, expedition)) {
-    const parts = [sortieEnd(expedition.returned.length, lost.length)];
+    const parts = [sortieEnd(expedition.returned.length, lost.length, diedAboard.length > 0)];
 
     // A hit that arrived in the same batch as the end (one that killed the
     // last one out, or struck their cover) was never shown, so the end names
@@ -304,20 +332,36 @@ export function expeditionAnnouncement(
   return "";
 }
 
-function sortieEnd(returned: number, lost: number): string {
+// How the sortie ended. Once someone who came back has died, the count says
+// they returned rather than that they are back aboard.
+function sortieEnd(returned: number, lost: number, hasDiedAboard: boolean): string {
   if (returned === 0 && lost === 0) {
-    return "The EVA was called off before anyone left";
-  }
-
-  if (lost === 0) {
-    return returned === 1 ? "1 is back aboard" : `All ${returned} are back aboard`;
+    return "Nobody left the ship";
   }
 
   if (returned === 0) {
     return "Nobody came back";
   }
 
-  return `${countLine(returned, "is", "are")} back aboard; ${countLine(lost, "was", "were")} lost`;
+  let back = `${countLine(returned, "is", "are")} back aboard`;
+
+  if (hasDiedAboard) {
+    back = `${returned} returned`;
+  }
+
+  if (lost > 0) {
+    return `${back}; ${countLine(lost, "was", "were")} lost`;
+  }
+
+  if (returned === 1) {
+    return back;
+  }
+
+  if (hasDiedAboard) {
+    return `All ${returned} returned`;
+  }
+
+  return `All ${returned} are back aboard`;
 }
 
 function hitLine(watch: Watch, struck: string, kind: HazardKind): string {
