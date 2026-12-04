@@ -24,6 +24,9 @@ type WatchViewProps = {
   seed: number;
   // The watch's place in the voyage, from 1; read at mount too.
   number: number;
+  // A dev lever: start the watch with a test drill (docs/adr/0013); read at
+  // mount too.
+  drill?: boolean;
   // End watch was pressed; `ship` is endWatch of the latest snapshot.
   onEnd: (ship: Ship) => void;
   // The watch failed. Called once, also for a ship that starts failed.
@@ -37,7 +40,9 @@ type WatchViewProps = {
 export function WatchView(props: WatchViewProps) {
   // The loop's source of truth. Solid publishes a signal write on the next
   // microtask, so every decision reads these, never the signal.
-  let current: Watch = untrack(() => startWatch(props.ship, props.seed));
+  let current: Watch = untrack(() =>
+    startWatch(props.ship, props.seed, { drill: props.drill === true }),
+  );
   // Mount-bound like the ship: the heading names the watch this view runs.
   const number = props.number;
   let previous = current;

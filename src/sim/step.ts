@@ -5,9 +5,11 @@ import { advanceDrones } from "./drones";
 import { runEva } from "./eva";
 import { checkFailure } from "./failure";
 import { runPower } from "./power";
+import { runTasks } from "./tasks";
+import { TICKS_PER_SECOND } from "./ticks";
 import type { Watch } from "./watch";
 
-export const TICKS_PER_SECOND = 10;
+export { TICKS_PER_SECOND };
 
 const SECONDS_PER_TICK = 1 / TICKS_PER_SECOND;
 
@@ -25,6 +27,7 @@ export function step(watch: Watch): Watch {
   runAir(draft, SECONDS_PER_TICK);
   runCrew(draft, SECONDS_PER_TICK);
   runEva(draft);
+  runTasks(draft);
   draft.tick += 1;
   checkFailure(draft);
 

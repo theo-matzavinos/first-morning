@@ -28,8 +28,8 @@ if (canEndWatch(watch)) {
 ```
 
 - `issue` and `step` never change the `Watch` passed in. They return a new one, or the same object when nothing changes (a command that can't apply, a failed watch), so a view can keep the previous snapshot to interpolate.
-- Commands: `toggleDoor`, `toggleRoomPower`, `toggleModulePower`, `dispatchDrone`, and in an expedition watch `launchEva`, `coverTeam` and `recall` (# Expeditions). A command that can't apply returns the same object.
-- `breachStatus` is `pending`, `venting`, `sealed` (every door of the room closed), `patched` (a drone repaired it) or `none` (an expedition watch). `canEndWatch` is true once it is sealed, patched or none, nobody alive is outside, and the run hasn't failed.
+- Commands: `toggleDoor`, `toggleRoomPower`, `toggleModulePower`, `dispatchDrone`, `sendCrew` and `recallCrew` (# Tasks), and in an expedition watch `launchEva`, `coverTeam` and `recall` (# Expeditions). A command that can't apply returns the same object.
+- `breachStatus` is `pending`, `venting`, `sealed` (every door of the room closed), `patched` (a drone repaired it) or `none` (an expedition watch). `canEndWatch` is true once it is sealed, patched or none, nobody alive is outside, no incident is pending or open (# Tasks), and the run hasn't failed.
 - `watch.failure` is `air-out` (the air reserve is empty) or `crew-dead`; a failed watch no longer changes.
 - `DECK` holds the fixed layout in deck tile coordinates: room rectangles and door points.
 - A `Ship` carries living crew (stable `crew-<n>` ids from `nextCrewNumber`), resources, room power, door settings, a sealed but unpatched breach, its bays and their power switches, the target chosen for the next watch (`expedition`), whether a probe's record came home (`recoveredRecord`) into the next watch, and the cryo bank (`cryo`: five seeded sleepers, `sleeper-1` to `sleeper-5`, and 40 embryos; src/sim/cryo.ts), rolled after the crew so the crew's draws are unchanged. Each sleeper's `pod` is `"sound"` or `"damaged"` (# The ray). A watch copies the bank as `watch.cryo`, never changes it, and `endWatch` hands it back; the generation turn wakes sleepers, answers failing pods and thaws embryos (src/generation/README.md # The cryo bank). The deck draws it as the cryo vault south of the bays, a damaged pod with amber glass and a crack, outside the room network like a module (docs/adr/0002): no door, air, power or breach.
@@ -152,6 +152,62 @@ watch.expedition?.landed; // what came aboard: { feedstock, water }; a probe's r
 - Back aboard, their haul lands in `resources` and `expedition.landed` and they join `expedition.returned`; a probe's record sets `watch.recoveredRecord`, which `endWatch` hands to the turn. A probe holds a record half the time, found by one member after 20–60 member-seconds of work; it is lost if they die.
 - One cover slot: a drone flying out to cover or covering. `canCoverTeam` needs someone crossing out or working and a docked drone. A cover drone goes home once nobody is crossing out or working.
 - `TARGETS` holds each target's haul, pace, hazards and record chance; `EXPEDITION_FUEL_COST` (500) is what the turn burns to meet one.
+
+## Tasks
+
+Work on the deck the player sends chosen crew to, while everyone else stays autonomous (docs/adr/0013).
+
+```ts
+import {
+  canEndWatch,
+  canRecallCrew,
+  canSendCrew,
+  createShip,
+  isIncident,
+  issue,
+  startWatch,
+  step,
+  type CrewId,
+} from "../sim";
+
+const seed = 1;
+let watch = startWatch(createShip(seed), seed, { drill: true }); // a test drill in a side room, away from the breach
+const drill = watch.tasks[0]; // { id: "task-1", kind: "drill", roomId, x, y, opensAt: 100, subject: null, work: 0, clock: 600, state: "pending" }
+
+if (drill !== undefined) {
+  isIncident(drill); // true: its kind has a clock
+
+  for (let tick = 0; tick < drill.opensAt; tick += 1) {
+    watch = step(watch); // open in the snapshot at opensAt, unless the watch failed first
+  }
+
+  const team: CrewId[] = ["crew-2", "crew-5"];
+
+  if (canSendCrew(watch, drill.id, team)) {
+    watch = issue(watch, { type: "sendCrew", taskId: drill.id, crewIds: team }); // each: task, activity "tasked", target = their own work slot
+  }
+
+  canEndWatch(watch); // false while the drill is pending or open
+
+  if (canRecallCrew(watch, ["crew-5"])) {
+    watch = issue(watch, { type: "recallCrew", crewIds: ["crew-5"] }); // back to their needs; the work done stays on the task
+  }
+}
+```
+
+- Each tick, after crew movement and EVA, `runTasks` opens a pending task at its `opensAt` (its clock charged from the next tick), adds 1 work for each living member on their slot in a breathable room (`isAtWork`), then closes it `done` once the work is in, or takes a tick of clock and closes it `escalated` at 0. Work counts first, so a last-tick finish is done. Each hook runs once on the closed task, then its crew are released. The clock runs only while the watch steps, so not while paused.
+- `sendCrew` and `recallCrew` apply at once, also while paused, whole or not at all; each needs a watch that hasn't failed and one or more distinct ids. `canSendCrew` checks one open task and each member named: alive, aboard, not on EVA, allowed by the kind and not already on it (a member on another task moves over). `canRecallCrew` checks only that each member named is on some task. The task panel uses the same guards.
+- Sent crew put their needs on hold and walk a routine route to their slot (`slotRoute`; with none, a closed door or a room without air in the way, they wait). Slots are a 4 by 3 grid 0.5 tiles apart (12 by 1 in the corridor) by the task's spot, inside the room. A member whose own room loses air drops the task and flees; `launchEva` takes a member off their task and replaces their movement with the walk to the airlock.
+- Tasks draw only from their own stream, seeded `seed ^ TASK_SALT` and stored as `watch.taskRng`, so a watch whose tasks leave the ship and crew alone keeps its own draws while nobody is sent (`parity.test.ts` strips `tasks`, `taskRng` and crew `task`; `tasks.test.ts` steps an untouched drill beside a plain watch). Sending crew is play, and a hook that kills, vents or moves crew changes the ship; either changes later draws, as any command does. `endWatch` drops the tasks.
+
+### Adding a kind
+
+A kind is one file plus one getter in `TASK_KINDS` (src/sim/tasks.ts); `drill.ts` is the pattern. It imports `TaskKindSpec` as a type only and tick constants from `ticks.ts`; it may import sim helpers too (the drill takes `randomSpot` from crew.ts; a hook takes `addTask` or `releaseCrew` from tasks.ts). Those imports lead back to tasks.ts, which is safe because the registry reads each kind only through its getter, when a caller uses it. So a kind's file only defines its spec at the top level: no reading `TASK_KINDS` and no calls into the sim there, only inside `seed`, `canWork` and the hooks; `kind-import.test.ts` imports the drill first to prove it.
+
+- `name`, shown in the task panel; `label(task, watch)`, optional, what one task is about, read from its `subject` ("pod 2"), shown after the name in the task panel so two tasks of a kind in one room differ; pure, and total: a closing is named from the snapshot before its hook ran, but a task that opened and closed between two snapshots is named from the later one, so fall back to wording from the subject alone when what it names is gone; `canWork(member)`, who may be sent (the kind's skill rule); `work`, in crew-ticks; `clock`, a positive whole number of ticks from opening for an incident, or `null` for a task that never blocks End watch. Give a clock the player can act on: one shorter than a frame's batch of ticks can open and escalate between two snapshots, so the panel only announces its close and the deck never draws it.
+- `seed(ship, source)`: what the ship's state raises as a watch starts. Read the `Ship` without changing it (a watch shares some of its fields) and draw only from `source`, the task stream. Each `TaskSeed` names a walkable work point (`roomId`, `x`, `y`: where crew stand, not what it is about), `opensAt` (the first snapshot that shows it open) and `subject`, the id of what it is about (a sleeper, a crew member, a bay) or `null`.
+- `done(draft, task)` and `escalate(draft, task)` run once on the closed task, before its crew are released. A hook that needs randomness draws from the task stream and writes it back (`const source = { rng: draft.taskRng }; pick(source, …); draft.taskRng = source.rng`); `nextFloat(draft)` would draw from the watch's own stream. A hook that kills or removes a member on a task calls `releaseCrew(member)` for them. A hook may raise a follow-on with `addTask(draft.tasks, seed, draft.tick + 1)`: it is in the same snapshot, already blocking End watch if it is an incident (pending or open). With `opensAt` at or before `draft.tick + 1` it is open in that snapshot and gains work or loses clock from the next tick; with a later `opensAt` it waits, pending, and its full clock starts the tick after it opens. A kind's chain of them must end.
+- `watch.tasks` keeps every task in the order added, closed ones included, for the whole watch: ids are `task-<n>` by position and `runTasks` walks them by index, so no hook removes or reorders a task. `CrewMember.task` is who is on what; `target` is their slot.
 
 ## Bays and modules
 

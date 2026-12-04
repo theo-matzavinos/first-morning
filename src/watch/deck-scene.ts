@@ -22,6 +22,7 @@ import {
   isRoomPowered,
   SITE,
   STARTING_SLEEPERS,
+  TASK_KINDS,
   type BayId,
   type BayLayout,
   type Command,
@@ -34,6 +35,8 @@ import {
   type ModuleKind,
   type RoomId,
   type RoomLayout,
+  type Task,
+  type TaskId,
   type TargetKind,
   type Watch,
 } from "../sim";
@@ -45,6 +48,7 @@ import {
   type DeckBox,
   type ProjectedBox,
 } from "./projection";
+import { taskClock } from "./task-panel";
 
 // The deck in placeholder shapes, seen through the tilted camera in
 // projection.ts. Floors lie flat; walls, doors, modules and crew stand on them
@@ -76,6 +80,11 @@ const HAZARD_RING_TICKS = 15;
 
 // In scene units, before the view is scaled to fit.
 const MARKER_RADIUS = 14;
+const TASK_RING_RADIUS = 13;
+// Tiles between the markers of tasks open in one room.
+const TASK_MARKER_GAP = 1.2;
+// Tiles a row of task markers keeps from the room's side walls.
+const TASK_MARKER_INSET = 0.6;
 const LABEL_PADDING = 3;
 const MARGIN = 0.06;
 const PRIMARY_BUTTON = 0;
@@ -122,6 +131,9 @@ const COLORS = {
   tether: 0x82ddd0,
   airlockSill: 0x294952,
   hazard: 0xff8f6b,
+  // Tasks (docs/adr/0013): their markers and the ring on crew sent to one.
+  task: 0xd8ec74,
+  taskTrack: 0x2c3a1f,
   cometTop: 0x416b7d,
   cometEdge: 0x78a4b8,
   cometSide: 0x244656,
@@ -181,9 +193,12 @@ export function createDeckScene(
   const floorLayer = new Container();
   // Walls, doors, modules and crew, ordered by how far south they stand (zIndex).
   const standingLayer = new Container({ sortableChildren: true });
+  // Task markers sit under the breach and drone markers, so the breach marker
+  // that takes a click always shows on top.
+  const taskLayer = new Container();
   const markerLayer = new Container();
 
-  view.addChild(floorLayer, standingLayer, markerLayer);
+  view.addChild(floorLayer, standingLayer, taskLayer, markerLayer);
   app.stage.addChild(view);
 
   // Pixi follows pointertap with every button, right-click included.
@@ -365,6 +380,9 @@ export function createDeckScene(
   }
 
   const crewMarkers = new Map<CrewId, Graphics>();
+  const taskMarkers = new Map<TaskId, { marker: Graphics; label: Text }>();
+  // The snapshot's tasks last drawn: frames between ticks redraw nothing.
+  let drawnTasks: readonly Task[] | null = null;
   // The modules with a power switch, redrawn as it moves. What a bay holds is
   // fixed for the watch, so the bays are drawn once, from the first snapshot.
   const switchable = new Map<BayId, Graphics>();
@@ -564,12 +582,68 @@ export function createDeckScene(
     }
   }
 
+  // A marker at each open task's spot, display only: a diamond, a ring that
+  // empties as the clock runs (fills with work without a clock) and the time
+  // left. Tasks open in one room stand side by side (taskMarkerSpots).
+  function drawTasks(current: Watch) {
+    if (current.tasks === drawnTasks) {
+      return;
+    }
+
+    drawnTasks = current.tasks;
+
+    const spots = taskMarkerSpots(current.tasks);
+
+    for (const task of current.tasks) {
+      let entry = taskMarkers.get(task.id);
+
+      if (entry === undefined) {
+        entry = {
+          marker: new Graphics({ eventMode: "none" }),
+          label: new Text({
+            text: "",
+            eventMode: "none",
+            anchor: { x: 0.5, y: 0 },
+            style: { fill: COLORS.task, fontFamily: "monospace", fontSize: 12 },
+          }),
+        };
+        taskMarkers.set(task.id, entry);
+        taskLayer.addChild(entry.marker, entry.label);
+      }
+
+      const spot = spots.get(task.id);
+
+      entry.marker.visible = spot !== undefined;
+      entry.label.visible = spot !== undefined;
+
+      if (spot === undefined) {
+        continue;
+      }
+
+      const at = project(spot.x, spot.y, MARKER_HEIGHT);
+      const line = taskClock(task);
+
+      drawTaskMarker(entry.marker, taskShare(task));
+      entry.marker.position.set(at.x, at.y);
+      entry.label.text = line.clock ?? "";
+      entry.label.style.fill = line.isShort ? COLORS.breachRing : COLORS.task;
+      entry.label.position.set(at.x, at.y + TASK_RING_RADIUS + 3);
+    }
+  }
+
   function drawCrew(previous: Watch, current: Watch, alpha: number) {
     const before = new Map<CrewId, CrewMember>();
 
     for (const member of previous.crew) {
       before.set(member.id, member);
     }
+
+    // A kind's hook may remove a member's record (docs/adr/0013); their figure
+    // goes with it.
+    pruneMarkers(
+      crewMarkers,
+      current.crew.map((member) => member.id),
+    );
 
     for (const member of current.crew) {
       let marker = crewMarkers.get(member.id);
@@ -581,7 +655,12 @@ export function createDeckScene(
       }
 
       // A member sent on EVA wears a suit from the moment they head for the airlock.
-      drawCrewMarker(marker, member.alive, member.eva === null ? COLORS.crew : COLORS.suit);
+      drawCrewMarker(
+        marker,
+        member.alive,
+        member.eva === null ? COLORS.crew : COLORS.suit,
+        member.task !== null,
+      );
 
       const from = before.get(member.id) ?? member;
       const x = from.x + (member.x - from.x) * alpha;
@@ -602,6 +681,7 @@ export function createDeckScene(
       drawBays(current);
       drawDoors(current);
       drawBreach(current);
+      drawTasks(current);
       drawExpedition?.(previous, current, alpha);
       drawCrew(previous, current, alpha);
     },
@@ -916,11 +996,121 @@ function drawDebris(graphics: Graphics) {
   }
 }
 
-function drawCrewMarker(marker: Graphics, isAlive: boolean, color: number) {
+// Where each open task's marker stands, in tiles: at its own spot when it is
+// the only one open in its room. Otherwise the room's open tasks stand in a row
+// at their spots' mean y (so a marker can sit up to a room's depth from its
+// spot's y), in their spots' side-to-side order (list order for a
+// tie), each at its own x unless a neighbour is nearer than the gap. The gap
+// shrinks for a row too long for the room, so every marker's centre stays
+// inside the room's walls by TASK_MARKER_INSET and no two centres meet. Once the gap
+// falls under about 0.8 tiles (many tasks in one room), neighbouring rings and
+// clocks overlap.
+export function taskMarkerSpots(tasks: readonly Task[]): Map<TaskId, { x: number; y: number }> {
+  const byRoom = new Map<RoomId, Task[]>();
+
+  for (const task of tasks) {
+    if (task.state === "open") {
+      byRoom.set(task.roomId, [...(byRoom.get(task.roomId) ?? []), task]);
+    }
+  }
+
+  const spots = new Map<TaskId, { x: number; y: number }>();
+
+  for (const [roomId, inRoom] of byRoom) {
+    const [only] = inRoom;
+
+    if (inRoom.length === 1 && only !== undefined) {
+      spots.set(only.id, { x: only.x, y: only.y });
+
+      continue;
+    }
+
+    const room = DECK.rooms[roomId];
+    const left = room.x + TASK_MARKER_INSET;
+    const right = room.x + room.width - TASK_MARKER_INSET;
+    const gap = Math.min(TASK_MARKER_GAP, (right - left) / (inRoom.length - 1));
+    const meanY = inRoom.reduce((sum, task) => sum + task.y, 0) / inRoom.length;
+    const row = inRoom
+      .map((task) => ({ id: task.id, x: task.x }))
+      .sort((one, other) => one.x - other.x);
+
+    // Push each marker right of the one before it, then back left of the one
+    // after it and the east wall.
+    let floor = left;
+
+    for (const marker of row) {
+      marker.x = Math.max(marker.x, floor);
+      floor = marker.x + gap;
+    }
+
+    let ceiling = right;
+
+    for (const marker of [...row].reverse()) {
+      marker.x = Math.min(marker.x, ceiling);
+      ceiling = marker.x - gap;
+    }
+
+    for (const marker of row) {
+      spots.set(marker.id, { x: marker.x, y: meanY });
+    }
+  }
+
+  return spots;
+}
+
+// Destroys and forgets each marker whose id is not kept.
+export function pruneMarkers<Id>(markers: Map<Id, { destroy(): void }>, keep: readonly Id[]): void {
+  for (const [id, marker] of markers) {
+    if (!keep.includes(id)) {
+      marker.destroy();
+      markers.delete(id);
+    }
+  }
+}
+
+// The ring around a task's diamond is the share of its clock left, or of its
+// work done for a task without a clock.
+function taskShare(task: Task): number {
+  const kind = TASK_KINDS[task.kind];
+
+  if (task.clock === null || kind.clock === null) {
+    return Math.min(1, task.work / kind.work);
+  }
+
+  return Math.max(0, task.clock / kind.clock);
+}
+
+function drawTaskMarker(marker: Graphics, share: number) {
+  const start = -Math.PI / 2;
+
+  marker.clear();
+  marker.circle(0, 0, TASK_RING_RADIUS).stroke({ color: COLORS.taskTrack, width: 3 });
+
+  // From a point on the ring, so the arc never starts at the centre.
+  if (share > 0) {
+    marker
+      .moveTo(Math.cos(start) * TASK_RING_RADIUS, Math.sin(start) * TASK_RING_RADIUS)
+      .arc(0, 0, TASK_RING_RADIUS, start, start + share * Math.PI * 2)
+      .stroke({ color: COLORS.task, width: 3 });
+  }
+
+  marker
+    .poly([0, -7, 7, 0, 0, 7, -7, 0])
+    .fill(COLORS.task)
+    .stroke({ color: COLORS.crewOutline, width: 1.5 });
+}
+
+// A member on a task stands in a thin ring of the task colour.
+function drawCrewMarker(marker: Graphics, isAlive: boolean, color: number, isTasked: boolean) {
   marker.clear();
 
   if (isAlive) {
     marker.ellipse(0, 0, 7, 3).fill({ color: 0x000000, alpha: 0.35 });
+
+    if (isTasked) {
+      marker.ellipse(0, 0, 11, 4.5).stroke({ color: COLORS.task, width: 1.5 });
+    }
+
     marker
       .roundRect(-6, -24, 12, 24, 6)
       .fill(color)

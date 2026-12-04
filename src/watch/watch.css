@@ -262,3 +262,72 @@
 .hud-line.is-short {
   color: var(--alert);
 }
+
+/* Tasks: each open task's heading carries its clock and work, then who is on
+   it (a Recall each) and who can be sent (Pick toggles, then Send). */
+.hud-task {
+  margin: 0 0 10px;
+}
+
+.hud-task-heading {
+  margin: 6px 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.hud-task-heading:focus {
+  outline: none;
+}
+
+.hud-task-heading:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+/* The heading wraps between its parts, never inside a clock or a count. */
+.hud-task-heading span {
+  white-space: nowrap;
+}
+
+.hud-task-heading .is-short {
+  color: var(--alert);
+}
+
+.hud-task-crew {
+  margin: 0 0 4px;
+  padding: 0;
+  font-size: 11px;
+  list-style: none;
+}
+
+.hud-task-crew li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+}
+
+/* Small, but a 24 px target, so wrapped rows stay apart. */
+.hud-task-crew button,
+.hud-task-picks button {
+  min-height: 24px;
+  padding: 1px 6px;
+  font-size: 11px;
+}
+
+.hud-task-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* The names carry no state text, so picked also shows without colour. */
+.hud-task-picks button[aria-pressed="true"] {
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.hud-task-send {
+  margin-left: auto;
+}

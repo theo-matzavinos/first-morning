@@ -1,11 +1,19 @@
 # Glossary: First Morning
 
-**Watch**: A real-time play session aboard the ship, built around one event: a breach or an expedition. Ends when the player ends it (a breach watch once its breach is sealed or patched; an expedition watch once nobody alive is outside, so crew who died outside don't hold it open), or when the run fails.
+**Watch**: A real-time play session aboard the ship, built around one event: a breach or an expedition. Ends when the player ends it (a breach watch once its breach is sealed or patched; an expedition watch once nobody alive is outside, so crew who died outside don't hold it open; in either, not while an incident is pending or open), or when the run fails.
 _Avoid_: shift, round
 
 **Breach watch**: A watch built around a breach. Every watch is one unless the generation turn before it chose a target.
 
 **Expedition watch**: A watch built around an expedition instead of a breach: the target comes in range and the player sends crew out on EVA.
+
+**Task**: Work on the deck that the player sends chosen crew to: an incident, or a live step. Sent crew put their needs on hold, walk to it and work it until they are released: it is done or escalates, the player recalls them from it (a task's recall, not the EVA team's Recall) or sends them to another, they go on EVA, or their room loses air. Everyone else stays autonomous.
+_Avoid_: order, job (a job is the turn's refit or repair)
+
+**Incident**: A task with a clock. It escalates when the clock runs out, and End watch waits while one is pending (raised but not yet open) or open. Usually a problem the ship's state raises during a watch.
+_Avoid_: event, emergency
+
+**Escalation**: What an incident becomes when its clock runs out, its kind's consequence; the incident is closed and its crew go back to their needs.
 
 **Expedition**: A trip out to a target. The generation turn chooses it and burns fuel to meet the target; the next watch is the expedition watch.
 _Avoid_: mission, away team

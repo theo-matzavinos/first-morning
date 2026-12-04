@@ -1,0 +1,397 @@
+import { isBreathable } from "./air";
+import { DECK, type DoorId, type RoomId } from "./deck";
+import { DRILL } from "./drill";
+import { routesFrom } from "./pathing";
+import type { RngSource } from "./rng";
+import type { CrewId, Ship } from "./ship";
+import type { CrewMember, Watch } from "./watch";
+
+// Tasks: work on the deck the player sends chosen crew to, while everyone else
+// stays autonomous (docs/adr/0013). An incident is a task whose kind has a
+// clock: it escalates when the clock runs out, and End watch waits on it. A
+// kind without a clock (a live step) never holds a watch open.
+//
+// Each kind is its own file plus one getter in TASK_KINDS. A kind decides who may
+// work it, how much work it takes, its clock, what the ship's state raises at
+// the start of a watch, and what happens once it is done or escalates.
+
+export type TaskId = `task-${number}`;
+
+export type TaskState = "pending" | "open" | "done" | "escalated";
+
+export type TaskKindSpec = {
+  // Shown in the task panel.
+  name: string;
+  // What one task of this kind is about, read from its subject ("pod 2"):
+  // shown after the name in the task panel, so two tasks of a kind in one room
+  // differ. Pure, and total: it may be read from any snapshot that holds the
+  // task, including one after a hook removed what the subject names, so it
+  // falls back to wording from the subject alone rather than throwing.
+  label?(task: Task, watch: Watch): string;
+  // The kind's skill rule: who may be sent.
+  canWork(member: CrewMember): boolean;
+  // Crew-ticks to finish: each member at work adds 1 a tick.
+  work: number;
+  // Ticks from opening until it escalates; null for a task without a clock,
+  // which never blocks End watch. Give the player time to act: a clock
+  // shorter than a frame's batch of ticks can open and escalate between two
+  // snapshots, and then only its close is announced.
+  clock: number | null;
+  // What the ship's state raises as a watch starts. Draw only from `source`
+  // (the task stream), never from the watch's own stream. A hook that needs
+  // randomness draws from the task stream too, and writes it back:
+  // `const source = { rng: draft.taskRng }; …; draft.taskRng = source.rng`
+  // (`nextFloat(draft)` would draw from the watch's own stream).
+  seed?(ship: Ship, source: RngSource): TaskSeed[];
+  // Run once when the work is finished, before its crew are released.
+  done?(draft: Watch, task: Task): void;
+  // Run once when the clock reaches 0, before its crew are released. A hook
+  // that kills or removes a member calls releaseCrew for them; a hook that
+  // raises a follow-on task calls addTask, and a chain of them must end.
+  escalate?(draft: Watch, task: Task): void;
+};
+
+export type TaskSeed = {
+  kind: TaskKind;
+  // Where crew stand to work it: always a walkable room.
+  roomId: RoomId;
+  x: number;
+  y: number;
+  // The tick of the first snapshot that shows it open.
+  opensAt: number;
+  // The id of what the task is about (a sleeper, a crew member, a bay), read
+  // by its kind; null when it is about nothing in particular.
+  subject: string | null;
+};
+
+export type Task = TaskSeed & {
+  id: TaskId;
+  // Crew-ticks done so far; kept across recalls.
+  work: number;
+  // Ticks left; null for a kind without a clock.
+  clock: number | null;
+  state: TaskState;
+};
+
+// One getter per kind, so nothing reads a kind while modules initialise: a
+// kind's imports can lead back here (drill → crew → tasks), and a kind's own
+// test may import it first. The specs are not frozen, so a test can stub a
+// kind's hook and restore it.
+export const TASK_KINDS = {
+  get drill() {
+    return DRILL;
+  },
+} satisfies Record<string, TaskKindSpec>;
+
+export type TaskKind = keyof typeof TASK_KINDS;
+
+// The task stream is seeded `seed ^ TASK_SALT`: seeding tasks (and a kind's own
+// randomness) never draws from the watch's stream, so a watch with tasks whose
+// hooks leave the ship and crew alone steps as before while nobody is sent.
+// Sending crew is play, and a hook that kills, vents or moves crew changes the
+// ship; either changes later draws.
+export const TASK_SALT = 0x5c1e_a7d3;
+
+// Appends the task a seed describes, open when it opens by the snapshot at
+// `snapshotTick` (0 as a watch starts; draft.tick + 1 from a hook, the snapshot
+// being built), with the kind's full clock.
+export function addTask(tasks: Task[], seed: TaskSeed, snapshotTick: number): Task {
+  let state: TaskState = "pending";
+
+  if (seed.opensAt <= snapshotTick) {
+    state = "open";
+  }
+
+  const task: Task = {
+    ...seed,
+    id: `task-${tasks.length + 1}`,
+    work: 0,
+    clock: TASK_KINDS[seed.kind].clock,
+    state,
+  };
+
+  tasks.push(task);
+
+  return task;
+}
+
+// Every kind's seed, in registry order.
+export function seedTasks(ship: Ship, source: RngSource): Task[] {
+  const tasks: Task[] = [];
+
+  for (const kind of Object.values(TASK_KINDS)) {
+    if (kind.seed === undefined) {
+      continue;
+    }
+
+    for (const seed of kind.seed(ship, source)) {
+      addTask(tasks, seed, 0);
+    }
+  }
+
+  return tasks;
+}
+
+export function isIncident(task: Pick<Task, "kind">): boolean {
+  return TASK_KINDS[task.kind].clock !== null;
+}
+
+// End watch waits while any incident is pending or open; a task without a
+// clock never holds it.
+export function blocksEndWatch(watch: Watch): boolean {
+  for (const task of watch.tasks) {
+    const isUnresolved = task.state === "pending" || task.state === "open";
+
+    if (isUnresolved && isIncident(task)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+// One tick of every task, in list order, building the snapshot after
+// draft.tick: a pending task opens with its full clock (charged from the next
+// tick); an open one gains 1 work for each living member on their slot in a
+// breathable room, then is done once the work is in, or else loses a tick of
+// clock and escalates at 0. Work counts before the clock, so finishing on the
+// last tick is done. Each hook runs once, then the task's crew are released.
+// Tasks a hook adds wait for the next tick.
+export function runTasks(draft: Watch): void {
+  const snapshotTick = draft.tick + 1;
+  const count = draft.tasks.length;
+
+  for (let index = 0; index < count; index += 1) {
+    const task = draft.tasks[index];
+
+    if (task === undefined) {
+      continue;
+    }
+
+    if (task.state === "pending") {
+      if (task.opensAt <= snapshotTick) {
+        task.state = "open";
+      }
+
+      continue;
+    }
+
+    if (task.state !== "open") {
+      continue;
+    }
+
+    for (const member of draft.crew) {
+      if (member.task === task.id && isAtWork(draft, member)) {
+        task.work += 1;
+      }
+    }
+
+    const kind = TASK_KINDS[task.kind];
+
+    if (task.work >= kind.work) {
+      task.state = "done";
+      kind.done?.(draft, task);
+      releaseTaskCrew(draft, task.id);
+
+      continue;
+    }
+
+    if (task.clock === null) {
+      continue;
+    }
+
+    task.clock -= 1;
+
+    if (task.clock <= 0) {
+      task.clock = 0;
+      task.state = "escalated";
+      kind.escalate?.(draft, task);
+      releaseTaskCrew(draft, task.id);
+    }
+  }
+}
+
+// Earning work this tick: alive, on their slot, in a breathable room. The
+// task panel calls them working on the same rule.
+export function isAtWork(watch: Watch, member: CrewMember): boolean {
+  return member.alive && isOnSlot(member) && isBreathable(watch, member.roomId);
+}
+
+// Standing on their own work slot.
+export function isOnSlot(member: CrewMember): boolean {
+  const slot = member.target;
+
+  if (member.task === null || slot === null) {
+    return false;
+  }
+
+  return member.roomId === slot.roomId && member.x === slot.x && member.y === slot.y;
+}
+
+// The doors a member on a task passes to reach their slot's room through
+// breathable rooms, or undefined while a closed door or a room without air
+// leaves them waiting (their own room without air makes them drop the task).
+// The task panel reads it to tell walking from waiting.
+export function slotRoute(watch: Watch, member: CrewMember): DoorId[] | undefined {
+  if (member.task === null || member.target === null || !isBreathable(watch, member.roomId)) {
+    return undefined;
+  }
+
+  return routesFrom(watch, member.roomId, "routine").get(member.target.roomId);
+}
+
+function releaseTaskCrew(draft: Watch, taskId: TaskId): void {
+  for (const member of draft.crew) {
+    if (member.task === taskId) {
+      releaseCrew(member);
+    }
+  }
+}
+
+// The one rule both the task panel and `issue` use: the task is open, and 1 or
+// more distinct crew, each alive, aboard and not on EVA, allowed by the kind's
+// skill rule and not already on this task. A member on another task moves.
+export function canSendCrew(watch: Watch, taskId: TaskId, crewIds: readonly CrewId[]): boolean {
+  const task = watch.tasks.find((candidate) => candidate.id === taskId);
+
+  if (watch.failure !== null || task === undefined || task.state !== "open") {
+    return false;
+  }
+
+  if (!areDistinctCrew(crewIds)) {
+    return false;
+  }
+
+  const kind = TASK_KINDS[task.kind];
+
+  for (const crewId of crewIds) {
+    const member = watch.crew.find((candidate) => candidate.id === crewId);
+
+    if (member === undefined || !member.alive || member.eva !== null) {
+      return false;
+    }
+
+    if (member.task === taskId || !kind.canWork(member)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+// Each member, in the order given, drops what they were doing (or another
+// task), puts their needs on hold and heads for their own work slot.
+export function sendCrew(draft: Watch, taskId: TaskId, crewIds: readonly CrewId[]): void {
+  const task = draft.tasks.find((candidate) => candidate.id === taskId);
+
+  if (task === undefined) {
+    return;
+  }
+
+  for (const crewId of crewIds) {
+    const member = draft.crew.find((candidate) => candidate.id === crewId);
+
+    if (member === undefined) {
+      continue;
+    }
+
+    releaseCrew(member);
+
+    member.task = taskId;
+    member.activity = "tasked";
+    member.target = { roomId: task.roomId, ...freeSlot(draft, task) };
+  }
+}
+
+// Each member named is on a task.
+export function canRecallCrew(watch: Watch, crewIds: readonly CrewId[]): boolean {
+  if (watch.failure !== null || !areDistinctCrew(crewIds)) {
+    return false;
+  }
+
+  for (const crewId of crewIds) {
+    const member = watch.crew.find((candidate) => candidate.id === crewId);
+
+    if (member === undefined || member.task === null) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+export function recallCrew(draft: Watch, crewIds: readonly CrewId[]): void {
+  for (const member of draft.crew) {
+    if (crewIds.includes(member.id)) {
+      releaseCrew(member);
+    }
+  }
+}
+
+// The one way off a task: back to their own needs, standing where they are.
+// A kind's hook that kills or removes a member on a task calls this for them.
+export function releaseCrew(member: CrewMember): void {
+  member.task = null;
+  member.activity = "idle";
+  member.target = null;
+  member.route = [];
+}
+
+function areDistinctCrew(crewIds: readonly CrewId[]): boolean {
+  return crewIds.length > 0 && new Set(crewIds).size === crewIds.length;
+}
+
+// Work slots: a fixed grid 0.5 tiles apart, 4 by 3 (12 by 1 where the room's
+// floor is a single line, as in the corridor), anchored at the task's spot and
+// shifted to fit inside the room, so every slot is distinct and near the spot.
+const SLOT_SPACING = 0.5;
+const SLOT_COUNT = 12;
+const SLOT_ROWS = 3;
+
+type Spot = { x: number; y: number };
+
+function slotSpot(task: Task, slot: number): Spot {
+  const room = DECK.rooms[task.roomId];
+  const floorDepth = room.height - 2;
+  let rows = 1;
+
+  if (floorDepth >= SLOT_SPACING * (SLOT_ROWS - 1)) {
+    rows = SLOT_ROWS;
+  }
+
+  const columns = SLOT_COUNT / rows;
+  const width = SLOT_SPACING * (columns - 1);
+  const depth = SLOT_SPACING * (rows - 1);
+  const anchor = {
+    x: clamp(task.x - width / 2, room.x + 1, room.x + room.width - 1 - width),
+    y: clamp(task.y - depth / 2, room.y + 1, room.y + room.height - 1 - depth),
+  };
+
+  return {
+    x: anchor.x + SLOT_SPACING * (slot % columns),
+    y: anchor.y + SLOT_SPACING * Math.floor(slot / columns),
+  };
+}
+
+// The lowest slot of the task's grid that no member on any task holds (two
+// tasks at one spot share a grid, so their workers stand apart); once all are
+// held, slots are shared in turn, counting only the workers on this grid, so a
+// send never waits or moves anyone already placed.
+function freeSlot(draft: Watch, task: Task): Spot {
+  const grid = Array.from({ length: SLOT_COUNT }, (_, slot) => slotSpot(task, slot));
+  const onGrid = draft.crew.filter(
+    (member) =>
+      member.task !== null &&
+      member.target?.roomId === task.roomId &&
+      grid.some((spot) => spot.x === member.target?.x && spot.y === member.target.y),
+  );
+  const free = grid.find(
+    (spot) => !onGrid.some((member) => member.target?.x === spot.x && member.target.y === spot.y),
+  );
+
+  return free ?? slotSpot(task, onGrid.length % SLOT_COUNT);
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max);
+}

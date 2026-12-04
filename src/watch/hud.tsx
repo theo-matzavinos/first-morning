@@ -17,6 +17,7 @@ import {
   isOutside,
   isWorking,
   REPAIR_WORK,
+  TASK_KINDS,
   TICKS_PER_SECOND,
   turnsToStar,
   type Bay,
@@ -30,6 +31,7 @@ import {
   type Watch,
 } from "../sim";
 import { EvaPanel, expeditionAnnouncement, hitsAnnounced } from "./eva-panel";
+import { TaskPanel } from "./task-panel";
 import { SPEEDS, type Speed } from "./tick-clock";
 
 export type Phase = "running" | "ended" | "failed";
@@ -62,6 +64,7 @@ const ROOMS = Object.values(DECK.rooms);
 // the breach.
 export function WatchHud(props: HudProps) {
   let titleHeading: HTMLHeadingElement | undefined;
+  let endButton: HTMLButtonElement | undefined;
   const isPlayable = () => props.ready && props.phase === "running";
 
   // The screen before (the ray's opening, a turn) unmounts with the button
@@ -130,7 +133,7 @@ export function WatchHud(props: HudProps) {
               <li class={{ "is-dead": !member().alive }}>
                 <span>
                   {member().name} · {member().skill?.kind ?? "no trade"} · {placeLine(member())} ·{" "}
-                  {activityLine(member().alive, member().activity)}
+                  {activityLine(props.watch, member())}
                 </span>
                 {/* The label stays "Pick", so its name matches what is shown;
                       aria-pressed and the "Picked" text carry the state. */}
@@ -243,11 +246,27 @@ export function WatchHud(props: HudProps) {
       <button
         type="button"
         class="hud-end"
+        ref={(element) => (endButton = element)}
         disabled={!isPlayable() || !canEndWatch(props.watch)}
         onClick={() => props.onEndWatch()}
       >
         End watch
       </button>
+
+      {/* Focus that was in a task the watch just closed goes to End watch once
+          it can be pressed, else back to the watch heading. */}
+      <TaskPanel
+        watch={props.watch}
+        playable={isPlayable()}
+        onCommand={props.onCommand}
+        onFocusLost={() => {
+          if (endButton !== undefined && !endButton.disabled) {
+            endButton.focus();
+          } else {
+            titleHeading?.focus();
+          }
+        }}
+      />
 
       {/* An expedition watch puts the sortie and the crew to pick from first, so
           they show without scrolling past the ship's controls. */}
@@ -560,16 +579,24 @@ function moduleState(watch: Watch, bayId: BayId): string {
   return switchState(isOn);
 }
 
-function activityLine(isAlive: boolean, activity: string): string {
-  if (!isAlive) {
+function activityLine(watch: Watch, member: CrewMember): string {
+  if (!member.alive) {
     return "dead";
   }
 
-  if (activity === "eva") {
+  if (member.activity === "eva") {
     return "on EVA";
   }
 
-  return activity;
+  if (member.activity === "tasked") {
+    const task = watch.tasks.find((candidate) => candidate.id === member.task);
+
+    if (task !== undefined) {
+      return `on ${TASK_KINDS[task.kind].name}`;
+    }
+  }
+
+  return member.activity;
 }
 
 // Past the airlock nobody is in a room.
