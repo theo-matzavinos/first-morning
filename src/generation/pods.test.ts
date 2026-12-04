@@ -581,3 +581,99 @@ function podsFor(ship: Ship, seed: number): { pods: PodChoices } {
 
   return { pods };
 }
+
+describe("a pod alarm that ran out (src/sim/pod-alarm.ts)", () => {
+  // Run 1 with the watch's alarm run out on pod 2, which turn seed MIXED and
+  // NONE leave holding, and a dormant flag on pod 3, sound (spliced in the
+  // watch after its alarm ran out).
+  function alarmed(): Ship {
+    const ship = opening();
+
+    for (const sleeper of ship.cryo.sleepers) {
+      if (sleeper.id === "sleeper-2" || sleeper.id === "sleeper-3") {
+        sleeper.alarmRanOut = true;
+      }
+    }
+
+    return ship;
+  }
+
+  function flags(ship: Ship): boolean[] {
+    const all: boolean[] = [];
+
+    for (const sleeper of ship.cryo.sleepers) {
+      all.push(sleeper.alarmRanOut);
+    }
+
+    return all;
+  }
+
+  function pass(ship: Ship, seed: number, pods: PodChoices): TurnOutcome {
+    const archive = openingArchive(ship);
+
+    return passGeneration(
+      ship,
+      archive,
+      {
+        curriculum: evenCurriculum(),
+        kept: archive.slice(0, keepCount(archive, ship.bays)),
+        crewTarget: 0,
+        pods,
+      },
+      seed,
+    );
+  }
+
+  test("fails its pod without the roll; a sound pod with the flag doesn't fail", () => {
+    expect(failingPods(alarmed(), NONE)).toEqual(["sleeper-2"]);
+    expect(failingPods(alarmed(), MIXED)).toEqual(["sleeper-1", "sleeper-2", "sleeper-5"]);
+  });
+
+  test("settling clears every flag in the bank it returns and leaves the ship it was given alone", () => {
+    const ship = alarmed();
+
+    for (const pods of [{}, { "sleeper-2": "repair" }, { "sleeper-2": "let-go" }] as PodChoices[]) {
+      const settled = settlePods(ship, NONE, pods, []);
+
+      expect(flags(settled.ship)).not.toContain(true);
+      expect(flags(ship)).toEqual([false, true, true, false, false]);
+    }
+
+    // Projected before the answer is in, the pod still needs one.
+    settlePods(ship, NONE, {}, []);
+
+    expect(failingPods(ship, NONE)).toEqual(["sleeper-2"]);
+    expect(podChoicesRefusal(ship, NONE, {}, [])).toBe("pod 2 is failing and needs an answer");
+  });
+
+  test("the turn refuses Pass without its answer, reports it once, and hands on no flag", () => {
+    expect(() => pass(alarmed(), NONE, {})).toThrow("pod 2 is failing and needs an answer");
+
+    for (const choice of ["wake", "repair", "let-go"] as const) {
+      const outcome = pass(alarmed(), NONE, { "sleeper-2": choice });
+
+      expect(outcome.pods.map((pod) => [pod.sleeper.id, pod.choice])).toEqual([
+        ["sleeper-2", choice],
+      ]);
+      expect(flags(outcome.ship)).not.toContain(true);
+      // The next turn rolls as if no alarm had run out.
+      expect(failingPods(outcome.ship, NONE)).toEqual([]);
+    }
+  });
+
+  test("on the approach the same", () => {
+    const ship = alarmed();
+
+    ship.distance = COAST_DISTANCE;
+
+    expect(() => pass(ship, NONE, {})).toThrow("pod 2 is failing and needs an answer");
+
+    const outcome = pass(ship, NONE, { "sleeper-2": "repair" });
+
+    expect(outcome.birthStop).toBe("approach");
+    expect(outcome.pods.map((pod) => [pod.sleeper.id, pod.choice])).toEqual([
+      ["sleeper-2", "repair"],
+    ]);
+    expect(flags(outcome.ship)).not.toContain(true);
+  });
+});

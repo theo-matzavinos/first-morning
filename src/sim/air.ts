@@ -1,5 +1,6 @@
 import { isBreachActive } from "./breach";
 import { DECK, DOOR_IDS, ROOM_IDS, roomArea, type RoomId } from "./deck";
+import { isRoomShorted } from "./fault";
 import { isRoomPowered } from "./power";
 import type { Watch } from "./watch";
 
@@ -30,9 +31,15 @@ export function runAir(draft: Watch, seconds: number): void {
   const isBreachVenting = isBreachActive(draft);
 
   // The breached room loses its own air to space until patched, doors or not,
-  // and never gets life support, so a sealed breach stays airless.
-  if (isBreachVenting && breachRoomId !== null) {
-    draft.rooms[breachRoomId].air *= VENT_KEPT_PER_SECOND ** seconds;
+  // and never gets life support, so a sealed breach stays airless. A room a
+  // fault shorted (fault.ts) vents the same way for the rest of the watch; a
+  // room with both vents once.
+  for (const roomId of ROOM_IDS) {
+    const isBreached = isBreachVenting && roomId === breachRoomId;
+
+    if (isBreached || isRoomShorted(draft, roomId)) {
+      draft.rooms[roomId].air *= VENT_KEPT_PER_SECOND ** seconds;
+    }
   }
 
   for (const doorId of DOOR_IDS) {

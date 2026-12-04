@@ -181,8 +181,8 @@ export type DeckScene = {
 // `target` is the watch's kind, read once: null for a breach watch, which is
 // drawn exactly as before expeditions; a target for an expedition watch, which
 // opens the airlock and draws the target, the EVA team and their cover.
-// `cryo` is the bank the watch started with; a watch never changes it, so the
-// vault is drawn once.
+// `cryo` is the bank the watch started with; a watch changes nothing the vault
+// draws (a pod alarm only flags a sleeper), so the vault is drawn once.
 export function createDeckScene(
   app: Application,
   handlers: { onCommand: (command: Command) => void },

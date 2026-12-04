@@ -88,8 +88,9 @@ export type Watch = {
   recoveredRecord: boolean;
   // Copied from the Ship and handed back unchanged: a watch covers no distance.
   distance: number;
-  // Copied from the Ship and handed back unchanged: the deck draws the vault
-  // from it, and only a generation turn wakes or thaws.
+  // Copied from the Ship and handed back: the deck draws the vault from it,
+  // and only a generation turn wakes or thaws. A pod alarm that runs out sets
+  // its sleeper's alarmRanOut (pod-alarm.ts), which the vault doesn't draw.
   cryo: CryoBank;
   // Copied from the Ship and handed back unchanged: only births move it.
   genePool: number;

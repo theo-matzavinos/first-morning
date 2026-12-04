@@ -1,6 +1,6 @@
 # Failing pods force a choice: wake, repair for fuel, or let go
 
-The ray damages three of the cryo bank's five pods (`RAY.damagedPods`, `Sleeper.pod`, src/sim/ray.ts), from a stream of their own, so no other opening roll moves. In every generation turn, the approach included, each damaged pod still holding its sleeper fails with a 1 in 2 chance (`failingPods`, src/generation/pods.ts). Each pod rolls from its own salt off the turn seed, so one pod's answer never moves another's roll. A failing pod needs one explicit answer before the years can pass (`TurnChoices.pods`), and nothing is picked by default:
+The ray damages three of the cryo bank's five pods (`RAY.damagedPods`, `Sleeper.pod`, src/sim/ray.ts), from a stream of their own, so no other opening roll moves. In every generation turn, the approach included, each damaged pod still holding its sleeper fails with a 1 in 2 chance (`failingPods`, src/generation/pods.ts), or without its roll when its pod alarm ran out in the watch before (docs/adr/0016). Each pod rolls from its own salt off the turn seed, so one pod's answer never moves another's roll. A failing pod needs one explicit answer before the years can pass (`TurnChoices.pods`), and nothing is picked by default:
 
 - **Wake them now.** The sleeper joins the wakes and goes through `wakeSleepers` with them, so they wake earthborn and unintegrated (docs/adr/0009), and the wake needs a place in life support like any other.
 - **Repair the pod.** It costs 300 fuel, paid as the turn starts, before the expedition, the drive's burn and the years (docs/adr/0010). The pod is sound for the rest of the voyage.
@@ -28,5 +28,5 @@ P8 may retune the numbers by play.
 
 - A pod fails on turn 1 in most runs (83–89% in the prototypes), and three can fail at once with only two places free, so the opening turn often forces a hard choice.
 - Paying three repairs can drop a careful run from a clean to a rough landing. The fuel is the price, and P4's burns compete for it.
-- Which pods failed is an outcome (`TurnOutcome.pods`), not ship state. A watch carries the bank unchanged, `pod` field included.
-- Pod hazards in watches, repairing a damaged pod before it fails, and an epilogue line for sleepers lost to pods are left out.
+- Which pods failed is an outcome (`TurnOutcome.pods`), not ship state. A watch carries the bank unchanged, `pod` field included, except for a pod alarm that ran out: it flags the sleeper, and the next turn fails that pod without its roll (docs/adr/0016).
+- Pod hazards in watches (until the pod alarm, docs/adr/0016), repairing a damaged pod before it fails, and an epilogue line for sleepers lost to pods are left out.

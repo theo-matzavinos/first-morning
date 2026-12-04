@@ -218,10 +218,12 @@ describe("a sickness on the EVA team", () => {
   const PATIENT = SHIP.crew.find((person) => person.skill?.kind !== "medicine")?.id ?? "crew-1";
 
   // The target's watch with one sickness about the patient, open from the
-  // first tick and no other incidents, launched with the patient alone once
+  // first tick and no other incidents (no seeded sickness or fault; the bank
+  // is sound, so no pod alarm), launched with the patient alone once
   // it is in range.
   function launched(target: TargetKind = "comet", seed = 7): Watch {
     vi.spyOn(TASK_KINDS.sickness, "seed").mockReturnValueOnce([]);
+    vi.spyOn(TASK_KINDS.fault, "seed").mockReturnValueOnce([]);
 
     const ship: Ship = { ...SHIP, expedition: target };
     const watch = startWatch(ship, seed);

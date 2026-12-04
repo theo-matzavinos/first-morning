@@ -568,6 +568,8 @@ describe("End watch", () => {
 describe("with sickness", () => {
   test("seeded together, a patient who is the lone quarreller dies before the spread looks for one", () => {
     vi.restoreAllMocks();
+    // Both W5 seeders real; no fault (fault.ts) pending to hold End watch.
+    vi.spyOn(TASK_KINDS.fault, "seed").mockReturnValue([]);
 
     const ship = quarrelShip([KOFI]);
     const seed = Array.from({ length: 5_000 }, (_, index) => index + 1).find((candidate) => {

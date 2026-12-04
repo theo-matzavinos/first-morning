@@ -12,14 +12,18 @@ import {
   canCoverTeam,
   canEndWatch,
   canLaunchEva,
+  canSendCrew,
   createShip,
   EXPEDITION_FUEL_COST,
   doorsOf,
   endWatch,
+  isOutside,
   issue,
   startWatch,
   step,
   TASK_KINDS,
+  type CrewId,
+  type CrewMember,
   type Failure,
   type Ship,
   RAY,
@@ -74,6 +78,16 @@ function sealAndPlay(screen: WatchScreen): Watch {
   return stepUntil(watch, canEndWatch);
 }
 
+function memberOf(watch: Watch, id: CrewId): CrewMember {
+  const member = watch.crew.find((candidate) => candidate.id === id);
+
+  if (member === undefined) {
+    throw new Error(`no ${id} aboard`);
+  }
+
+  return member;
+}
+
 // afterTurn for a turn before the last, which always starts the next watch.
 function nextWatch(turn: TurnScreen, next: { ship: Ship; archive: Archive }): WatchScreen {
   const screen = afterTurn(turn, next);
@@ -119,9 +133,14 @@ function keepFirst(turn: TurnScreen): TurnChoices {
   };
 }
 
-// Steps, answering incidents before each tick, until `isDone`; a watch that
-// fails or runs 10 000 ticks first fails the test with what happened.
-function stepUntil(watch: Watch, isDone: (current: Watch) => boolean): Watch {
+// Steps, answering incidents before each tick (`respond`, respondToIncidents
+// unless a test leaves them), until `isDone`; a watch that fails or runs
+// 10 000 ticks first fails the test with what happened.
+function stepUntil(
+  watch: Watch,
+  isDone: (current: Watch) => boolean,
+  respond: (current: Watch) => Watch = respondToIncidents,
+): Watch {
   let current = watch;
 
   for (let count = 0; ; count += 1) {
@@ -137,7 +156,7 @@ function stepUntil(watch: Watch, isDone: (current: Watch) => boolean): Watch {
       throw new Error(`still not done after 10 000 ticks, at tick ${current.tick}`);
     }
 
-    current = step(respondToIncidents(current));
+    current = step(respond(current));
   }
 }
 
@@ -203,6 +222,132 @@ describe("the full loop with an expedition", () => {
 
     expect(refitted.ship.resources.feedstock).toBe(turn2.ship.resources.feedstock - 30);
     expect(refitted.refits[0]).toMatchObject({ bayId: "bay-1", module: "archive-vault" });
+  });
+
+  test("a fault that opens while the only engineer is out waits for them to land the haul", () => {
+    // Run 5's opening crew has no engineer; the first becomes the only one.
+    // Watch seed 2008 on this debris-field watch opens its one fault, in the
+    // galley, while that engineer is outside.
+    const opening = firstWatch(5);
+    const [first, ...rest] = opening.ship.crew;
+
+    if (first === undefined) {
+      throw new Error("expected an opening crew");
+    }
+
+    const engineer = { ...first, skill: { kind: "engineering" as const, level: 1 } };
+    const screen: WatchScreen = {
+      ...opening,
+      number: 2,
+      seed: 2008,
+      ship: { ...opening.ship, expedition: "debris-field", crew: [engineer, ...rest] },
+    };
+    const team = [engineer.id];
+    let watch = startWatch(screen.ship, screen.seed);
+    const fault = watch.tasks.find((task) => task.kind === "fault" && task.roomId === "galley");
+
+    if (fault === undefined) {
+      throw new Error("expected a fault in the galley");
+    }
+
+    const faultIn = (current: Watch) => current.tasks.find((task) => task.id === fault.id);
+
+    watch = stepUntil(watch, (current) => canLaunchEva(current, team));
+    watch = issue(watch, { type: "launchEva", crewIds: team });
+    watch = stepUntil(watch, (current) => current.tick === fault.opensAt);
+
+    const outside = memberOf(watch, engineer.id);
+
+    expect(faultIn(watch)?.state).toBe("open");
+    expect(isOutside(outside)).toBe(true);
+    expect(canSendCrew(watch, fault.id, team)).toBe(false);
+    expect(memberOf(respondToIncidents(watch), engineer.id).task).toBeNull();
+
+    const haul = outside.eva?.carried.feedstock ?? 0;
+
+    expect(haul).toBeGreaterThan(0);
+
+    watch = issue(watch, { type: "recall" });
+
+    const landed = stepUntil(watch, (current) => memberOf(current, engineer.id).eva === null);
+
+    expect(landed.expedition?.returned).toEqual(team);
+    expect(landed.expedition?.landed.feedstock).toBe(haul);
+    expect(faultIn(landed)).toMatchObject({ state: "open", work: 0 });
+    expect(canEndWatch(landed)).toBe(false);
+    expect(memberOf(respondToIncidents(landed), engineer.id).task).toBe(fault.id);
+
+    const repaired = stepUntil(landed, canEndWatch);
+
+    expect(faultIn(repaired)?.state).toBe("done");
+
+    const turn = afterWatch(screen, endWatch(repaired));
+
+    expect(turn.ship.resources.feedstock).toBe(screen.ship.resources.feedstock + haul);
+  });
+});
+
+describe("a pod alarm in the voyage", () => {
+  // Run 2's first watch alarms on pod 3, whose own roll holds in turn 1: only
+  // the alarm can fail it. Plays the watch like sealAndEnd, answering the
+  // incidents or leaving them all.
+  function playRun2(respond: (current: Watch) => Watch): { watch: Watch; turn: TurnScreen } {
+    const screen = firstWatch(2);
+    let watch = stepUntil(
+      startWatch(screen.ship, screen.seed),
+      (current) => current.tick >= breachOf(current).startTick,
+      respond,
+    );
+
+    for (const door of doorsOf(breachOf(watch).roomId)) {
+      if (watch.doors[door.id].open) {
+        watch = issue(watch, { type: "toggleDoor", doorId: door.id });
+      }
+    }
+
+    watch = stepUntil(watch, canEndWatch, respond);
+
+    return { watch, turn: afterWatch(screen, endWatch(watch)) };
+  }
+
+  function alarmOf(watch: Watch) {
+    return watch.tasks.find((task) => task.kind === "pod-alarm");
+  }
+
+  function pass(turn: TurnScreen, pods: PodChoices) {
+    return passGeneration(turn.ship, turn.archive, { ...keepFirst(turn), pods }, turn.seed);
+  }
+
+  test("left to run out, it fails its pod next turn though the pod's roll holds", () => {
+    const opening = firstWatch(2);
+
+    expect(alarmOf(startWatch(opening.ship, opening.seed))?.subject).toBe("sleeper-3");
+    expect(failingPods(opening.ship, turnSeed(2, 1))).toEqual([]);
+
+    const { watch, turn } = playRun2((current) => current);
+
+    expect(alarmOf(watch)?.state).toBe("escalated");
+    expect(failingPods(turn.ship, turn.seed)).toEqual(["sleeper-3"]);
+    expect(() => pass(turn, {})).toThrow("pod 3 is failing and needs an answer");
+
+    const outcome = pass(turn, { "sleeper-3": "repair" });
+
+    expect(outcome.pods.map((pod) => [pod.sleeper.id, pod.choice])).toEqual([
+      ["sleeper-3", "repair"],
+    ]);
+    expect(outcome.ship.cryo.sleepers.some((sleeper) => sleeper.alarmRanOut)).toBe(false);
+  });
+
+  test("steadied by the crew, the pod only rolls as usual", () => {
+    const { watch, turn } = playRun2(respondToIncidents);
+
+    expect(alarmOf(watch)?.state).toBe("done");
+    // Still damaged: the pod keeps its 1-in-2 risk, which turn 1's roll spares.
+    expect(turn.ship.cryo.sleepers.find((sleeper) => sleeper.id === "sleeper-3")?.pod).toBe(
+      "damaged",
+    );
+    expect(failingPods(turn.ship, turn.seed)).toEqual([]);
+    expect(pass(turn, {}).pods).toEqual([]);
   });
 });
 
@@ -429,9 +574,12 @@ describe("the voyage", () => {
 
   test("a short last leg: 0.5 ly from watch 6 is two played turns, and the year follows the turn", () => {
     // About distance and the epilogue's year. Seed 5's watch 6 seals all five
-    // crew in the breached galley, and a sickness still to open would hold
-    // End watch until they suffocate (W3 owns that), so no incidents here.
+    // crew in the breached galley, and an incident still to open (a sickness,
+    // a fault or a pod alarm) would hold End watch until they suffocate (W3
+    // owns that), so no incidents here.
     vi.spyOn(TASK_KINDS.sickness, "seed").mockReturnValue([]);
+    vi.spyOn(TASK_KINDS.fault, "seed").mockReturnValue([]);
+    vi.spyOn(TASK_KINDS["pod-alarm"], "seed").mockReturnValue([]);
 
     const fresh = firstWatch(5);
     let screen: Screen = {

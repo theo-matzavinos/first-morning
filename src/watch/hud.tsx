@@ -7,13 +7,16 @@ import {
   canDispatchDrone,
   canEndWatch,
   canSwitchModule,
-  canSwitchRoom,
+  canToggleRoomPower,
   DECK,
+  formatAlarmedPods,
   formatCryoBank,
   formatDamagedPods,
   formatDistance,
   isModulePowered,
   isOutside,
+  isRoomShorted,
+  isRoomTripped,
   isWorking,
   REPAIR_WORK,
   TASK_KINDS,
@@ -25,7 +28,6 @@ import {
   type CrewId,
   type CrewMember,
   type Drone,
-  type RoomCondition,
   type RoomId,
   type Watch,
 } from "../sim";
@@ -95,9 +97,9 @@ export function WatchHud(props: HudProps) {
     });
   }
 
-  // An aria-disabled button still fires; only a switch the room has is sent.
+  // An aria-disabled button still fires; only a switch that flips is sent.
   function toggleRoomPower(roomId: RoomId): void {
-    if (canSwitchRoom(props.watch, roomId)) {
+    if (canToggleRoomPower(props.watch, roomId)) {
       props.onCommand({ type: "toggleRoomPower", roomId });
     }
   }
@@ -211,6 +213,7 @@ export function WatchHud(props: HudProps) {
       <p class="hud-line">
         Cryo {formatCryoBank(props.watch.cryo)}
         <Show when={formatDamagedPods(props.watch.cryo)}>{(damaged) => <> · {damaged()}</>}</Show>
+        <Show when={formatAlarmedPods(props.watch.cryo)}>{(alarmed) => <> · {alarmed()}</>}</Show>
       </p>
       <Show when={props.watch.breach !== null}>
         <p class="hud-line">
@@ -320,27 +323,23 @@ export function WatchHud(props: HudProps) {
           )}
         </For>
         {ROOMS.map((room) => {
-          // Out of order: still a tab stop (aria-disabled, not disabled) so a
-          // keyboard user hears why it won't switch; issue refuses it anyway.
-          const hasSwitch = () => canSwitchRoom(props.watch, room.id);
+          // Out of order or tripped by a fault: still a tab stop
+          // (aria-disabled, not disabled) so a keyboard user hears why it won't
+          // switch; issue refuses it anyway.
+          const canToggle = () => canToggleRoomPower(props.watch, room.id);
 
           return (
             <button
               type="button"
-              aria-pressed={roomPressed(hasSwitch(), props.watch.rooms[room.id].powered)}
+              aria-pressed={roomPressed(canToggle(), props.watch.rooms[room.id].powered)}
               aria-labelledby={`power-${room.id}`}
               aria-describedby={`power-${room.id}-state`}
-              aria-disabled={ariaDisabled(!hasSwitch())}
+              aria-disabled={ariaDisabled(!canToggle())}
               disabled={!isPlayable()}
               onClick={() => toggleRoomPower(room.id)}
             >
               <span id={`power-${room.id}`}>{title(room.id)} power</span>
-              <span id={`power-${room.id}-state`}>
-                {roomSwitchState(
-                  props.watch.roomCondition[room.id],
-                  props.watch.rooms[room.id].powered,
-                )}
-              </span>
+              <span id={`power-${room.id}-state`}>{roomSwitchState(props.watch, room.id)}</span>
             </button>
           );
         })}
@@ -532,8 +531,11 @@ function ariaDisabled(isDisabled: boolean): "true" | undefined {
   return undefined;
 }
 
-// An online room's switch position, or why an out-of-order room has none.
-function roomSwitchState(condition: RoomCondition, isOn: boolean): string {
+// An online room's switch position, or why it won't switch: out of order, or
+// tripped by a fault.
+export function roomSwitchState(watch: Watch, roomId: RoomId): string {
+  const condition = watch.roomCondition[roomId];
+
   if (condition.status === "offline") {
     return "Offline · repair in a generation turn";
   }
@@ -542,7 +544,15 @@ function roomSwitchState(condition: RoomCondition, isOn: boolean): string {
     return `Repairing · ${repairShare(condition.progress)}`;
   }
 
-  return switchState(isOn);
+  if (isRoomShorted(watch, roomId)) {
+    return "Shorted · venting";
+  }
+
+  if (isRoomTripped(watch, roomId)) {
+    return "Tripped · needs an engineer";
+  }
+
+  return switchState(watch.rooms[roomId].powered);
 }
 
 function repairShare(progress: number): string {

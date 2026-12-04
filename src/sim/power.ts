@@ -1,16 +1,18 @@
 import { DECK, ROOM_IDS, type RoomId } from "./deck";
+import { isRoomTripped } from "./fault";
 import { MODULES, poweredModules, runModule } from "./modules";
 import type { Watch } from "./watch";
 
 // The reactor burns fuel for whatever the powered rooms and modules draw. With
-// no fuel, nothing is powered, so life support stops everywhere.
+// no fuel, nothing is powered, so life support stops everywhere. A room a fault
+// has tripped (fault.ts) is unpowered whatever its switch says.
 
 const FUEL_PER_DRAW_SECOND = 0.08;
 const HYDROPONICS_WATER_PER_SECOND = 0.05;
 const FOOD_PER_WATER = 1;
 
 export function isRoomPowered(watch: Watch, roomId: RoomId): boolean {
-  return watch.rooms[roomId].powered && watch.resources.fuel > 0;
+  return watch.rooms[roomId].powered && watch.resources.fuel > 0 && !isRoomTripped(watch, roomId);
 }
 
 export function powerDraw(watch: Watch): number {

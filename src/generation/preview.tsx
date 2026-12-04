@@ -8,11 +8,13 @@ import {
   COAST_DISTANCE,
   createShip,
   GENE_POOL_MAX,
+  ROOM_IDS,
   STARTING_EMBRYOS,
   decelerationCheck,
   doorsOf,
   endWatch,
   isIncident,
+  isRoomShorted,
   issue,
   startWatch,
   step,
@@ -38,8 +40,7 @@ import { GenerationTurn, openingArchive, type Archive } from ".";
 // ?navigation brings navigation back and ?drive the drive, as repairs and
 // restores on earlier turns would, so each brings what it needs in a run:
 // navigation the archive room, the drive navigation and the archive room.
-// Seed 14's first turn has three failing pods, two places in life support and
-// a target in range.
+// Seed 14's first turn has three failing pods and a target in range.
 
 type Turn = { number: number; ship: Ship; archive: Archive; seed: number };
 
@@ -164,7 +165,8 @@ function playWatch(ship: Ship, seed: number): Ship | Failure {
 
 // In task order, each open incident in a breathable room that nobody is on
 // gets every free member its kind accepts; one without air is left to run out.
-// The tests' respondToIncidents (src/sim/testing.ts) plays the same way.
+// A shorted room is sealed once it is empty. The tests' respondToIncidents
+// (src/sim/testing.ts) plays the same way.
 function answerIncidents(watch: Watch): Watch {
   let current = watch;
 
@@ -189,6 +191,22 @@ function answerIncidents(watch: Watch): Watch {
 
     if (crewIds.length > 0) {
       current = issue(current, { type: "sendCrew", taskId: task.id, crewIds });
+    }
+  }
+
+  // A shorted room (fault.ts) vents for the rest of the watch: once nobody
+  // alive is inside, close its doors so the deck keeps its air.
+  for (const roomId of ROOM_IDS) {
+    const isOccupied = current.crew.some((member) => member.alive && member.roomId === roomId);
+
+    if (!isRoomShorted(current, roomId) || isOccupied) {
+      continue;
+    }
+
+    for (const door of doorsOf(roomId)) {
+      if (current.doors[door.id].open) {
+        current = issue(current, { type: "toggleDoor", doorId: door.id });
+      }
     }
   }
 

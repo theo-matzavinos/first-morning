@@ -1,4 +1,5 @@
 import { eachRoom, type RoomId } from "./deck";
+import { isRoomTripped } from "./fault";
 import type { Watch } from "./watch";
 
 // The damage a room and a ship system can carry. The ray (ray.ts) leaves some
@@ -50,4 +51,10 @@ export function onlineRooms(): Record<RoomId, RoomCondition> {
 // An online room has a power switch; an offline or repairing one stays off.
 export function canSwitchRoom(watch: Watch, roomId: RoomId): boolean {
   return isOnline(watch.roomCondition[roomId]);
+}
+
+// The switch flips: the room has one, and no fault holds it tripped (fault.ts).
+// The power button and `issue` share it.
+export function canToggleRoomPower(watch: Watch, roomId: RoomId): boolean {
+  return canSwitchRoom(watch, roomId) && !isRoomTripped(watch, roomId);
 }
