@@ -231,9 +231,9 @@ describe("the drive's burn", () => {
   test("charges the expedition, then the burn's full price, then the years", () => {
     expect(turnFuel(underWay(6_100), "comet", "push")).toEqual({
       expedition: 500,
-      drive: 1_000,
+      drive: 900,
       years: 440,
-      after: 4_160,
+      after: 4_260,
     });
     expect(turnFuel(underWay(6_100), null, "cruise")).toEqual({
       expedition: 0,
@@ -264,23 +264,25 @@ describe("the drive's burn", () => {
     expect(burnRefusal(underWay(6_100, { distance: 4 }), "push", null)).toBe(
       "the ship is turning to brake",
     );
-    expect(burnRefusal(underWay(999), "push", null)).toBe("needs 1000 fuel");
-    expect(burnRefusal(underWay(1_000), "push", null)).toBeNull();
+    expect(burnRefusal(underWay(899), "push", null)).toBe("needs 900 fuel");
     expect(burnRefusal(underWay(299), "cruise", null)).toBe("needs 300 fuel");
   });
 
-  test("with a target, the burn is priced against what the expedition leaves: 1499 coasts, 1500 pushes", () => {
-    const seed = seedOffering("comet");
-    const short = underWay(1_499);
-    const exact = underWay(1_500);
+  test("a push is allowed with exactly its 900 fuel", () => {
+    expect(burnRefusal(underWay(900), "push", null)).toBeNull();
+  });
 
-    expect(burnRefusal(short, "push", "comet")).toBe("needs 1000 fuel");
+  test("with a target, the burn is priced against what the expedition leaves: at 1399 the push is refused and the drive coasts", () => {
+    const seed = seedOffering("comet");
+    const short = underWay(1_399);
+
+    expect(burnRefusal(short, "push", "comet")).toBe("needs 900 fuel");
     expect(describeLeft(short, "comet", "push")).toBe(
-      "leaves 559 after the years, below the braking reserve; the drive coasts: the expedition leaves too little for the push",
+      "leaves 459 after the years, below the braking reserve; the drive coasts: the expedition leaves too little for the push",
     );
     expect(() =>
       passGeneration(short, FULL_ARCHIVE, choices({ expedition: "comet", burn: "push" }), seed),
-    ).toThrow("can't push: needs 1000 fuel");
+    ).toThrow("can't push: needs 900 fuel");
 
     const coasted = passGeneration(
       short,
@@ -289,9 +291,14 @@ describe("the drive's burn", () => {
       seed,
     );
 
-    expect(coasted.ship.resources.fuel).toBe(559);
+    expect(coasted.ship.resources.fuel).toBe(459);
     expect(coasted.ship.distance).toBe(28);
     expect(coasted.driveFuel).toBe(0);
+  });
+
+  test("with a target, the burn is priced against what the expedition leaves: at 1400 the push goes", () => {
+    const seed = seedOffering("comet");
+    const exact = underWay(1_400);
 
     expect(burnRefusal(exact, "push", "comet")).toBeNull();
     expect(describeLeft(exact, "comet", "push")).toBe(
@@ -305,7 +312,7 @@ describe("the drive's burn", () => {
       seed,
     );
 
-    expect(pushed.driveFuel).toBe(1_000);
+    expect(pushed.driveFuel).toBe(900);
     expect(pushed.yearsBurned).toBe(0);
     expect(pushed.ship.resources.fuel).toBe(0);
     expect(pushed.ship.distance).toBe(22);
