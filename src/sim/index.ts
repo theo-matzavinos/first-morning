@@ -99,6 +99,24 @@ export {
 } from "./ship";
 export { step, TICKS_PER_SECOND } from "./step";
 export {
+  addTask,
+  blocksEndWatch,
+  canRecallCrew,
+  canSendCrew,
+  isAtWork,
+  isIncident,
+  isOnSlot,
+  releaseCrew,
+  slotRoute,
+  TASK_KINDS,
+  type Task,
+  type TaskId,
+  type TaskKind,
+  type TaskKindSpec,
+  type TaskSeed,
+  type TaskState,
+} from "./tasks";
+export {
   BRAKING_RESERVE,
   BURN_KINDS,
   BURNS,

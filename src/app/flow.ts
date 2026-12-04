@@ -106,6 +106,13 @@ export function parseFeedstock(search: string): number | undefined {
   return feedstock;
 }
 
+// Whether `?drill` is present, with or without a value: a dev lever that adds
+// a test drill (docs/adr/0013) to every watch, to try tasks before real
+// incident kinds exist; the app reads it only under `pnpm dev`.
+export function parseDrill(search: string): boolean {
+  return new URLSearchParams(search).has("drill");
+}
+
 // Every run opens after the ray (src/sim/ray.ts). `feedstock`, when given,
 // replaces the salvage the ray leaves.
 export function startRun(seed: number, { feedstock }: { feedstock?: number } = {}): RayScreen {

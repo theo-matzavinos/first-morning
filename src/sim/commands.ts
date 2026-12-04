@@ -6,6 +6,7 @@ import { canLaunchEva, canRecall, launchEva, recallTeam } from "./eva";
 import { canSwitchModule } from "./modules";
 import { canSwitchRoom } from "./rooms";
 import type { CrewId } from "./ship";
+import { canRecallCrew, canSendCrew, recallCrew, sendCrew, type TaskId } from "./tasks";
 import type { Watch } from "./watch";
 
 export type Command =
@@ -21,7 +22,11 @@ export type Command =
   // The first docked drone heads out to take the next hazard for the team.
   | { type: "coverTeam" }
   // Everyone on EVA turns back: once a watch.
-  | { type: "recall" };
+  | { type: "recall" }
+  // The crew named, in order, leave what they are doing for an open task.
+  | { type: "sendCrew"; taskId: TaskId; crewIds: readonly CrewId[] }
+  // The crew named leave their tasks and go back to their own needs.
+  | { type: "recallCrew"; crewIds: readonly CrewId[] };
 
 // Applies a player's command at once, without time passing, so it works while
 // paused too. A command that can't apply returns the same watch.
@@ -51,6 +56,14 @@ export function issue(watch: Watch, command: Command): Watch {
   }
 
   if (command.type === "recall" && !canRecall(watch)) {
+    return watch;
+  }
+
+  if (command.type === "sendCrew" && !canSendCrew(watch, command.taskId, command.crewIds)) {
+    return watch;
+  }
+
+  if (command.type === "recallCrew" && !canRecallCrew(watch, command.crewIds)) {
     return watch;
   }
 
@@ -93,6 +106,16 @@ export function issue(watch: Watch, command: Command): Watch {
     }
     case "recall": {
       recallTeam(draft);
+
+      break;
+    }
+    case "sendCrew": {
+      sendCrew(draft, command.taskId, command.crewIds);
+
+      break;
+    }
+    case "recallCrew": {
+      recallCrew(draft, command.crewIds);
 
       break;
     }

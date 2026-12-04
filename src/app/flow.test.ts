@@ -28,6 +28,7 @@ import {
   afterFail,
   afterTurn,
   afterWatch,
+  parseDrill,
   parseFeedstock,
   parseRunSeed,
   afterTheRayScreen,
@@ -611,5 +612,18 @@ describe("parseFeedstock", () => {
 
   test("leaves the seed alone", () => {
     expect(parseRunSeed("?seed=5&feedstock=40")).toBe(5);
+  });
+});
+
+describe("parseDrill", () => {
+  test.each<[string, boolean]>([
+    ["", false],
+    ["?seed=1", false],
+    ["?drill", true],
+    ["?drill=", true],
+    ["?seed=1&drill", true],
+    ["?drills", false],
+  ])("%s -> %s", (search, expected) => {
+    expect(parseDrill(search)).toBe(expected);
   });
 });

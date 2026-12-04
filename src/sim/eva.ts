@@ -12,7 +12,7 @@ import {
 } from "./expedition";
 import { nextFloat, pick } from "./rng";
 import type { CrewId } from "./ship";
-import { TICKS_PER_SECOND } from "./step";
+import { TICKS_PER_SECOND } from "./ticks";
 import type { CrewMember, Watch } from "./watch";
 
 // EVA: the team leaves through the airlock, crosses to the target, hauls and
@@ -71,6 +71,8 @@ export function launchEva(draft: Watch, crewIds: readonly CrewId[]): void {
       work: 0,
       carried: { feedstock: 0, water: 0, record: false },
     };
+    // EVA takes them off any task (docs/adr/0013).
+    member.task = null;
     member.activity = "eva";
     member.target = { roomId: "corridor", x: AIRLOCK.x, y: AIRLOCK.y };
     member.route = [];

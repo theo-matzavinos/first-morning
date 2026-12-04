@@ -7,6 +7,7 @@ import {
   afterTheRayScreen,
   afterTurn,
   afterWatch,
+  parseDrill,
   parseFeedstock,
   parseRunSeed,
   startRun,
@@ -20,9 +21,11 @@ import { TheRay } from "./the-ray";
 // then the epilogue; or until the ship goes quiet. `?seed=<integer>` replays a
 // run's start; otherwise, and on every Restart or New run, the run seed is
 // random. Under `pnpm dev`, `?feedstock=<n>` starts every run,
-// Restart and New run included, with that much feedstock.
+// Restart and New run included, with that much feedstock, and `?drill` adds a
+// test drill to every watch.
 export function App() {
   const start = { feedstock: devFeedstock() };
+  const drill = devDrill();
   const [screen, setScreen] = createSignal<Screen>(
     startRun(parseRunSeed(location.search) ?? randomSeed(), start),
   );
@@ -48,6 +51,7 @@ export function App() {
             ship={current.ship}
             seed={current.seed}
             number={current.number}
+            drill={drill}
             onEnd={(ship) => setScreen(afterWatch(current, ship))}
             onFail={(failure) => setScreen(afterFail(current, failure))}
           />
@@ -112,6 +116,15 @@ function devFeedstock(): number | undefined {
   }
 
   return parseFeedstock(location.search);
+}
+
+// Under the dev server only, like devFeedstock.
+function devDrill(): boolean {
+  if (import.meta.hot === undefined) {
+    return false;
+  }
+
+  return parseDrill(location.search);
 }
 
 function randomSeed(): number {

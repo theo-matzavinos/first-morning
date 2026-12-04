@@ -5,6 +5,7 @@ import { routesFrom } from "./pathing";
 import { isRoomPowered } from "./power";
 import { nextFloat, type RngSource } from "./rng";
 import type { SkillKind } from "./ship";
+import { releaseCrew, slotRoute } from "./tasks";
 import type { Activity, CrewMember, Watch } from "./watch";
 
 // Crew act on their own: they flee unbreathable rooms, and otherwise walk to a
@@ -12,7 +13,8 @@ import type { Activity, CrewMember, Watch } from "./watch";
 // around them (doors, power, drones) and picks who goes on EVA.
 //
 // A member sent on EVA walks to the airlock instead; once past it they are
-// outside (eva.ts) and take no part in anything here.
+// outside (eva.ts) and take no part in anything here. A member the player sent
+// to a task (tasks.ts) walks to their work slot with their needs on hold.
 
 type Need = "eat" | "sleep" | "work";
 
@@ -65,6 +67,13 @@ export function runCrew(draft: Watch, seconds: number): void {
       continue;
     }
 
+    if (member.task !== null) {
+      walkToTask(draft, member, seconds);
+      breathe(draft, member);
+
+      continue;
+    }
+
     raiseNeeds(member, seconds);
 
     if (isBreathable(draft, member.roomId)) {
@@ -98,6 +107,29 @@ function walkToAirlock(draft: Watch, member: CrewMember, seconds: number): void 
 
   member.route = route;
   walk(member, AIRLOCK, seconds);
+}
+
+// Needs neither rise nor are met on a task. A room on the way without air or
+// a closed door leaves them waiting where they are; air lost in their own room
+// makes them drop the task and flee. Once on their slot they stand there, and
+// runTasks counts their work.
+function walkToTask(draft: Watch, member: CrewMember, seconds: number): void {
+  if (!isBreathable(draft, member.roomId)) {
+    releaseCrew(member);
+    flee(draft, member, seconds);
+
+    return;
+  }
+
+  const slot = member.target;
+  const route = slotRoute(draft, member);
+
+  if (slot === null || route === undefined) {
+    return;
+  }
+
+  member.route = route;
+  walk(member, slot, seconds);
 }
 
 function raiseNeeds(member: CrewMember, seconds: number): void {
@@ -268,7 +300,7 @@ function breathe(draft: Watch, member: CrewMember): void {
 
   if (member.ticksWithoutAir >= SUFFOCATION_TICKS) {
     member.alive = false;
-    goIdle(member);
+    releaseCrew(member);
   }
 }
 
