@@ -1,5 +1,5 @@
 import type { Bay, BayId } from "./bays";
-import type { ArchiveRecordId } from "./archive-records";
+import type { ArchiveRecordId, Restoring } from "./archive-records";
 import { isBreachResolved } from "./breach";
 import { clone } from "./clone";
 import type { CryoBank } from "./cryo";
@@ -73,7 +73,7 @@ export type Watch = {
   rooms: Record<RoomId, { powered: boolean; air: number }>;
   doors: Record<DoorId, { open: boolean }>;
   resources: Resources;
-  // The Ship's bays, unchanged for the whole watch.
+  // The Ship's bays; only a commission live step changes one (docs/adr/0014).
   bays: Record<BayId, Bay>;
   // Each bay's power switch (toggleModulePower); endWatch hands it back.
   modulePower: Record<BayId, boolean>;
@@ -88,18 +88,27 @@ export type Watch = {
   recoveredRecord: boolean;
   // Copied from the Ship and handed back unchanged: a watch covers no distance.
   distance: number;
-  // Copied from the Ship and handed back: the deck draws the vault from it,
-  // and only a generation turn wakes or thaws. A pod alarm that runs out sets
-  // its sleeper's alarmRanOut (pod-alarm.ts), which the vault doesn't draw.
+  // Copied from the Ship and handed back: the deck draws the vault from it.
+  // Only a generation turn wakes or thaws; a pod splice live step makes a
+  // repaired pod sound (docs/adr/0014), and a pod alarm that runs out sets its
+  // sleeper's alarmRanOut (pod-alarm.ts), which the vault doesn't draw.
   cryo: CryoBank;
   // Copied from the Ship and handed back unchanged: only births move it.
   genePool: number;
-  // Copied from the Ship and handed back unchanged: an offline or repairing
-  // room stays unpowered all watch (rooms.ts); only a generation turn repairs.
+  // Copied from the Ship and handed back: a room that isn't online stays
+  // unpowered (rooms.ts); only a generation turn repairs, and only a commission
+  // live step brings a repaired room online (docs/adr/0014).
   roomCondition: Record<RoomId, RoomCondition>;
-  // Carried for the generation turn; nothing in a watch reads them.
+  // Copied from the Ship and handed back: the sidebar reads navigation; only
+  // live steps change them, commissioning the drive or splicing navigation
+  // back (docs/adr/0014).
   systems: Record<SystemId, SystemCondition>;
+  // Carried for the generation turn; nothing in a watch reads them.
   corrupted: ArchiveRecordId[];
+  // Copied from the Ship and handed back: the restore awaiting its splice. A
+  // record splice live step marks a record spliced, and clears a navigation
+  // restore once navigation works (docs/adr/0014).
+  restoring: Restoring | null;
   failure: Failure | null;
 };
 
@@ -198,6 +207,7 @@ export function startWatch(ship: Ship, seed: number, { drill = false } = {}): Wa
     roomCondition: carried.roomCondition,
     systems: carried.systems,
     corrupted: carried.corrupted,
+    restoring: carried.restoring,
     failure: null,
   };
 
@@ -282,5 +292,6 @@ export function endWatch(watch: Watch): Ship {
     roomCondition: watch.roomCondition,
     systems: watch.systems,
     corrupted: watch.corrupted,
+    restoring: watch.restoring,
   });
 }

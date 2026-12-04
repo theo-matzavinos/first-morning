@@ -1,6 +1,11 @@
 // The watch simulation: pure TypeScript, no DOM, seeded and deterministic.
 
-export { ARCHIVE_RECORDS, type ArchiveRecordId } from "./archive-records";
+export {
+  ARCHIVE_RECORDS,
+  type ArchiveRecordId,
+  type Restore,
+  type Restoring,
+} from "./archive-records";
 export { BAY_IDS, BAYS, eachBay, type Bay, type BayId, type BayLayout } from "./bays";
 export { breachStatus, isBreachResolved, type BreachStatus } from "./breach";
 export { issue, type Command } from "./commands";

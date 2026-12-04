@@ -515,6 +515,9 @@ function baysSentence(ship: Ship, hasCrew: boolean): string {
       built.push(MODULE_PHRASES[bay.module]);
     } else if (bay.status === "refitting") {
       unfinished.push(`${MODULE_PHRASES[bay.module]} ${progressPhrase(bay.progress)}`);
+    } else if (bay.status === "awaiting-commission") {
+      // Finished over the years, never switched on in a watch (docs/adr/0014).
+      unfinished.push(`${MODULE_PHRASES[bay.module]}, built but never commissioned`);
     }
   }
 

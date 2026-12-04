@@ -16,7 +16,6 @@ import {
   type RoomId,
   type Ship,
 } from "../sim";
-import { systemsForTurn, type Restore } from "./archive";
 import { moduleYearsBurn } from "./fuel";
 import {
   buildCapacity,
@@ -30,10 +29,12 @@ import {
   type RefitProgress,
 } from "./refit";
 
-// The work part of the generation turn: the bays, rooms and drive under way,
-// the crew's pace and one optional new job (a module, a room repair or the
-// drive's repair) in the choose phase, and what the crew built in the outcome. The turn screen owns
-// the plan and passes it to passGeneration.
+// The work part of the generation turn: the bays, rooms and drive under way or
+// awaiting commissioning, the crew's pace and one optional new job (a module, a
+// room repair or the drive's repair) in the choose phase, and what the crew
+// built in the outcome. A finished job awaits commissioning by an engineer in
+// the next watch before it works (docs/adr/0014). The turn screen owns the plan
+// and passes it to passGeneration.
 
 export const MODULE_NAMES: Record<ModuleKind, string> = {
   "hydroponics-bay": "hydroponics bay",
@@ -101,21 +102,22 @@ type RefitPanelProps = {
   // On the voyage's last turn no later turn burns fuel for what is built, so
   // a module's price in fuel isn't shown.
   isLastTurn: boolean;
-  // Why the screen dropped the drafted job, or empty (planWithRestore).
-  note: string;
 };
 
 export function RefitPanel(props: RefitPanelProps) {
   const emptyBays: BayId[] = [];
   const offlineRooms: RoomId[] = [];
   const repairing: { roomId: RoomId; progress: number }[] = [];
+  const waitingRooms: RoomId[] = [];
 
-  // Bays, rooms and feedstock are fixed for the turn, so these are read once.
-  // The crew follows the wake choice and navigation the restore choice, so
-  // the pace, the drive's refusal and the systems note read props.ship live.
+  // Bays, rooms, systems and feedstock are fixed for the turn, so these are
+  // read once. The crew follows the wake choice, so the pace and the drive's
+  // refusal read props.ship live.
   const incoming = untrack(() => props.ship);
   const isDriveDamaged = incoming.systems.drive.status === "damaged";
   const driveRepairing = incoming.systems.drive.status === "repairing";
+  const isDriveWaiting = incoming.systems.drive.status === "awaiting-commission";
+  const missed = missedWork(incoming);
 
   for (const bayId of BAY_IDS) {
     if (incoming.bays[bayId].status === "empty") {
@@ -130,6 +132,8 @@ export function RefitPanel(props: RefitPanelProps) {
       offlineRooms.push(roomId);
     } else if (condition.status === "repairing") {
       repairing.push({ roomId, progress: condition.progress });
+    } else if (condition.status === "awaiting-commission") {
+      waitingRooms.push(roomId);
     }
   }
 
@@ -231,17 +235,26 @@ export function RefitPanel(props: RefitPanelProps) {
             </li>
           )}
         </For>
+        <For each={waitingRooms}>
+          {(roomId) => <li>{capitalise(ROOM_NAMES[roomId])}: repaired, awaits commissioning</li>}
+        </For>
         <Show when={driveRepairing}>
           <li>The drive: repair {share(driveProgress(incoming) / DRIVE_REPAIR.work)} done</li>
         </Show>
+        <Show when={isDriveWaiting}>
+          <li>The drive: repaired, awaits commissioning</li>
+        </Show>
       </ul>
+      <For each={missed}>{(line) => <p class="turn-warning">{line}</p>}</For>
       <p id="turn-refit-pace" class="turn-note">
         {describePace(props.ship)}
       </p>
       <Show when={!hasFeedstock}>
         <p class="turn-note">No feedstock yet: expeditions bring it in.</p>
       </Show>
-      <Show when={describeSystems(props.ship)}>{(note) => <p class="turn-note">{note()}</p>}</Show>
+      <Show when={describeSystems(props.ship, props.isLastTurn)}>
+        {(note) => <p class="turn-note">{note()}</p>}
+      </Show>
 
       <div class="turn-refit-choices">
         <fieldset>
@@ -358,9 +371,6 @@ export function RefitPanel(props: RefitPanelProps) {
           </fieldset>
         </Show>
       </div>
-      <p class="turn-note" role="status">
-        {props.note}
-      </p>
       <p class="turn-warning" role="status">
         <Show when={props.plan !== null && !canBuild()}>
           If you let twenty years pass, this job spends its feedstock and waits for an engineer.
@@ -386,11 +396,14 @@ type RefitReportProps = {
   // The next turn is the approach (reachesStar on the outcome ship), which
   // always coasts: a drive repaired now has no turn to burn in.
   nextIsApproach: boolean;
+  // The jobs the last watch left waiting (missedWork on the ship as the turn
+  // began): the years can't commission them, so they still wait.
+  missed: readonly string[];
 };
 
 export function RefitReport(props: RefitReportProps) {
   return (
-    <Show when={props.refits.length > 0}>
+    <Show when={props.refits.length > 0 || props.missed.length > 0}>
       <h2>Work</h2>
       <ul>
         <For each={props.refits}>
@@ -406,6 +419,7 @@ export function RefitReport(props: RefitReportProps) {
             </li>
           )}
         </For>
+        <For each={props.missed}>{(line) => <li>{line}</li>}</For>
       </ul>
     </Show>
   );
@@ -418,6 +432,10 @@ function describeBay(bay: Bay): string {
 
   if (bay.status === "built") {
     return MODULE_NAMES[bay.module];
+  }
+
+  if (bay.status === "awaiting-commission") {
+    return `${MODULE_NAMES[bay.module]}, awaits commissioning`;
   }
 
   return `${MODULE_NAMES[bay.module]}, ${percent(bay.progress)} built`;
@@ -463,12 +481,17 @@ function workAmount(work: number): string {
   return `${work} modules' work`;
 }
 
-// What the ray left of navigation and the drive, with this turn's restore
-// applied, or null once neither is damaged (a repair under way has its own
-// line).
-export function describeSystems(ship: Ship): string | null {
+// What the ray left of navigation and the drive as the turn starts, or null
+// once neither is damaged (a repair under way has its own line).
+export function describeSystems(ship: Ship, isLastTurn = false): string | null {
   const isBlind = !isWorking(ship.systems.navigation);
   const isDriveDamaged = ship.systems.drive.status === "damaged";
+  const isDriveWaiting = ship.systems.drive.status === "awaiting-commission";
+
+  // On the approach no watch follows to splice a restored record.
+  if (isBlind && isLastTurn) {
+    return "Navigation is damaged: no watch follows to splice its record.";
+  }
 
   if (isBlind && isDriveDamaged) {
     return "Navigation and the drive are damaged: the drive's repair needs navigation, whose record the archive can restore.";
@@ -482,7 +505,44 @@ export function describeSystems(ship: Ship): string | null {
     return "The drive is damaged: the ship can only coast until it is repaired.";
   }
 
+  // On the approach no watch follows to commission it.
+  if (isDriveWaiting && isLastTurn) {
+    return "The drive is repaired but awaits commissioning, and no watch follows to commission it: the approach coasts.";
+  }
+
+  if (isDriveWaiting) {
+    return "The drive is repaired but awaits commissioning: the ship can only coast until an engineer commissions it in a watch.";
+  }
+
   return null;
+}
+
+// The jobs the years finished that the last watch's crew left waiting, one line
+// each in bay, room and drive order. A watch never makes work wait, so
+// whatever waits as a turn starts was missed.
+export function missedWork(ship: Ship): string[] {
+  const lines: string[] = [];
+  const missed = "still awaits commissioning: last watch's crew didn't get to it.";
+
+  for (const bayId of BAY_IDS) {
+    const bay = ship.bays[bayId];
+
+    if (bay.status === "awaiting-commission") {
+      lines.push(`The ${MODULE_NAMES[bay.module]} in ${BAY_NUMBERS[bayId]} ${missed}`);
+    }
+  }
+
+  for (const roomId of ROOM_IDS) {
+    if (ship.roomCondition[roomId].status === "awaiting-commission") {
+      lines.push(`${capitalise(ROOM_NAMES[roomId])} ${missed}`);
+    }
+  }
+
+  if (ship.systems.drive.status === "awaiting-commission") {
+    lines.push(`The drive ${missed}`);
+  }
+
+  return lines;
 }
 
 function driveProgress(ship: Ship): number {
@@ -495,30 +555,9 @@ function driveProgress(ship: Ship): number {
   return 0;
 }
 
-// The job the turn keeps when the restore changes, and why it changed: the
-// drive's repair needs navigation, so a drafted repair is dropped when the
-// navigation record leaves the restore. `ship` is the incoming ship; the
-// restore is one restoreRefusal accepts.
-export function planWithRestore(
-  ship: Ship,
-  plan: RefitPlan | null,
-  restore: Restore | null,
-): { plan: RefitPlan | null; note: string } {
-  if (plan === null || !("system" in plan)) {
-    return { plan, note: "" };
-  }
-
-  const staged = { ...ship, systems: systemsForTurn(ship, restore) };
-
-  if (driveRepairRefusal(staged) === null) {
-    return { plan, note: "" };
-  }
-
-  return { plan: null, note: "Unplanned the drive repair: it needs navigation." };
-}
-
 // What the drive's repair gives, shown where it is chosen: cruise and push
-// from the turn after the repair is done, which may take more than this turn.
+// from the turn after the repair is done and an engineer commissions it in the
+// watch between, which may take more than this turn.
 // None on the last turn. While navigation works (the drive needs it anyway),
 // it says when the repair comes too late to gain a turn: the ship coasts
 // through the turns the crew take at their pace as the turn starts, and the
@@ -533,12 +572,8 @@ export function driveRepairNote(ship: Ship, isLastTurn: boolean): string | null 
 
   const capacity = buildCapacity(ship.crew);
 
-  if (!isWorking(ship.systems.navigation)) {
-    return "unlocks cruise and push from the turn after it is repaired";
-  }
-
-  if (capacity === 0) {
-    return "unlocks cruise and push from the turn after it is repaired";
+  if (!isWorking(ship.systems.navigation) || capacity === 0) {
+    return DRIVE_PROMISE;
   }
 
   let repaired = ship;
@@ -561,10 +596,14 @@ export function driveRepairNote(ship: Ship, isLastTurn: boolean): string | null 
     return "too late to arrive sooner: once it is repaired at this crew's pace, no burn reaches the star sooner than coasting";
   }
 
-  return "unlocks cruise and push from the turn after it is repaired";
+  return DRIVE_PROMISE;
 }
 
-// What a repair gives every later turn, shown where it is chosen. None on the
+const DRIVE_PROMISE =
+  "unlocks cruise and push once it is repaired and an engineer commissions it in the watch after";
+
+// What a repair gives every later turn, shown where it is chosen: once it is
+// repaired, an engineer commissions it in the following watch. None on the
 // last turn, since no turn follows.
 export function repairNote(roomId: RoomId, isLastTurn: boolean): string | null {
   if (isLastTurn) {
@@ -572,7 +611,7 @@ export function repairNote(roomId: RoomId, isLastTurn: boolean): string | null {
   }
 
   if (roomId === "archive") {
-    return "lets the archive restore one corrupted record or the navigation record a turn, from the turn after it is repaired";
+    return "lets the archive restore one corrupted record or the navigation record a turn, once repaired and commissioned";
   }
 
   const places = DECK.rooms[roomId].lifeSupport;
@@ -581,7 +620,7 @@ export function repairNote(roomId: RoomId, isLastTurn: boolean): string | null {
     return null;
   }
 
-  return `+${places} life support places, from the turn after it is repaired`;
+  return `+${places} life support places, once repaired and commissioned`;
 }
 
 export function describeProgress(
@@ -594,18 +633,22 @@ export function describeProgress(
   const stall = stalledBecause ?? "there were no engineers aboard when the turn began";
 
   if ("system" in refit) {
-    return describeDriveRepair(refit, capacity, isLastTurn || nextIsApproach, stall);
+    return describeDriveRepair(refit, capacity, isLastTurn, isLastTurn || nextIsApproach, stall);
   }
 
   if ("roomId" in refit) {
-    return describeRepair(refit, refit.roomId, capacity, isLastTurn, stall);
+    return describeRepair(refit, refit.roomId, capacity, isLastTurn, nextIsApproach, stall);
   }
 
   const module = MODULE_NAMES[refit.module];
   const where = BAY_NUMBERS[refit.bayId];
 
+  if (refit.progress >= refit.work && isLastTurn) {
+    return `The crew finished the ${module} in ${where}: it reaches the star awaiting commissioning.`;
+  }
+
   if (refit.progress >= refit.work) {
-    return `The crew finished the ${module} in ${where}.`;
+    return `The crew finished the ${module} in ${where}: it awaits commissioning in the next watch.`;
   }
 
   if (refit.gained > 0) {
@@ -624,6 +667,7 @@ function describeRepair(
   roomId: RoomId,
   capacity: number,
   isLastTurn: boolean,
+  nextIsApproach: boolean,
   stall: string,
 ): string {
   const room = ROOM_NAMES[roomId];
@@ -632,18 +676,23 @@ function describeRepair(
     const places = DECK.rooms[roomId].lifeSupport;
 
     if (isLastTurn) {
-      return `The crew repaired ${room}.`;
+      return `The crew repaired ${room}: it reaches the star awaiting commissioning.`;
+    }
+
+    // The approach refuses a new restore: no watch follows to splice it.
+    if (roomId === "archive" && nextIsApproach) {
+      return "The crew repaired the archive: it awaits commissioning in the next watch, but the approach that follows can't restore anything.";
     }
 
     if (roomId === "archive") {
-      return "The crew repaired the archive: from the next turn it can restore one corrupted record or the navigation record a turn.";
+      return "The crew repaired the archive: once commissioned in the next watch, it can restore one corrupted record or the navigation record a turn.";
     }
 
     if (places > 0) {
-      return `The crew repaired ${room}: +${places} life support places from the next turn.`;
+      return `The crew repaired ${room}: once commissioned in the next watch, +${places} life support places.`;
     }
 
-    return `The crew repaired ${room}.`;
+    return `The crew repaired ${room}: it awaits commissioning in the next watch.`;
   }
 
   if (refit.gained > 0) {
@@ -662,15 +711,20 @@ function describeRepair(
 function describeDriveRepair(
   refit: RefitProgress,
   capacity: number,
+  isLastTurn: boolean,
   cannotBurn: boolean,
   stall: string,
 ): string {
   if (refit.progress >= refit.work) {
-    if (cannotBurn) {
-      return "The crew repaired the drive, but no turn before the star is left to burn: the approach always coasts.";
+    if (isLastTurn) {
+      return "The crew repaired the drive: it reaches the star awaiting commissioning.";
     }
 
-    return "The crew repaired the drive: it can cruise or push from the next turn.";
+    if (cannotBurn) {
+      return "The crew repaired the drive: it awaits commissioning in the next watch, but no turn before the star is left to burn: the approach always coasts.";
+    }
+
+    return "The crew repaired the drive: once commissioned in the next watch, it can cruise or push.";
   }
 
   if (refit.gained > 0) {
@@ -710,7 +764,8 @@ function plural(count: number, one: string, many: string): string {
 }
 
 // What a module changes for every later turn, shown where the refit is chosen:
-// the fuel it adds to the years' burn and the places it adds to life support.
+// the fuel it adds to the years' burn and the places it adds to life support,
+// once it is built and an engineer commissions it in the following watch.
 // None on the last turn, whatever the option's state, since no turn follows;
 // none for a module that does neither.
 export function refitNote(module: ModuleKind, isLastTurn: boolean): string | null {
@@ -730,5 +785,5 @@ export function refitNote(module: ModuleKind, isLastTurn: boolean): string | nul
     return null;
   }
 
-  return `${changes.join(" and ")}, from the turn after it is built`;
+  return `${changes.join(" and ")}, once built and commissioned`;
 }

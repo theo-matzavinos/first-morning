@@ -6,7 +6,7 @@ import {
   type TargetKind,
 } from "../sim";
 import { nextFloat, pick, toSeed, type RngSource } from "../sim/rng";
-import { FULL_ARCHIVE, restoreRefusal, type Archive, type ArchiveRecordId } from "./archive";
+import { FULL_ARCHIVE, type Archive, type ArchiveRecordId } from "./archive";
 
 // Expeditions in the generation turn: which targets the ship can match course
 // with this turn, and the archive record a derelict probe's EVA brought home.
@@ -99,36 +99,41 @@ export function recoverRecord(ship: Ship, archive: Archive, seed: number): Recov
   };
 }
 
-export type TurnArchive = Recovery & {
-  // The corrupted record restored as the turn starts, or null.
+export type TurnStart = Recovery & {
+  // The record spliced in the last watch, joining the archive as the turn
+  // starts, or null.
   restored: ArchiveRecordId | null;
+  // The ship with it admitted: out of `corrupted`, its restore done.
+  ship: Ship;
 };
 
-// The archive a turn holds as it starts: a probe's record (recoverRecord), then
-// the chosen corrupted record restored, both in archive order, so both count
-// toward the turn's keep and can teach if kept. The turn screen and
-// passGeneration make the same call; a restore restoreRefusal refuses throws.
-export function archiveForTurn(
-  ship: Ship,
-  archive: Archive,
-  seed: number,
-  restore: ArchiveRecordId | null = null,
-): TurnArchive {
+// The archive and ship a turn starts from: a probe's record (recoverRecord,
+// from the incoming ship, so a record still being restored is never found),
+// then the record a historian spliced last watch, both in archive order, so
+// both count toward the turn's keep and can teach if kept. A restore still
+// awaiting its splice stays as it is. The turn screen and passGeneration make
+// the same call and read the restore list, its refusal and every check after
+// it from the returned ship (docs/adr/0014).
+export function turnStart(ship: Ship, archive: Archive, seed: number): TurnStart {
   const { archive: probed, recovered } = recoverRecord(ship, archive, seed);
+  const restoring = ship.restoring;
 
-  if (restore === null) {
-    return { archive: probed, recovered, restored: null };
+  // A spliced nav record already brought navigation back in the watch and
+  // ended its restore, so only a record is ever spliced here.
+  if (restoring === null || !restoring.spliced || restoring.record === "navigation") {
+    return { archive: probed, recovered, restored: null, ship };
   }
 
-  const reason = restoreRefusal(ship, restore);
-
-  if (reason !== null) {
-    throw new Error(`can't restore ${restore}: ${reason}`);
-  }
+  const restored = restoring.record;
 
   return {
-    archive: FULL_ARCHIVE.filter((record) => record === restore || probed.includes(record)),
+    archive: FULL_ARCHIVE.filter((record) => record === restored || probed.includes(record)),
     recovered,
-    restored: restore,
+    restored,
+    ship: {
+      ...ship,
+      corrupted: ship.corrupted.filter((record) => record !== restored),
+      restoring: null,
+    },
   };
 }

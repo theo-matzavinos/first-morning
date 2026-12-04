@@ -25,6 +25,7 @@ import {
   POD_FAILURE_ODDS,
   POD_REPAIR_FUEL,
   podNumber,
+  podRepairCost,
   type PodChoice,
   type PodChoices,
 } from "./pods";
@@ -78,8 +79,7 @@ export function CryoPanel(props: CryoPanelProps) {
   const isApproach = () => birthControl(props.ship) === "approach";
   const sources = () =>
     birthSourceLines(props.ship, props.crewTarget, props.ship.crew.length + waking());
-  const hasDamagedPods = () =>
-    props.ship.cryo.sleepers.some((sleeper) => sleeper.pod === "damaged");
+  const hasDamagedPods = () => props.ship.cryo.sleepers.some((sleeper) => sleeper.pod !== "sound");
   const embryoRefusalId = () => {
     if (sources().embryoRefusal === null) {
       return undefined;
@@ -135,9 +135,14 @@ export function CryoPanel(props: CryoPanelProps) {
                           />{" "}
                           Wake <span class="turn-name">{sleeper.name}</span> {sleeper.age} ·{" "}
                           {sleeperSkill(sleeper)}
-                          <Show when={sleeper.pod === "damaged"}>
+                          <Show when={sleeper.pod !== "sound"}>
                             {" "}
-                            · <span class="turn-pod-damaged">{damagedPodNote()}</span>
+                            ·{" "}
+                            <span class="turn-pod-damaged">
+                              {sleeper.pod === "awaiting-splice"
+                                ? awaitingPodNote()
+                                : damagedPodNote()}
+                            </span>
                           </Show>
                         </label>
                       }
@@ -159,7 +164,7 @@ export function CryoPanel(props: CryoPanelProps) {
           </p>
           <p class="turn-note">{lines().sleepers}</p>
           <Show when={hasDamagedPods()}>
-            <p class="turn-note">{damagedPodsNote()}</p>
+            <p class="turn-note">{damagedPodsNote(isApproach())}</p>
           </Show>
         </fieldset>
       </Show>
@@ -240,11 +245,22 @@ export function CryoPanel(props: CryoPanelProps) {
   );
 }
 
-const POD_ANSWERS: readonly { choice: PodChoice; label: string }[] = [
-  { choice: "wake", label: "Wake them now" },
-  { choice: "repair", label: `Repair the pod · ${POD_REPAIR_FUEL} fuel` },
-  { choice: "let-go", label: "Let them go" },
+const POD_ANSWERS: readonly { choice: PodChoice; label: (sleeper: Sleeper) => string }[] = [
+  { choice: "wake", label: () => "Wake them now" },
+  { choice: "repair", label: repairLabel },
+  { choice: "let-go", label: () => "Let them go" },
 ];
+
+// A pod whose repair is paid and only awaits its splice is repaired again free.
+export function repairLabel(sleeper: Pick<Sleeper, "pod">): string {
+  const cost = podRepairCost(sleeper);
+
+  if (cost === 0) {
+    return "Repair the pod · already paid";
+  }
+
+  return `Repair the pod · ${cost} fuel`;
+}
 
 type FailingPodProps = {
   sleeper: Sleeper;
@@ -283,8 +299,9 @@ function FailingPod(props: FailingPodProps) {
         <span class="turn-pod-mark" aria-hidden="true">
           ▲
         </span>{" "}
-        Pod {pod} is failing: <span class="turn-name">{props.sleeper.name}</span>{" "}
-        {props.sleeper.age} · {sleeperSkill(props.sleeper)}
+        Pod {pod} is failing{failingCause(props.sleeper)}:{" "}
+        <span class="turn-name">{props.sleeper.name}</span> {props.sleeper.age} ·{" "}
+        {sleeperSkill(props.sleeper)}
       </legend>
       <For each={POD_ANSWERS}>
         {(answer) => {
@@ -304,7 +321,7 @@ function FailingPod(props: FailingPodProps) {
                   aria-describedby={refusal() === null ? undefined : refusalId}
                   onChange={() => props.onChoose(answer.choice)}
                 />{" "}
-                {answer.label}
+                {answer.label(props.sleeper)}
               </label>
               <Show when={refusal()}>
                 {(reason) => (
@@ -321,18 +338,50 @@ function FailingPod(props: FailingPodProps) {
   );
 }
 
+// Why a failing pod's row says more than "is failing": its repair paid and its
+// splice missed, its alarm ran out last watch (docs/adr/0016), or both.
+export function failingCause(sleeper: Pick<Sleeper, "pod" | "alarmRanOut">): string {
+  const isAwaiting = sleeper.pod === "awaiting-splice";
+
+  if (isAwaiting && sleeper.alarmRanOut) {
+    return " again after its splice was missed and its alarm ran out last watch";
+  }
+
+  if (isAwaiting) {
+    return " again, its splice missed";
+  }
+
+  if (sleeper.alarmRanOut) {
+    return " after its alarm ran out last watch";
+  }
+
+  return "";
+}
+
 function sleeperSkill(sleeper: Sleeper): string {
   return `${sleeper.skill.kind} ${sleeper.skill.level.toFixed(2)}, journeyman`;
 }
 
-// The Cryo note while any pod is damaged: the odds stay stated even when
-// every damaged pod is failing and no row says them.
-export function damagedPodsNote(): string {
-  return `The ray damaged some pods. Each damaged pod has a ${chanceWords(POD_FAILURE_ODDS)} chance to fail every turn, the approach included: then its sleeper wakes now, the pod is repaired for ${POD_REPAIR_FUEL} fuel and is sound for good, or the sleeper is let go.`;
+// The Cryo note while any pod isn't sound: the odds stay stated even when
+// every such pod is failing and no row says them, with the alarm's exception
+// (docs/adr/0016).
+// On the approach no watch follows to splice a pod repaired now.
+export function damagedPodsNote(isApproach = false): string {
+  const failing = `The ray damaged some pods. Each pod damaged, or repaired and awaiting its splice, has a ${chanceWords(POD_FAILURE_ODDS)} chance to fail every turn, the approach included, and fails for certain if its alarm ran out in the last watch: then its sleeper wakes now, the pod is repaired (${POD_REPAIR_FUEL} fuel, or nothing if its repair is already paid), or the sleeper is let go.`;
+
+  if (isApproach) {
+    return `${failing} No watch follows to splice a repaired pod: its sleeper reaches the star in it.`;
+  }
+
+  return `${failing} A repaired pod is sound once an engineer splices it in the next watch; until then it can fail again, and repairing it again costs nothing.`;
 }
 
 export function damagedPodNote(): string {
   return `pod damaged: ${chanceWords(POD_FAILURE_ODDS)} a turn to fail`;
+}
+
+export function awaitingPodNote(): string {
+  return `repair paid, awaits its splice: ${chanceWords(POD_FAILURE_ODDS)} a turn to fail`;
 }
 
 // How many failing pods are answered with a wake.
@@ -367,22 +416,30 @@ export function podAnswerRefusals(
   draft: PodDraft,
 ): PodRefusals {
   let otherWakes = 0;
+  // The other repairs that cost fuel, and what they cost together: a repeat
+  // repair is free, so it takes nothing.
   let otherRepairs = 0;
+  let otherRepairFuel = 0;
+  const failing = new Set(failingPods(ship, seed));
 
   // Read per failing pod, the way settlePods reads the answers.
-  for (const other of failingPods(ship, seed)) {
-    if (other === id) {
+  for (const sleeper of ship.cryo.sleepers) {
+    if (sleeper.id === id || !failing.has(sleeper.id)) {
       continue;
     }
 
-    if (draft.pods[other] === "wake") {
+    if (draft.pods[sleeper.id] === "wake") {
       otherWakes += 1;
     }
 
-    if (draft.pods[other] === "repair") {
+    if (draft.pods[sleeper.id] === "repair" && podRepairCost(sleeper) > 0) {
       otherRepairs += 1;
+      otherRepairFuel += podRepairCost(sleeper);
     }
   }
+
+  const own = ship.cryo.sleepers.find((sleeper) => sleeper.id === id);
+  const cost = own === undefined ? POD_REPAIR_FUEL : podRepairCost(own);
 
   const places = lifeSupportCapacity(ship) - ship.crew.length - draft.wake.length - otherWakes;
   let wake: string | null = null;
@@ -403,9 +460,9 @@ export function podAnswerRefusals(
   }
 
   if (otherRepairs === 1) {
-    takers.push({ name: "the other repair", fuel: POD_REPAIR_FUEL });
+    takers.push({ name: "the other repair", fuel: otherRepairFuel });
   } else if (otherRepairs > 1) {
-    takers.push({ name: "the other repairs", fuel: otherRepairs * POD_REPAIR_FUEL });
+    takers.push({ name: "the other repairs", fuel: otherRepairFuel });
   }
 
   let taken = 0;
@@ -417,7 +474,7 @@ export function podAnswerRefusals(
   const fuel = ship.resources.fuel;
   let repair: string | null = null;
 
-  if (fuel - taken < POD_REPAIR_FUEL) {
+  if (fuel - taken < cost) {
     const held = formatFuel(fuel);
     let detail = `the ship holds ${held}`;
 
@@ -428,7 +485,7 @@ export function podAnswerRefusals(
       detail = `${andList(names)} ${isOne ? "takes" : "take"} ${taken} of ${held}`;
     }
 
-    repair = `Repair needs ${POD_REPAIR_FUEL} fuel; ${detail}.`;
+    repair = `Repair needs ${cost} fuel; ${detail}.`;
   }
 
   return { wake, repair, "let-go": null };
@@ -646,14 +703,26 @@ export function cryoLines(
   const awake = ship.crew.length + waking;
   const sources = [`rooms ${parts.rooms}`];
   const offline: string[] = [];
+  const awaiting: string[] = [];
 
   for (const { room } of parts.offline) {
-    offline.push(room);
+    if (ship.roomCondition[room].status === "awaiting-commission") {
+      awaiting.push(room);
+    } else {
+      offline.push(room);
+    }
   }
 
-  // Rooms out of order give no places until repaired, so say which.
+  // Rooms out of order give no places until repaired, and a repaired one none
+  // until it is commissioned in a watch, so say which.
   if (offline.length > 0) {
     sources.push(`${andList(offline)} offline`);
+  }
+
+  if (awaiting.length > 0) {
+    sources.push(
+      `${andList(awaiting)} ${awaiting.length === 1 ? "awaits" : "await"} commissioning`,
+    );
   }
 
   let counts = `Life support: ${awake} of ${parts.total} places`;
@@ -702,15 +771,26 @@ export function cryoLines(
   };
 }
 
-// The outcome's cryo lines: what became of each failing pod, then who woke
-// and what became of them, before the deaths.
-export function CryoReport(props: { outcome: TurnOutcome }) {
+// The outcome's cryo lines: what became of each failing pod, then each pod
+// whose splice the last watch missed that didn't fail, then who woke and what
+// became of them, before the deaths. `incoming` is the ship as the turn began.
+export function CryoReport(props: { incoming: Ship; outcome: TurnOutcome; isLastTurn?: boolean }) {
+  const missed = () => missedPodLines(props.incoming, props.outcome, props.isLastTurn);
+
   return (
     <>
       <Show when={props.outcome.pods.length > 0}>
         <h2>Failing pods</h2>
         <ul>
-          <For each={podReportLines(props.outcome)}>{(line) => <li>{line}</li>}</For>
+          <For each={podReportLines(props.outcome, props.isLastTurn)}>
+            {(line) => <li>{line}</li>}
+          </For>
+        </ul>
+      </Show>
+      <Show when={missed().length > 0}>
+        <h2>Repaired pods</h2>
+        <ul>
+          <For each={missed()}>{(line) => <li>{line}</li>}</For>
         </ul>
       </Show>
       <Show when={props.outcome.woken.length > 0}>
@@ -723,19 +803,70 @@ export function CryoReport(props: { outcome: TurnOutcome }) {
   );
 }
 
+// One line per pod whose splice the last watch missed and that didn't fail this
+// turn, in bank order: it still awaits its splice, or its sleeper was woken
+// from it and it needs none. A missed pod that failed is under Failing pods.
+export function missedPodLines(incoming: Ship, outcome: TurnOutcome, isLastTurn = false): string[] {
+  const lines: string[] = [];
+
+  for (const sleeper of incoming.cryo.sleepers) {
+    const hasFailed = outcome.pods.some((pod) => pod.sleeper.id === sleeper.id);
+
+    if (sleeper.pod !== "awaiting-splice" || hasFailed) {
+      continue;
+    }
+
+    const pod = `Pod ${podNumber(sleeper.id)}`;
+    const isBanked = outcome.ship.cryo.sleepers.some((other) => other.id === sleeper.id);
+
+    if (!isBanked) {
+      lines.push(
+        `${pod}'s splice was missed last watch, but ${sleeper.name} was woken from it: it needs none now.`,
+      );
+    } else if (isLastTurn) {
+      lines.push(
+        `${pod} still awaits its splice: last watch's crew didn't get to it. No watch follows to splice it.`,
+      );
+    } else {
+      lines.push(
+        `${pod} still awaits its splice: last watch's crew didn't get to it. It awaits its splice in the next watch.`,
+      );
+    }
+  }
+
+  return lines;
+}
+
 // One line per pod that failed this turn, in bank order: the answer and what
-// it did. A woken sleeper's own line follows under Woken.
-export function podReportLines(outcome: TurnOutcome): string[] {
+// it did. A woken sleeper's own line follows under Woken. A repaired pod
+// awaits its splice (docs/adr/0014); `pod.sleeper` is the bank as the turn
+// started, so a repeat repair reads as already paid.
+export function podReportLines(outcome: TurnOutcome, isLastTurn = false): string[] {
   return outcome.pods.map((pod) => {
-    const failed = `Pod ${podNumber(pod.sleeper.id)} failed.`;
+    const number = podNumber(pod.sleeper.id);
+    let failed = `Pod ${number} failed.`;
     const name = pod.sleeper.name;
+
+    if (pod.sleeper.pod === "awaiting-splice") {
+      failed = `Pod ${number} failed again, its splice missed last watch.`;
+    }
 
     if (pod.choice === "wake") {
       return `${failed} ${pod.woken?.name ?? name} was woken.`;
     }
 
     if (pod.choice === "repair") {
-      return `${failed} It was repaired for ${POD_REPAIR_FUEL} fuel; ${name} sleeps on.`;
+      let waits = "it awaits its splice in the next watch";
+
+      if (isLastTurn) {
+        waits = "it reaches the star awaiting its splice";
+      }
+
+      if (pod.sleeper.pod === "awaiting-splice") {
+        return `${failed} It was repaired, its repair already paid; ${name} sleeps on, and ${waits}.`;
+      }
+
+      return `Pod ${number} failed and was repaired for ${podRepairCost(pod.sleeper)} fuel; ${name} sleeps on, and ${waits}.`;
     }
 
     return `${failed} ${name} was let go and died in it.`;

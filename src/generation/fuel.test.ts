@@ -23,6 +23,7 @@ import {
   yearsBurnParts,
 } from "./fuel";
 import { passGeneration, type TurnChoices } from "./turn";
+import { withLiveStepsDone } from "../sim/testing";
 
 const KEEP_THREE: ArchiveRecordId[] = ["manual:engineering", "manual:medicine", "earth-culture"];
 
@@ -100,23 +101,22 @@ describe("the years' burn", () => {
     expect(outcome.ship.resources.fuel).toBe(10_000 - 520);
   });
 
-  test("a module finishing this turn adds from the next turn", () => {
+  test("a module finishing this turn adds once commissioned, not while it awaits it", () => {
     const ship = shipWith({
       bays: { "bay-1": { status: "refitting", module: "air-scrubber", progress: 0.75 } },
     });
     const first = passGeneration(ship, FULL_ARCHIVE, choices(), 1);
+    const next = choices({ kept: first.archive.slice(0, 2) });
 
-    expect(first.ship.bays["bay-1"]).toEqual({ status: "built", module: "air-scrubber" });
+    expect(first.ship.bays["bay-1"]).toEqual({
+      status: "awaiting-commission",
+      module: "air-scrubber",
+    });
     expect(first.yearsBurned).toBe(440);
-
-    const second = passGeneration(
-      first.ship,
-      first.archive,
-      choices({ kept: first.archive.slice(0, 2) }),
-      2,
+    expect(passGeneration(first.ship, first.archive, next, 2).yearsBurned).toBe(440);
+    expect(passGeneration(withLiveStepsDone(first.ship), first.archive, next, 2).yearsBurned).toBe(
+      520,
     );
-
-    expect(second.yearsBurned).toBe(520);
   });
 
   test("a module's price is its draw at the same rate", () => {

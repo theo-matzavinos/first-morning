@@ -18,8 +18,9 @@ import { JOURNEYMAN } from "./teaching";
 // Refits: the crew's work in a generation turn, a module built into a bay or a
 // room the ray left offline repaired. The player plans at most one new job a
 // turn; it is charged when the turn passes and the crew build it, with every
-// job under way, over the years, at a pace their engineers set. Numbers are
-// first guesses, to tune by play.
+// job under way, over the years, at a pace their engineers set. A finished job
+// awaits commissioning, by an engineer in the next watch, before it works
+// (docs/adr/0014). Numbers are first guesses, to tune by play.
 
 const PROGRESS_PER_JOURNEYMAN = 0.5;
 // A quarter, so every progress value is an exact binary fraction and a refit
@@ -91,14 +92,19 @@ export function hasModule(bays: Ship["bays"], module: ModuleKind): boolean {
 }
 
 // Why this module can't be planned this turn, or null. Checks only the module
-// rules: each is built once, so one built or under way rules it out, and the
-// feedstock must cover it. Whether a bay is empty is refitRefusal's check.
+// rules: each is built once, so one built, awaiting commissioning or under way
+// rules it out, and the feedstock must cover it. Whether a bay is empty is
+// refitRefusal's check.
 export function moduleRefusal(ship: Ship, module: ModuleKind): string | null {
   for (const bayId of BAY_IDS) {
     const bay = ship.bays[bayId];
 
     if (bay.status === "built" && bay.module === module) {
       return "already built";
+    }
+
+    if (bay.status === "awaiting-commission" && bay.module === module) {
+      return "awaits commissioning";
     }
 
     if (bay.status === "refitting" && bay.module === module) {
@@ -144,6 +150,10 @@ export function refitRefusal(ship: Ship, plan: RefitPlan): string | null {
 // Why this room can't be repaired this turn, or null: only an offline room
 // can be, once, and the feedstock must cover it.
 export function repairRefusal(ship: Ship, roomId: RoomId): string | null {
+  if (ship.roomCondition[roomId].status === "awaiting-commission") {
+    return `the ${roomId} awaits commissioning`;
+  }
+
   if (ship.roomCondition[roomId].status !== "offline") {
     return `the ${roomId} isn't offline`;
   }
@@ -156,9 +166,8 @@ export function repairRefusal(ship: Ship, roomId: RoomId): string | null {
 }
 
 // Why the drive can't be this turn's job, or null: only a damaged drive, once
-// navigation works as the turn starts (pass a ship with systemsForTurn's
-// systems, so this turn's navigation restore counts), and the feedstock must
-// cover it.
+// navigation works as the turn starts (a nav record spliced in a watch), and
+// the feedstock must cover it.
 export function driveRepairRefusal(ship: Ship): string | null {
   if (ship.systems.navigation.status !== "working") {
     return "needs navigation";
@@ -168,6 +177,10 @@ export function driveRepairRefusal(ship: Ship): string | null {
 
   if (drive.status === "repairing") {
     return "already under way";
+  }
+
+  if (drive.status === "awaiting-commission") {
+    return "the drive awaits commissioning";
   }
 
   if (drive.status === "working") {
@@ -184,8 +197,9 @@ export function driveRepairRefusal(ship: Ship): string | null {
 // The turn's work: charges a valid plan's feedstock and starts it at 0, then
 // spends the capacity on every job under way, least work left first (ties:
 // rooms in deck order, then the drive, then bays in bay order), each up to its
-// work. With modules alone that is nearest done first. Returns new bays,
-// rooms, systems and feedstock; the ship is unchanged.
+// work. With modules alone that is nearest done first. A job whose work is in
+// awaits commissioning; one already waiting takes no capacity. Returns new
+// bays, rooms, systems and feedstock; the ship is unchanged.
 export function buildRefits(
   ship: Ship,
   plan: RefitPlan | null,
@@ -256,7 +270,7 @@ export function buildRefits(
       let condition: SystemCondition = { status: "repairing", progress: refit.progress };
 
       if (isDone) {
-        condition = { status: "working" };
+        condition = { status: "awaiting-commission" };
       }
 
       systems.drive = condition;
@@ -264,7 +278,7 @@ export function buildRefits(
       let condition: RoomCondition = { status: "repairing", progress: refit.progress };
 
       if (isDone) {
-        condition = { status: "online" };
+        condition = { status: "awaiting-commission" };
       }
 
       roomCondition[refit.roomId] = condition;
@@ -272,7 +286,7 @@ export function buildRefits(
       let bay: Bay = { status: "refitting", module: refit.module, progress: refit.progress };
 
       if (isDone) {
-        bay = { status: "built", module: refit.module };
+        bay = { status: "awaiting-commission", module: refit.module };
       }
 
       bays[refit.bayId] = bay;

@@ -31,8 +31,9 @@ const ROOM_DRAW = roomDraw();
 // The years' burn by part, for the turn screen.
 export type YearsBurnParts = {
   rooms: number;
-  // A built hydroponics bay or air scrubber, in bay order. A module refitting
-  // or finishing this turn isn't built yet, so it adds from the next turn.
+  // A built hydroponics bay or air scrubber, in bay order. A module refitting,
+  // finishing this turn or awaiting commissioning isn't built: it adds from
+  // the turn after an engineer commissions it in a watch (docs/adr/0014).
   modules: { module: ModuleKind; fuel: number }[];
   total: number;
 };
@@ -124,8 +125,8 @@ export function turnFuel(
 
 // Why this burn can't be this turn's, with this target, or null. Coasting
 // never costs anything, so it is always possible. Cruise and push need the
-// drive working as the turn starts (a drive repaired this turn works from the
-// next), a turn that isn't the approach (the approach always coasts) and
+// drive working as the turn starts (a drive repaired in a turn works once an
+// engineer commissions it in the next watch), a turn that isn't the approach (the approach always coasts) and
 // their full price in the fuel the expedition leaves (docs/adr/0010).
 export function burnRefusal(ship: Ship, burn: Burn, expedition: TargetKind | null): string | null {
   if (burn === "coast") {
@@ -140,6 +141,10 @@ export function burnRefusal(ship: Ship, burn: Burn, expedition: TargetKind | nul
 
   if (drive.status === "repairing") {
     return "the drive is still being repaired";
+  }
+
+  if (drive.status === "awaiting-commission") {
+    return "the drive awaits commissioning";
   }
 
   if (!isWorking(drive)) {

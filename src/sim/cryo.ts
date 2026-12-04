@@ -5,17 +5,20 @@ import { SKILLS, type Skill, type SkillKind } from "./ship";
 // at the age they left, each in their own pod; embryos are a count. A
 // generation turn can wake a sleeper into the crew and thaw an embryo for each
 // birth; what is still banked at the star counts toward the colony score
-// (docs/adr/0006). A watch carries the bank unchanged, except that a pod
-// alarm left to run out flags its sleeper (alarmRanOut, docs/adr/0016).
-// Numbers are the P2 balance's (prototype-1 to 4), to tune by play.
+// (docs/adr/0006). A watch carries the bank, changing it only when crew splice
+// a repaired pod sound (docs/adr/0014) or a pod alarm left to run out flags its
+// sleeper (alarmRanOut, docs/adr/0016). Numbers are the P2 balance's
+// (prototype-1 to 4), to tune by play.
 
 // Pod n holds sleeper-n; ids are never reused, so a woken sleeper's pod stays
 // empty.
 export type SleeperId = `sleeper-${number}`;
 
 // The ray damages some pods (ray.ts); a damaged pod can fail in a generation
-// turn, and a repair makes it sound again (src/generation/pods.ts).
-export type PodCondition = "sound" | "damaged";
+// turn (src/generation/pods.ts). A repair paid in a turn leaves the pod
+// awaiting its splice: still at risk until crew splice it in a watch, which
+// makes it sound (docs/adr/0014).
+export type PodCondition = "sound" | "damaged" | "awaiting-splice";
 
 export type Sleeper = {
   id: SleeperId;
@@ -102,24 +105,48 @@ export function formatCryoBank(cryo: CryoBank, separator = " · "): string {
   return `${sleeperText}${separator}${embryoText}`;
 }
 
-// The banked pods the ray damaged, by number in pod order ("pods 2, 4 and 5
-// damaged", "pod 3 damaged"), or null when none is: the vault's cracked
-// glass, in words.
+// The banked pods the ray damaged, by number in pod order, then those repaired
+// and awaiting their splice (docs/adr/0014): "pods 2, 4 and 5 damaged", "pod 3
+// damaged · pod 2 awaits its splice", "pods 1 and 4 await their splice"; null
+// when every pod is sound. The vault's glass, in words.
 export function formatDamagedPods(cryo: CryoBank): string | null {
-  const numbers = cryo.sleepers
-    .filter((sleeper) => sleeper.pod === "damaged")
-    .map((sleeper) => sleeper.id.slice("sleeper-".length));
-  const last = numbers.pop();
+  const parts: string[] = [];
+  const damaged = podNumbers(cryo, "damaged");
+  const awaiting = podNumbers(cryo, "awaiting-splice");
 
-  if (last === undefined) {
+  if (damaged.length > 0) {
+    parts.push(`${podList(damaged)} damaged`);
+  }
+
+  if (awaiting.length === 1) {
+    parts.push(`${podList(awaiting)} awaits its splice`);
+  } else if (awaiting.length > 1) {
+    parts.push(`${podList(awaiting)} await their splice`);
+  }
+
+  if (parts.length === 0) {
     return null;
   }
 
-  if (numbers.length === 0) {
-    return `pod ${last} damaged`;
+  return parts.join(" · ");
+}
+
+function podNumbers(cryo: CryoBank, pod: PodCondition): string[] {
+  return cryo.sleepers
+    .filter((sleeper) => sleeper.pod === pod)
+    .map((sleeper) => sleeper.id.slice("sleeper-".length));
+}
+
+// "pod 3", "pods 1 and 3", "pods 2, 4 and 5".
+function podList(numbers: readonly string[]): string {
+  const rest = [...numbers];
+  const last = rest.pop();
+
+  if (rest.length === 0) {
+    return `pod ${last}`;
   }
 
-  return `pods ${numbers.join(", ")} and ${last} damaged`;
+  return `pods ${rest.join(", ")} and ${last}`;
 }
 
 function skillAt(position: number): SkillKind {

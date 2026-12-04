@@ -1,15 +1,21 @@
 import { describe, expect, test } from "vitest";
 
 import { afterTheRay, createShip, type Ship } from "../sim";
-import { describeProgress, moduleJobRefusal, refitNote, repairNote } from "./refit-panel";
+import {
+  describeProgress,
+  missedWork,
+  moduleJobRefusal,
+  refitNote,
+  repairNote,
+} from "./refit-panel";
 
 describe("what a refit option changes for later turns", () => {
   test("a capacity module names the fuel and the life support places it adds to every later turn", () => {
     expect(refitNote("hydroponics-bay", false)).toBe(
-      "+120 fuel a turn and +3 life support places, from the turn after it is built",
+      "+120 fuel a turn and +3 life support places, once built and commissioned",
     );
     expect(refitNote("air-scrubber", false)).toBe(
-      "+80 fuel a turn and +2 life support places, from the turn after it is built",
+      "+80 fuel a turn and +2 life support places, once built and commissioned",
     );
   });
 
@@ -82,12 +88,58 @@ describe("a stalled job's reason", () => {
 describe("the archive's repair and the navigation record", () => {
   test("its option and its report name the navigation record beside the corrupted ones", () => {
     expect(repairNote("archive", false)).toBe(
-      "lets the archive restore one corrupted record or the navigation record a turn, from the turn after it is repaired",
+      "lets the archive restore one corrupted record or the navigation record a turn, once repaired and commissioned",
     );
     expect(
       describeProgress({ roomId: "archive", progress: 0.5, work: 0.5, gained: 0.5 }, 0.5),
     ).toBe(
-      "The crew repaired the archive: from the next turn it can restore one corrupted record or the navigation record a turn.",
+      "The crew repaired the archive: once commissioned in the next watch, it can restore one corrupted record or the navigation record a turn.",
     );
+  });
+
+  // docs/adr/0014: the approach refuses a new restore.
+  test("repaired before the approach, its report promises no restore", () => {
+    const archive = { roomId: "archive", progress: 0.5, work: 0.5, gained: 0.5 } as const;
+
+    expect(describeProgress(archive, 0.5, false, null, true)).toBe(
+      "The crew repaired the archive: it awaits commissioning in the next watch, but the approach that follows can't restore anything.",
+    );
+    expect(
+      describeProgress(
+        { roomId: "medbay", progress: 0.5, work: 0.5, gained: 0.5 },
+        0.5,
+        false,
+        null,
+        true,
+      ),
+    ).toBe(
+      "The crew repaired the medbay: once commissioned in the next watch, +2 life support places.",
+    );
+  });
+});
+
+describe("work the last watch didn't commission", () => {
+  test("each waiting job is named as missed, bays, rooms then the drive", () => {
+    const opening = afterTheRay(createShip(2), 2);
+    const missed: Ship = {
+      ...opening,
+      bays: {
+        "bay-1": { status: "built", module: "school" },
+        "bay-2": { status: "awaiting-commission", module: "air-scrubber" },
+        "bay-3": { status: "refitting", module: "archive-vault", progress: 0.5 },
+      },
+      roomCondition: { ...opening.roomCondition, medbay: { status: "awaiting-commission" } },
+      systems: { ...opening.systems, drive: { status: "awaiting-commission" } },
+    };
+
+    expect(missedWork(missed)).toEqual([
+      "The air scrubber in bay 2 still awaits commissioning: last watch's crew didn't get to it.",
+      "The medbay still awaits commissioning: last watch's crew didn't get to it.",
+      "The drive still awaits commissioning: last watch's crew didn't get to it.",
+    ]);
+  });
+
+  test("a ship with nothing waiting has no line", () => {
+    expect(missedWork(afterTheRay(createShip(2), 2))).toEqual([]);
   });
 });

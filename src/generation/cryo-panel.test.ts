@@ -17,11 +17,14 @@ import {
   cryoLines,
   damagedPodNote,
   damagedPodsNote,
+  failingCause,
   podReportLines,
   forcedWakes,
   noApprenticesReason,
+  missedPodLines,
   podAnswerRefusals,
   type PodDraft,
+  repairLabel,
   stepperNote,
   wakeableCount,
   wakeBox,
@@ -132,6 +135,27 @@ describe("the Cryo bank section", () => {
         "Life support: 7 of 7 places · 2 waking · rooms 7 · hydroponics and medbay offline",
       full: "Life support is full: no one else can wake.",
     });
+  });
+
+  test("a repaired room awaiting commissioning is named apart from the offline ones", () => {
+    const opening = afterTheRay(createShip(15), 15);
+    const waiting: Ship = {
+      ...opening,
+      roomCondition: { ...opening.roomCondition, medbay: { status: "awaiting-commission" } },
+    };
+
+    expect(cryoLines(waiting, 0, 7, "embryos").lifeSupport).toBe(
+      "Life support: 5 of 7 places · rooms 7 · hydroponics offline · medbay awaits commissioning",
+    );
+
+    const both: Ship = {
+      ...waiting,
+      roomCondition: { ...waiting.roomCondition, hydroponics: { status: "awaiting-commission" } },
+    };
+
+    expect(cryoLines(both, 0, 7, "embryos").lifeSupport).toBe(
+      "Life support: 5 of 7 places · rooms 7 · hydroponics and medbay await commissioning",
+    );
   });
 
   test("a staged wake fills the last place; built modules name their places", () => {
@@ -645,6 +669,42 @@ describe("a failing pod's answers", () => {
     });
   });
 
+  // Pod 1's repair was paid last turn and its splice missed: it fails again.
+  function awaitingOne(fuel: number): Ship {
+    const ship = opening(fuel);
+
+    return {
+      ...ship,
+      cryo: {
+        ...ship.cryo,
+        sleepers: ship.cryo.sleepers.map((sleeper) => {
+          if (sleeper.id === "sleeper-1") {
+            return { ...sleeper, pod: "awaiting-splice" as const };
+          }
+
+          return sleeper;
+        }),
+      },
+    };
+  }
+
+  test("a repair already paid costs nothing, is never refused for fuel and takes none from another repair", () => {
+    expect(failingPods(awaitingOne(0), ALL_THREE)).toEqual(["sleeper-1", "sleeper-2", "sleeper-5"]);
+    expect(podAnswerRefusals(awaitingOne(0), ALL_THREE, "sleeper-1", draft()).repair).toBeNull();
+
+    const both = draft({ pods: { "sleeper-1": "repair" } });
+
+    expect(podAnswerRefusals(awaitingOne(300), ALL_THREE, "sleeper-5", both).repair).toBeNull();
+    expect(podAnswerRefusals(awaitingOne(299), ALL_THREE, "sleeper-5", both).repair).toBe(
+      "Repair needs 300 fuel; the ship holds 299.",
+    );
+  });
+
+  test("the repair answer names its cost, or that it is already paid", () => {
+    expect(repairLabel({ pod: "damaged" })).toBe("Repair the pod · 300 fuel");
+    expect(repairLabel({ pod: "awaiting-splice" })).toBe("Repair the pod · already paid");
+  });
+
   test("letting go is never refused", () => {
     const full = draft({ wake: ["sleeper-3", "sleeper-4"], expedition: target() });
 
@@ -719,9 +779,26 @@ describe("a failing pod's answers", () => {
   test("the damaged-pod notes state the odds, the panel's note whatever is failing", () => {
     expect(damagedPodNote()).toBe("pod damaged: 1 in 2 a turn to fail");
     expect(damagedPodsNote()).toBe(
-      "The ray damaged some pods. Each damaged pod has a 1 in 2 chance to fail every turn, the approach included: then its sleeper wakes now, the pod is repaired for 300 fuel and is sound for good, or the sleeper is let go.",
+      "The ray damaged some pods. Each pod damaged, or repaired and awaiting its splice, has a 1 in 2 chance to fail every turn, the approach included, and fails for certain if its alarm ran out in the last watch: then its sleeper wakes now, the pod is repaired (300 fuel, or nothing if its repair is already paid), or the sleeper is let go. A repaired pod is sound once an engineer splices it in the next watch; until then it can fail again, and repairing it again costs nothing.",
+    );
+    expect(damagedPodsNote(true)).toBe(
+      "The ray damaged some pods. Each pod damaged, or repaired and awaiting its splice, has a 1 in 2 chance to fail every turn, the approach included, and fails for certain if its alarm ran out in the last watch: then its sleeper wakes now, the pod is repaired (300 fuel, or nothing if its repair is already paid), or the sleeper is let go. No watch follows to splice a repaired pod: its sleeper reaches the star in it.",
     );
   });
+});
+
+// The failing row's legend reads "Pod 3 is failing" plus this.
+test("a failing row names a missed splice and an alarm run out, alone or together", () => {
+  expect(failingCause({ pod: "damaged", alarmRanOut: false })).toBe("");
+  expect(failingCause({ pod: "awaiting-splice", alarmRanOut: false })).toBe(
+    " again, its splice missed",
+  );
+  expect(failingCause({ pod: "damaged", alarmRanOut: true })).toBe(
+    " after its alarm ran out last watch",
+  );
+  expect(failingCause({ pod: "awaiting-splice", alarmRanOut: true })).toBe(
+    " again after its splice was missed and its alarm ran out last watch",
+  );
 });
 
 describe("the Failing pods report", () => {
@@ -744,7 +821,7 @@ describe("the Failing pods report", () => {
 
     expect(podReportLines(outcome)).toEqual([
       `Pod 1 failed. ${one?.name} was woken.`,
-      `Pod 2 failed. It was repaired for 300 fuel; ${two?.name} sleeps on.`,
+      `Pod 2 failed and was repaired for 300 fuel; ${two?.name} sleeps on, and it awaits its splice in the next watch.`,
       `Pod 5 failed. ${five?.name} was let go and died in it.`,
     ]);
 
@@ -761,5 +838,110 @@ describe("the Failing pods report", () => {
     ).toBe("No one died.");
     // Turn seed 2 fails none: no section.
     expect(podReportLines(passGeneration(ship, archive, base, 2))).toEqual([]);
+  });
+
+  test("a pod repaired again is already paid, and on the approach reaches the star awaiting its splice", () => {
+    const opening = afterTheRay(createShip(1), 1);
+    const ship: Ship = {
+      ...opening,
+      cryo: {
+        ...opening.cryo,
+        sleepers: opening.cryo.sleepers.map((sleeper) => {
+          if (sleeper.id === "sleeper-2") {
+            return { ...sleeper, pod: "awaiting-splice" as const };
+          }
+
+          return sleeper;
+        }),
+      },
+    };
+    const archive = openingArchive(ship);
+    const [, two] = ship.cryo.sleepers;
+    const outcome = passGeneration(
+      ship,
+      archive,
+      {
+        curriculum: evenCurriculum(),
+        kept: archive.slice(0, keepCount(archive, ship.bays)),
+        crewTarget: 0,
+        pods: { "sleeper-1": "let-go", "sleeper-2": "repair", "sleeper-5": "let-go" },
+      },
+      19,
+    );
+
+    expect(podReportLines(outcome)[1]).toBe(
+      `Pod 2 failed again, its splice missed last watch. It was repaired, its repair already paid; ${two?.name} sleeps on, and it awaits its splice in the next watch.`,
+    );
+    expect(podReportLines(outcome, true)[1]).toBe(
+      `Pod 2 failed again, its splice missed last watch. It was repaired, its repair already paid; ${two?.name} sleeps on, and it reaches the star awaiting its splice.`,
+    );
+    // Its failure says the miss, so it isn't named again with the pods that held.
+    expect(missedPodLines(ship, outcome)).toEqual([]);
+  });
+
+  // Run 1's ship with these pods' repairs paid and their splices missed.
+  function missedPods(ids: readonly SleeperId[]): Ship {
+    const opening = afterTheRay(createShip(1), 1);
+
+    return {
+      ...opening,
+      cryo: {
+        ...opening.cryo,
+        sleepers: opening.cryo.sleepers.map((sleeper) => {
+          if (ids.includes(sleeper.id)) {
+            return { ...sleeper, pod: "awaiting-splice" as const };
+          }
+
+          return sleeper;
+        }),
+      },
+    };
+  }
+
+  test("a missed pod that fails again and is woken or let go says the miss", () => {
+    const ship = missedPods(["sleeper-1", "sleeper-5"]);
+    const archive = openingArchive(ship);
+    const [one, , , , five] = ship.cryo.sleepers;
+    const outcome = passGeneration(
+      ship,
+      archive,
+      {
+        curriculum: evenCurriculum(),
+        kept: archive.slice(0, keepCount(archive, ship.bays)),
+        crewTarget: 0,
+        pods: { "sleeper-1": "wake", "sleeper-2": "let-go", "sleeper-5": "let-go" },
+      },
+      19,
+    );
+
+    expect(podReportLines(outcome)).toEqual([
+      `Pod 1 failed again, its splice missed last watch. ${one?.name} was woken.`,
+      `Pod 2 failed. ${ship.cryo.sleepers[1]?.name} was let go and died in it.`,
+      `Pod 5 failed again, its splice missed last watch. ${five?.name} was let go and died in it.`,
+    ]);
+    expect(missedPodLines(ship, outcome)).toEqual([]);
+  });
+
+  test("a missed pod that held still awaits its splice; one woken from needs none", () => {
+    // Pods 3 and 4 were repaired and missed; turn seed 27 fails no pod.
+    const ship = missedPods(["sleeper-3", "sleeper-4"]);
+    const archive = openingArchive(ship);
+    const four = ship.cryo.sleepers[3];
+    const base: TurnChoices = {
+      curriculum: evenCurriculum(),
+      kept: archive.slice(0, keepCount(archive, ship.bays)),
+      crewTarget: 0,
+    };
+    const outcome = passGeneration(ship, archive, { ...base, wake: ["sleeper-4"] }, 27);
+
+    expect(outcome.pods).toEqual([]);
+    expect(missedPodLines(ship, outcome)).toEqual([
+      "Pod 3 still awaits its splice: last watch's crew didn't get to it. It awaits its splice in the next watch.",
+      `Pod 4's splice was missed last watch, but ${four?.name} was woken from it: it needs none now.`,
+    ]);
+    expect(missedPodLines(ship, outcome, true)[0]).toBe(
+      "Pod 3 still awaits its splice: last watch's crew didn't get to it. No watch follows to splice it.",
+    );
+    expect(missedPodLines(ship, passGeneration(ship, archive, base, 27))).toHaveLength(2);
   });
 });

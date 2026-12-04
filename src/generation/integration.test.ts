@@ -474,30 +474,24 @@ describe("a generation turn's integration", () => {
       expect(quiet.refits[0]?.gained).toBeGreaterThan(0);
     });
 
-    // The drive's repair (P4), planned the turn the archive restores the
-    // navigation record: built on the turn's staged systems, at the schism's
-    // capacity, and reported with the schism's reason.
-    test("stalls a drive repair whose only engineer is left over, the turn navigation comes back", () => {
+    // The drive's repair (P4), planned the turn after the nav record's splice:
+    // built at the schism's capacity and reported with the schism's reason.
+    test("stalls a drive repair whose only engineer is left over", () => {
       const repair = { system: "drive" } as const;
-      const blind = shipWith(
+      const navigating = shipWith(
         [person(1, skilled("engineering"), PENDING), person(2, skilled("medicine"))],
         {
           resources: { ...fresh.resources, feedstock: 20 },
-          systems: { drive: { status: "damaged" }, navigation: { status: "damaged" } },
+          systems: { drive: { status: "damaged" }, navigation: { status: "working" } },
         },
       );
       const run = (seed: number) =>
-        passGeneration(
-          blind,
-          FULL_ARCHIVE,
-          choices({ refit: repair, restore: "navigation", crewTarget: 2 }),
-          seed,
-        );
+        passGeneration(navigating, FULL_ARCHIVE, choices({ refit: repair, crewTarget: 2 }), seed);
       const { hit, quiet } = hitAndQuiet(run);
 
       expect(hit.capacity).toBe(0);
       expect(hit.refits).toMatchObject([{ ...repair, progress: 0, gained: 0 }]);
-      // Paid, and navigation works all the same: the repair waits for the next turn.
+      // Paid: the repair waits for the next turn.
       expect(hit.ship.systems).toEqual({
         drive: { status: "repairing", progress: 0 },
         navigation: { status: "working" },
@@ -513,7 +507,7 @@ describe("a generation turn's integration", () => {
       ).toBe(
         "The drive's repair stalled: its only engineers kept apart in the schism and did no work.",
       );
-      expect(quiet.ship.systems.drive).toEqual({ status: "working" });
+      expect(quiet.ship.systems.drive).toEqual({ status: "awaiting-commission" });
     });
 
     test("the left over teach no one; a kept manual and those taken in this turn still teach", () => {

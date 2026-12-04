@@ -1,15 +1,20 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 
 import {
   afterTheRay,
+  breachStatus,
   canLaunchEva,
+  canSendCrew,
   createShip,
+  doorsOf,
+  endWatch,
   EXPEDITION_FUEL_COST,
   isInRange,
   issue,
   lifeSupportCapacity,
   startWatch,
   step,
+  TASK_KINDS,
   type Person,
   type Ship,
   type SkillKind,
@@ -28,7 +33,7 @@ import { expeditionOffers } from "./expedition";
 import { yearsBurn } from "./fuel";
 import { JOURNEYMAN } from "./teaching";
 import { passGeneration, type TurnChoices, type TurnOutcome } from "./turn";
-import { withSoundPods } from "../sim/testing";
+import { breachOf, withSoundPods } from "../sim/testing";
 
 const KEEP_THREE: ArchiveRecordId[] = ["manual:engineering", "manual:medicine", "earth-culture"];
 
@@ -492,7 +497,9 @@ describe("handoffs", () => {
     expect(ship).toEqual(shipBefore);
   });
 
-  test("a woken engineer finishes a hydroponics bay; its places and burn start next turn", () => {
+  test("a woken engineer finishes a hydroponics bay; its places and burn start once commissioned", ({
+    onTestFinished,
+  }) => {
     const fresh = without(createShip(15), "engineering");
     const ship: Ship = {
       ...fresh,
@@ -513,9 +520,13 @@ describe("handoffs", () => {
     expect(stalled.capacity).toBe(0);
     expect(stalled.ship.bays["bay-1"]).toEqual(ship.bays["bay-1"]);
 
-    // Built though its builder died in the years.
+    // Built though its builder died in the years, awaiting commissioning.
     expect(outcome.capacity).toBe(0.5);
-    expect(outcome.ship.bays["bay-1"]).toEqual({ status: "built", module: "hydroponics-bay" });
+    expect(outcome.ship.bays["bay-1"]).toEqual({
+      status: "awaiting-commission",
+      module: "hydroponics-bay",
+    });
+    expect(lifeSupportCapacity(outcome.ship)).toBe(11);
 
     // This turn: the rooms' 11 places and the old burn.
     expect(() =>
@@ -525,17 +536,68 @@ describe("handoffs", () => {
     expect(outcome.birthStop).toBe("capacity");
     expect(outcome.yearsBurned).toBe(yearsBurn(ship.bays));
 
-    // Next turn: three more places and 120 more burn.
-    const kept = outcome.archive.slice(0, keepCount(outcome.archive, outcome.ship.bays));
+    // The next watch: an engineering apprentice born this turn commissions it.
+    // About the commission alone: no incident holds End watch or takes the
+    // engineer.
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+    });
+    vi.spyOn(TASK_KINDS.sickness, "seed").mockReturnValue([]);
+    vi.spyOn(TASK_KINDS.friction, "seed").mockReturnValue([]);
+    vi.spyOn(TASK_KINDS.fault, "seed").mockReturnValue([]);
+    vi.spyOn(TASK_KINDS["pod-alarm"], "seed").mockReturnValue([]);
+
+    let watch = startWatch(outcome.ship, seed);
+    const commission = watch.tasks.find(
+      (task) => task.kind === "commission" && task.subject === "bay-1",
+    );
+    const engineer = watch.crew.find(
+      (member) => commission !== undefined && canSendCrew(watch, commission.id, [member.id]),
+    );
+
+    if (commission === undefined || engineer === undefined) {
+      throw new Error("the waiting bay raises a commission an apprentice can do");
+    }
+
+    watch = issue(watch, { type: "sendCrew", taskId: commission.id, crewIds: [engineer.id] });
+
+    for (let tick = 0; tick < 3_000; tick += 1) {
+      if (watch.tasks.find((task) => task.id === commission.id)?.state === "done") {
+        break;
+      }
+
+      watch = step(watch);
+    }
+
+    expect(watch.bays["bay-1"]).toEqual({ status: "built", module: "hydroponics-bay" });
+
+    const breachStart = breachOf(watch).startTick;
+
+    while (watch.failure === null && watch.tick < breachStart) {
+      watch = step(watch);
+    }
+
+    expect(watch.failure).toBeNull();
+    expect(breachStatus(watch)).not.toBe("pending");
+
+    for (const door of doorsOf(breachOf(watch).roomId)) {
+      if (watch.doors[door.id].open) {
+        watch = issue(watch, { type: "toggleDoor", doorId: door.id });
+      }
+    }
+
+    // Three more places and 120 more burn from the next turn.
+    const commissioned = endWatch(watch);
+    const kept = outcome.archive.slice(0, keepCount(outcome.archive, commissioned.bays));
     const next = passGeneration(
-      outcome.ship,
+      commissioned,
       outcome.archive,
       { curriculum: evenCurriculum(), kept, crewTarget: 14 },
       seed + 1,
     );
 
-    expect(lifeSupportCapacity(outcome.ship)).toBe(14);
-    expect(crewTargetRefusal(outcome.ship, 15)).not.toBeNull();
+    expect(lifeSupportCapacity(commissioned)).toBe(14);
+    expect(crewTargetRefusal(commissioned, 15)).not.toBeNull();
     expect(next.yearsBurned).toBe(yearsBurn(ship.bays) + 120);
     expect(next.ship.crew).toHaveLength(14);
     expect(next.birthStop).toBe("capacity");

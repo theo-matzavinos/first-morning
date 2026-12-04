@@ -1,5 +1,5 @@
 import { AIR_RESERVE_CAPACITY } from "./air";
-import type { ArchiveRecordId } from "./archive-records";
+import type { ArchiveRecordId, Restoring } from "./archive-records";
 import { eachBay, type Bay, type BayId } from "./bays";
 import { createCryoBank, type CryoBank } from "./cryo";
 import { eachDoor, eachRoom, type DoorId, type RoomId } from "./deck";
@@ -58,20 +58,26 @@ export type Resources = {
 export type Ship = {
   // Living people only.
   crew: Person[];
-  // The frozen cargo (cryo.ts): only createShip and a generation turn write it.
+  // The frozen cargo (cryo.ts): createShip and a generation turn write it; a
+  // watch only splices a repaired pod sound (docs/adr/0014).
   cryo: CryoBank;
   // How varied the crew's lineage is, 0 to 100 (gene-pool.ts): only createShip
   // and a generation turn's births write it.
   genePool: number;
   // What the ray broke (rooms.ts, ray.ts). Rooms are repaired in a generation
-  // turn; a watch only reads them.
+  // turn; a watch only commissions a repaired one (docs/adr/0014).
   roomCondition: Record<RoomId, RoomCondition>;
-  // What the ray left of the drive and navigation (rooms.ts): only the ray and
-  // a generation turn write them; a watch carries them.
+  // What the ray left of the drive and navigation (rooms.ts): the ray and a
+  // generation turn write them; a watch only commissions the drive and
+  // splices navigation back.
   systems: Record<SystemId, SystemCondition>;
   // Archive records the ray corrupted, in archive order: never held, so they
-  // don't decay, teach or score until a generation turn restores one.
+  // don't decay, teach or score until a generation turn admits one a watch
+  // spliced.
   corrupted: ArchiveRecordId[];
+  // The restore a generation turn chose, until the turn after its splice
+  // admits it (a record) or the splice itself brings navigation back.
+  restoring: Restoring | null;
   // The next person gets `crew-${nextCrewNumber}`; ids are never reused.
   nextCrewNumber: number;
   resources: Resources;
@@ -79,7 +85,8 @@ export type Ship = {
   doorOpen: Record<DoorId, boolean>;
   // A breach that was sealed but never patched.
   breachedRoom: RoomId | null;
-  // What each bay holds; the generation turn writes refits, a watch only reads.
+  // What each bay holds; the generation turn writes refits, a watch only
+  // commissions a built one (docs/adr/0014).
   bays: Record<BayId, Bay>;
   // Each bay's power switch, like roomPower. It matters only for a built module
   // that draws power (canSwitchModule).
@@ -154,6 +161,7 @@ export function createShip(seed: number): Ship {
     roomCondition: onlineRooms(),
     systems: { drive: { status: "working" }, navigation: { status: "working" } },
     corrupted: [],
+    restoring: null,
     nextCrewNumber: STARTING_CREW + 1,
     resources: {
       fuel: 10_000,

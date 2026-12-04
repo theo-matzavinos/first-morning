@@ -4,10 +4,9 @@ export {
   FULL_ARCHIVE,
   keepCount,
   openingArchive,
-  restoredRecord,
+  restoreName,
   restoreRefusal,
   skillReturn,
-  systemsForTurn,
   type Archive,
   type ArchiveRecordId,
   type Restore,
@@ -24,12 +23,12 @@ export {
 } from "./cryo";
 export { CURRICULUM_POINTS, evenCurriculum, type Curriculum } from "./curriculum";
 export {
-  archiveForTurn,
   expeditionOffers,
   expeditionRefusal,
   recoverRecord,
+  turnStart,
   type Recovery,
-  type TurnArchive,
+  type TurnStart,
 } from "./expedition";
 export { burnRefusal, fuelAfterTurn, YEARS_FUEL_PER_DRAW, yearsBurn } from "./fuel";
 export {
@@ -60,6 +59,7 @@ export {
   POD_FAILURE_ODDS,
   POD_REPAIR_FUEL,
   podChoicesRefusal,
+  podRepairCost,
   podNumber,
   podOutcomes,
   settlePods,

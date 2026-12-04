@@ -78,3 +78,23 @@ test("the damaged pods read as their numbers in pod order, or nothing", () => {
   expect(formatDamagedPods({ sleepers: damage([3]), embryos: 40 })).toBe("pod 3 damaged");
   expect(formatDamagedPods({ sleepers, embryos: 40 })).toBeNull();
 });
+
+test("pods repaired and awaiting their splice follow the damaged ones", () => {
+  const { sleepers } = createShip(15).cryo;
+  const mark = (marks: Record<number, "damaged" | "awaiting-splice">) =>
+    sleepers.map((sleeper, index) => {
+      const pod = marks[index + 1];
+
+      return pod === undefined ? sleeper : { ...sleeper, pod };
+    });
+
+  expect(formatDamagedPods({ sleepers: mark({ 2: "awaiting-splice" }), embryos: 40 })).toBe(
+    "pod 2 awaits its splice",
+  );
+  expect(
+    formatDamagedPods({
+      sleepers: mark({ 1: "awaiting-splice", 3: "damaged", 4: "awaiting-splice" }),
+      embryos: 40,
+    }),
+  ).toBe("pod 3 damaged · pods 1 and 4 await their splice");
+});

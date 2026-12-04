@@ -23,6 +23,7 @@ import {
   SITE,
   STARTING_SLEEPERS,
   TASK_KINDS,
+  type Bay,
   type BayId,
   type BayLayout,
   type Command,
@@ -98,6 +99,8 @@ const MODULE_COLORS: Record<ModuleKind, number> = {
 
 // Multiplies an unpowered module's colours; opaque, so nothing shows through.
 const UNPOWERED_TINT = 0x6e6e6e;
+// A module the years built that awaits commissioning: dimmer than switched off.
+const AWAITING_TINT = 0x4a4a4a;
 const POWERED_TINT = 0xffffff;
 
 const COLORS = {
@@ -161,6 +164,9 @@ const VAULT_COLORS = {
   // alone.
   damagedGlass: 0xd08770,
   crack: 0x3a1e12,
+  // A repaired pod awaiting its splice (docs/adr/0014): the amber glass and
+  // crack stay, with a band across them where it is mended.
+  mend: 0xe8e2c8,
   sleeper: 0xc9f0f3,
   emptyCase: 0x4e6378,
   emptyGlass: 0x253444,
@@ -181,8 +187,10 @@ export type DeckScene = {
 // `target` is the watch's kind, read once: null for a breach watch, which is
 // drawn exactly as before expeditions; a target for an expedition watch, which
 // opens the airlock and draws the target, the EVA team and their cover.
-// `cryo` is the bank the watch started with; a watch changes nothing the vault
-// draws (a pod alarm only flags a sleeper), so the vault is drawn once.
+// `cryo` is the bank the watch started with: it gives the vault's first drawing
+// and the fit's bounds. A live step can change the bank (a pod's splice), so
+// later snapshots redraw the vault when its signature changes; its bounds never
+// do. A pod alarm only flags a sleeper, which the vault doesn't draw.
 export function createDeckScene(
   app: Application,
   handlers: { onCommand: (command: Command) => void },
@@ -217,10 +225,26 @@ export function createDeckScene(
     sceneBounds.enlarge(new Polygon(siteBox().outline).getBounds());
   }
 
-  const vault = drawCryoVault(cryo);
+  // A live step can change the bank mid-watch (a pod's splice), so the vault
+  // redraws whenever its signature does; its bounds never change.
+  let vault = drawCryoVault(cryo);
+  let vaultDrawn = vaultSignature(cryo);
 
   standingLayer.addChild(vault);
   sceneBounds.enlarge(vault.getLocalBounds().rectangle);
+
+  function drawVault(current: Watch) {
+    const signature = vaultSignature(current.cryo);
+
+    if (signature === vaultDrawn) {
+      return;
+    }
+
+    vaultDrawn = signature;
+    vault.destroy({ children: true });
+    vault = drawCryoVault(current.cryo);
+    standingLayer.addChild(vault);
+  }
 
   function fit() {
     const { width, height } = app.screen;
@@ -383,45 +407,56 @@ export function createDeckScene(
   const taskMarkers = new Map<TaskId, { marker: Graphics; label: Text }>();
   // The snapshot's tasks last drawn: frames between ticks redraw nothing.
   let drawnTasks: readonly Task[] | null = null;
-  // The modules with a power switch, redrawn as it moves. What a bay holds is
-  // fixed for the watch, so the bays are drawn once, from the first snapshot.
+  // The modules with a power switch, redrawn as it moves.
   const switchable = new Map<BayId, Graphics>();
-  let areBaysDrawn = false;
+  // Each bay as last drawn: its signature and what was added for it. A live
+  // step can change a bay mid-watch (a commission), and every snapshot is a
+  // fresh copy, so a bay is redrawn when its value changes, not its identity.
+  const drawnBays = new Map<BayId, { signature: string; parts: Container[] }>();
 
-  function addBays(current: Watch) {
-    for (const layout of Object.values(BAYS)) {
-      const bay = current.bays[layout.id];
-
-      if (bay.status === "built") {
-        addModule(layout, bay.module, canSwitchModule(current, layout.id));
-
-        continue;
-      }
-
-      // Empty and refitting bays are floor the crew can't reach: they take no clicks.
-      const floor = new Graphics({ eventMode: "none" });
-
-      floor
-        .poly(projectBox({ ...bayRect(layout), height: 0 }).top)
-        .fill(COLORS.bayFloor)
-        .stroke({ color: COLORS.bayEdge, width: 1.5 });
-
-      let text = `${layout.id} · empty`;
-
-      if (bay.status === "refitting") {
-        text = `${bay.module} · ${Math.round(bay.progress * 100)}%`;
-        hatch(floor, layout);
-      }
-
-      floorLayer.addChild(floor, bayLabel(text, project(layout.x + 0.3, layout.y + 0.3)));
+  function addBay(layout: BayLayout, bay: Bay, current: Watch): Container[] {
+    if (bay.status === "built") {
+      return [addModule(layout, bay.module, canSwitchModule(current, layout.id), false)];
     }
+
+    // Commissioned in a watch, it works; until then it stands dimmed, its
+    // label saying why, and takes no switch.
+    if (bay.status === "awaiting-commission") {
+      return [addModule(layout, bay.module, false, true)];
+    }
+
+    // Empty and refitting bays are floor the crew can't reach: they take no clicks.
+    const floor = new Graphics({ eventMode: "none" });
+
+    floor
+      .poly(projectBox({ ...bayRect(layout), height: 0 }).top)
+      .fill(COLORS.bayFloor)
+      .stroke({ color: COLORS.bayEdge, width: 1.5 });
+
+    let text = `${layout.id} · empty`;
+
+    if (bay.status === "refitting") {
+      text = `${bay.module} · ${Math.round(bay.progress * 100)}%`;
+      hatch(floor, layout);
+    }
+
+    const label = bayLabel(text, project(layout.x + 0.3, layout.y + 0.3));
+
+    floorLayer.addChild(floor, label);
+
+    return [floor, label];
   }
 
   // Hit wherever the box is painted, its outline stroke and corners included:
   // the body takes the hit and the tap bubbles to the fitting. A module with a
-  // switch toggles it; a school or vault takes the click and does nothing, so
-  // it never falls to the wall behind.
-  function addModule(layout: BayLayout, module: ModuleKind, hasSwitch: boolean) {
+  // switch toggles it; a school, a vault or a module awaiting commissioning
+  // takes the click and does nothing, so it never falls to the wall behind.
+  function addModule(
+    layout: BayLayout,
+    module: ModuleKind,
+    hasSwitch: boolean,
+    isAwaiting: boolean,
+  ): Container {
     const box = projectBox({
       x: layout.x + MODULE_SIDE_GAP,
       y: layout.y + MODULE_INSET,
@@ -448,22 +483,43 @@ export function createDeckScene(
       switchable.set(layout.id, body);
     }
 
+    let text: string = module;
+
+    if (isAwaiting) {
+      body.tint = AWAITING_TINT;
+      text = `${module} · awaits commissioning`;
+    }
+
     const corner = project(
       layout.x + MODULE_SIDE_GAP + 0.3,
       layout.y + MODULE_INSET + 0.3,
       MODULE_HEIGHT,
     );
 
-    const label = bayLabel(module, corner);
+    const label = bayLabel(text, corner);
 
     fitting.addChild(body, labelPlate(label), label);
     standingLayer.addChild(fitting);
+
+    return fitting;
   }
 
   function drawBays(current: Watch) {
-    if (!areBaysDrawn) {
-      areBaysDrawn = true;
-      addBays(current);
+    for (const layout of Object.values(BAYS)) {
+      const bay = current.bays[layout.id];
+      const signature = baySignature(bay);
+      const drawn = drawnBays.get(layout.id);
+
+      if (drawn?.signature === signature) {
+        continue;
+      }
+
+      for (const part of drawn?.parts ?? []) {
+        part.destroy({ children: true });
+      }
+
+      switchable.delete(layout.id);
+      drawnBays.set(layout.id, { signature, parts: addBay(layout, bay, current) });
     }
 
     // One write per frame: Pixi skips a tint equal to the current one.
@@ -679,6 +735,7 @@ export function createDeckScene(
     draw(previous, current, alpha) {
       drawRooms(current);
       drawBays(current);
+      drawVault(current);
       drawDoors(current);
       drawBreach(current);
       drawTasks(current);
@@ -690,6 +747,28 @@ export function createDeckScene(
       view.destroy({ children: true });
     },
   };
+}
+
+// What a bay's drawing depends on: equal for equal bays, whichever snapshot
+// they come from.
+export function baySignature(bay: Bay): string {
+  if (bay.status === "empty") {
+    return "empty";
+  }
+
+  if (bay.status === "refitting") {
+    return `refitting:${bay.module}:${bay.progress}`;
+  }
+
+  return `${bay.status}:${bay.module}`;
+}
+
+// What the vault's drawing depends on: which pods hold a sleeper, each pod's
+// condition, and the embryos on its label.
+export function vaultSignature(cryo: CryoBank): string {
+  const pods = cryo.sleepers.map((sleeper) => `${sleeper.id}:${sleeper.pod}`);
+
+  return `${pods.join(",")}|${cryo.embryos}`;
 }
 
 type Layers = { floor: Container; standing: Container; marker: Container };
@@ -1177,7 +1256,12 @@ function drawCryoVault(cryo: CryoBank): Container {
 
   const banked = new Set(cryo.sleepers.map((sleeper) => sleeper.id));
   const damaged = new Set(
-    cryo.sleepers.filter((sleeper) => sleeper.pod === "damaged").map((sleeper) => sleeper.id),
+    cryo.sleepers.filter((sleeper) => sleeper.pod !== "sound").map((sleeper) => sleeper.id),
+  );
+  const mended = new Set(
+    cryo.sleepers
+      .filter((sleeper) => sleeper.pod === "awaiting-splice")
+      .map((sleeper) => sleeper.id),
   );
 
   for (let number = 1; number <= STARTING_SLEEPERS; number += 1) {
@@ -1224,6 +1308,21 @@ function drawCryoVault(cryo: CryoBank): Container {
       }
 
       graphics.stroke({ width: 1.4, color: VAULT_COLORS.crack });
+    }
+
+    // Repaired, awaiting its splice: a band across the crack.
+    if (mended.has(`sleeper-${number}`)) {
+      part(
+        {
+          x: podX + 0.1,
+          y: podY + 0.4,
+          width: 0.56,
+          depth: 0.14,
+          height: 0.03,
+          z: VAULT.height + 0.24,
+        },
+        VAULT_COLORS.mend,
+      );
     }
   }
 

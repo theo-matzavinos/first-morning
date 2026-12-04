@@ -299,11 +299,19 @@ describe("writeEpilogue", () => {
       },
       "In the bays they left an air scrubber waiting for its builders, a school three quarters built and a hydroponics bay a quarter built.",
     ],
+    [
+      {
+        "bay-1": { status: "built", module: "school" },
+        "bay-2": { status: "awaiting-commission", module: "air-scrubber" },
+        "bay-3": { status: "empty" },
+      },
+      "In the bays they left a school, and an air scrubber, built but never commissioned.",
+    ],
   ])("bays %#", (bays, line) => {
     expect(writeEpilogue(shipWith(6000, { bays }), AGRICULTURE_ONLY, 6).paragraphs[4]).toBe(line);
   });
 
-  test("a refit finished in the turn that reaches the star stands in the bays", () => {
+  test("a refit finished in the turn that reaches the star stands in the bays, never commissioned", () => {
     const before = shipWith(6000, {
       distance: 4,
       bays: {
@@ -320,9 +328,9 @@ describe("writeEpilogue", () => {
     );
 
     expect(outcome.ship.distance).toBe(0);
-    expect(outcome.ship.bays["bay-1"]).toEqual({ status: "built", module: "school" });
+    expect(outcome.ship.bays["bay-1"]).toEqual({ status: "awaiting-commission", module: "school" });
     expect(writeEpilogue(outcome.ship, outcome.archive, 6).paragraphs).toContain(
-      "In the bays they left a school.",
+      "In the bays they left a school, built but never commissioned.",
     );
   });
 });
@@ -372,23 +380,21 @@ describe("records still corrupted", () => {
     );
   });
 
-  test("a record restored and kept on the last turn scores at the landing", () => {
-    // Two held keep one; restoring a third on the last turn keeps two, and both score.
+  test("a record spliced in the last watch joins the archive on the last turn and scores at the landing", () => {
+    // Two held keep one; the spliced third joins as the last turn starts, so
+    // two are kept, and both score.
     const opening = withSoundPods(afterTheRay(createShip(4), 4));
     const lastTurn: Ship = {
       ...opening,
       distance: 0.4,
       roomCondition: { ...opening.roomCondition, archive: { status: "online" } },
+      restoring: { record: "manual:history", spliced: true },
     };
     const held: Archive = ["manual:medicine", "manual:agriculture"];
     const outcome = passGeneration(
       lastTurn,
       held,
-      {
-        curriculum: evenCurriculum(),
-        kept: ["manual:medicine", "manual:history"],
-        restore: "manual:history",
-      },
+      { curriculum: evenCurriculum(), kept: ["manual:medicine", "manual:history"] },
       4,
     );
     const landed = { ...outcome.ship, resources: { ...outcome.ship.resources, fuel: 6240 } };

@@ -22,8 +22,9 @@ import type { TurnOutcome } from "./turn";
 export const BURN_NAMES: Record<Burn, string> = { coast: "Coast", cruise: "Cruise", push: "Push" };
 
 type BurnPanelProps = {
-  // The ship as the turn starts, this turn's restore applied: navigation shows
-  // the distance once its record is restored.
+  // The ship as the turn starts (turnStart), its failing pods answered and
+  // its wakes woken: navigation shows the distance once a historian has
+  // spliced its record.
   ship: Ship;
   // The target chosen so far: a burn is paid from what it leaves.
   expedition: TargetKind | null;
@@ -129,11 +130,15 @@ function describeBurnFuel(burn: Burn): string {
   return `${fuel} fuel`;
 }
 
-// Why the drive offers no burn: it is damaged or being repaired, so the ship
-// coasts. Only read while the drive doesn't work.
+// Why the drive offers no burn: it is damaged, being repaired or awaiting
+// commissioning, so the ship coasts. Only read while the drive doesn't work.
 export function driveNote(ship: Ship): string {
   if (ship.systems.drive.status === "repairing") {
-    return "The drive is being repaired: the ship coasts until the repair is done.";
+    return "The drive is being repaired: the ship coasts until the repair is done and an engineer commissions it.";
+  }
+
+  if (ship.systems.drive.status === "awaiting-commission") {
+    return "The drive is repaired but awaits commissioning: the ship coasts until an engineer commissions it in a watch.";
   }
 
   if (!isWorking(ship.systems.navigation)) {
